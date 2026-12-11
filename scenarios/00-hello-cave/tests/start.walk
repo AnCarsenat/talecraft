@@ -1,0 +1,5 @@
+# A story-only scenario starts with no map and an empty inventory.
+> /inventory
+expect output contains "empty-handed"
+> I look around
+expect output contains "narrator"

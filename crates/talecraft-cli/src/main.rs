@@ -1,13 +1,17 @@
 //! The `talecraft` command-line tool.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::fs;
+use std::io::{self, IsTerminal, Write as _};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use serde_json::Value;
+use talecraft_core::game::{Game, Reply};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
+use talecraft_core::walk::{PLAYER, Walkthrough, run as run_walkthrough};
 
 /// Talecraft: AI-narrated text adventures where the story is free and the rules are real.
 #[derive(Debug, Parser)]
@@ -25,18 +29,186 @@ enum Command {
         /// The scenario folder.
         path: PathBuf,
     },
+    /// Play a scenario in this terminal. Until the AI narrator lands (milestone M3),
+    /// only `/commands` do something; `/help` lists them.
+    Play {
+        /// The scenario folder.
+        path: PathBuf,
+    },
+    /// Run the walkthrough tests (`*.walk`) of a scenario, or of every scenario in a
+    /// folder. Exits 1 if any fails.
+    Test {
+        /// A scenario folder, or a folder of scenario folders.
+        path: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Check { path }) => check(path),
+        Some(Command::Play { path }) => play(path),
+        Some(Command::Test { path }) => test(path),
         None => {
             println!("talecraft {}", env!("CARGO_PKG_VERSION"));
-            println!("The game itself is not playable yet. Try `talecraft check <scenario>`,");
+            println!("Try `talecraft play <scenario>`, `talecraft check <scenario>`,");
             println!("or `talecraft --help`.");
             ExitCode::SUCCESS
         }
+    }
+}
+
+/// Loads a scenario and its starting state, or explains why it can't be played.
+fn load(path: &Path) -> Result<(Scenario, State), Vec<String>> {
+    let scenario = Scenario::discover(path).map_err(|e| vec![e.to_string()])?;
+    if !scenario.errors.is_empty() {
+        return Err(scenario.errors.clone());
+    }
+    let state = State::seed(&scenario.docs)
+        .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    Ok((scenario, state))
+}
+
+fn play(path: PathBuf) -> ExitCode {
+    let (scenario, state) = match load(&path) {
+        Ok(loaded) => loaded,
+        Err(errors) => {
+            for e in errors {
+                eprintln!("error: {e}");
+            }
+            eprintln!("Run `talecraft check {}` for details.", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut game = Game::new(state);
+    match game.join(PLAYER) {
+        Ok(intro) => {
+            println!("{}\n", scenario.title());
+            if !intro.is_empty() {
+                println!("{intro}\n");
+            }
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let interactive = io::stdin().is_terminal();
+    let mut line = String::new();
+    loop {
+        if interactive {
+            print!("> ");
+            let _ = io::stdout().flush();
+        }
+        line.clear();
+        match io::stdin().read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        match game.submit(PLAYER, &line) {
+            Reply::Empty => continue,
+            Reply::Text(text) | Reply::Ask(text) => println!("{text}\n"),
+            Reply::Chat(text) => println!("(table chat) {text}\n"),
+            Reply::NeedsAgent(_) => println!(
+                "(No narrator yet: the AI arrives in milestone M3. Use /commands for now; /help lists them.)\n"
+            ),
+            Reply::Quit => break,
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// A folder is a scenario when it directly holds a doc or a manifest.
+fn is_scenario(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name == "scenario.toml" || (name.ends_with(".md") && e.path().is_file())
+        })
+    })
+}
+
+fn test(path: PathBuf) -> ExitCode {
+    let mut scenarios: Vec<(String, PathBuf)> = Vec::new();
+    if is_scenario(&path) {
+        let name = path
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| path.display().to_string());
+        scenarios.push((name, path.clone()));
+    } else if let Ok(entries) = fs::read_dir(&path) {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && is_scenario(p))
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let name = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            scenarios.push((name, dir));
+        }
+    } else {
+        eprintln!("error: {}: no such folder", path.display());
+        return ExitCode::FAILURE;
+    }
+
+    let (mut walks, mut failed, mut steps, mut checks) = (0, 0, 0, 0);
+    for (name, dir) in &scenarios {
+        let (scenario, state) = match load(dir) {
+            Ok(loaded) => loaded,
+            Err(errors) => {
+                for e in errors {
+                    println!("{name}: error: {e}");
+                }
+                failed += 1;
+                continue;
+            }
+        };
+        for walk_path in &scenario.walkthroughs {
+            walks += 1;
+            let label = format!("{name}/{walk_path}");
+            let result = fs::read_to_string(dir.join(walk_path))
+                .map_err(|e| format!("{label}: {e}"))
+                .and_then(|text| Walkthrough::parse(&label, &text));
+            let walk = match result {
+                Ok(walk) => walk,
+                Err(e) => {
+                    println!("{e}");
+                    failed += 1;
+                    continue;
+                }
+            };
+            let report = run_walkthrough(&walk, state.clone());
+            steps += report.steps;
+            checks += report.checks;
+            if report.failures.is_empty() {
+                println!(
+                    "{label}: ok ({} steps, {} checks)",
+                    report.steps, report.checks
+                );
+            } else {
+                failed += 1;
+                for failure in &report.failures {
+                    println!("{failure}");
+                }
+            }
+        }
+    }
+
+    if walks == 0 && failed == 0 {
+        println!("no walkthroughs (*.walk) found under {}", path.display());
+        return ExitCode::SUCCESS;
+    }
+    if failed > 0 {
+        println!("FAILED: {failed} of {walks} walkthroughs");
+        ExitCode::FAILURE
+    } else {
+        println!("ok: {walks} walkthrough(s), {steps} steps, {checks} checks");
+        ExitCode::SUCCESS
     }
 }
 

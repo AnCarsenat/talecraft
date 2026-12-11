@@ -33,7 +33,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
 - [ ] feat: built-in commands per SPEC §8.1 (`/travel` with route finding over known rooms)
 - [ ] feat: `input.complete`: Tab completion for commands, arguments, agent and player names
-- [ ] feat: walkthrough tests (`*.walk`) + `talecraft test`
+- [x] feat: walkthrough tests (`*.walk`) + `talecraft test`
+- [x] feat: `talecraft play` in the terminal (commands only until the narrator lands)
 - [x] feat: meta commands: `/help`, `/undo`, `/rewind`, `/again`, `/quit`
 - [ ] feat: meta commands: `/save`, `/load`, `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
@@ -155,8 +156,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: `sound.play` (Godot first, terminal bell / no-op in TUI)
 
 ## M12 — Example scenarios (one per level)
-- [ ] feat: `00-hello-cave` (one `story.md`)
-- [ ] feat: `01-lamp-and-key` (docs + `data:` frontmatter, dark-room mixin)
+- [x] feat: `00-hello-cave` (one `story.md`)
+- [x] feat: `01-lamp-and-key` (docs + `data:` frontmatter, dark rooms, hints, two walkthroughs)
 - [ ] feat: `02-locked-tower` (script commands, win flag)
 - [ ] feat: `03-night-heist` (stealth mechanic, lockpick minigame, Vex as a specified sub-agent, images)
 - [ ] feat: `04-shared-campaign` (`extends` a base world, MCP dice, 2–4 players, round turns)
