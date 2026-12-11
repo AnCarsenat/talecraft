@@ -40,10 +40,10 @@ impl TalecraftCore {
     /// through the core, so the client never interprets input itself.
     #[func]
     fn submit(&self, text: GString) -> GString {
-        let text = text.to_string();
-        match text.trim() {
-            "/quit" => GString::new(),
-            "" => GString::new(),
+        use talecraft_core::input::{Input, parse};
+        match parse(&text.to_string()) {
+            Input::Empty => GString::new(),
+            Input::Command { name, .. } if name == "quit" => GString::new(),
             _ => GString::from(
                 format!(
                     "Talecraft {}: the game is not playable yet. This build shows the Godot \
