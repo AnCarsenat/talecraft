@@ -330,3 +330,27 @@ fn at_completes_agents_and_plain_text_completes_nothing() {
     assert!(g.complete("ana", "I take the lamp").is_empty());
     assert!(g.complete("ana", "").is_empty());
 }
+
+#[test]
+fn oops_corrects_the_last_word() {
+    let mut g = game();
+    assert_eq!(say(&mut g, "/take lmap"), "You see no lmap here.");
+    assert_eq!(say(&mut g, "/oops lamp"), "Taken: brass lamp.");
+    assert_eq!(
+        say(&mut g, "/oops"),
+        "Usage: /oops <word> fixes the last word of your last command."
+    );
+}
+
+#[test]
+fn travel_completes_visited_places() {
+    let mut g = game();
+    say(&mut g, "/n");
+    say(&mut g, "/s");
+    let places: Vec<String> = g
+        .complete("ana", "/travel ")
+        .into_iter()
+        .map(|c| c.text)
+        .collect();
+    assert_eq!(places, vec!["/travel Cave mouth", "/travel The hall"]);
+}
