@@ -196,7 +196,8 @@ On first launch, Talecraft detects local servers and walks you through it. 🚧
 ## Play
 
 ```sh
-talecraft play scenarios/01-lamp-and-key    # play in this terminal (commands only until the narrator lands)
+talecraft play scenarios/01-lamp-and-key    # play in this terminal, narrated by your text profile
+talecraft play --show-tools scenarios/01-lamp-and-key   # also show the narrator's ⚙ tool calls
 talecraft check path/to/scenario            # validate a scenario: docs, scripts, assets
 talecraft test scenarios                    # run the walkthrough tests of every example
 talecraft                                   # 🚧 open the main menu (TUI)
@@ -293,6 +294,9 @@ model = "qwen3:14b"
 provider = "openrouter"         # also: openai, or openai_compat with base_url = "..."
 model = "some/model"            # key from OPENROUTER_API_KEY (api_key_env to change it)
 
+[text.demo]
+provider = "mock"               # no model: a stand-in narrator, to try things out
+
 # 🚧 provider = "anthropic" (native API) is next
 
 [image.default]
@@ -312,7 +316,8 @@ scenarios, saves or logs.
 |---|---|
 | Design (spec, UI, inspiration) | ✅ done |
 | M0 Foundations: workspace, gauntlet, CI | ✅ done |
-| M1 Core engine: scenarios, state, world commands, undo and branches, walkthroughs | 🚧 nearly done: `talecraft play` works with `/commands` |
+| M1 Core engine: scenarios, state, world commands, undo and branches, walkthroughs | 🚧 nearly done |
+| M3 + M8 AI: providers and the main agent loop | 🚧 working: `talecraft play` is narrated by any OpenAI-compatible model |
 | M5 Godot client (first screen) and AppImage | 🚧 started |
 | M2–M12: protocol, AI, TUI, Godot, scripts, agents, MCP, multiplayer, media, examples | ⏳ planned |
 
