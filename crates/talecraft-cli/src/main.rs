@@ -753,6 +753,13 @@ impl Session<'_> {
         Some(match self.game.submit(PLAYER, line) {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => vec![(EntryKind::System, self.load(name))],
+            Reply::Context => vec![(
+                EntryKind::System,
+                match self.narrator.as_deref() {
+                    Some(narrator) => narrator.preview(self.game, PLAYER),
+                    None => "No narrator configured, so nothing is sent to a model.".to_owned(),
+                },
+            )],
             Reply::Empty => Vec::new(),
             Reply::Quit => return None,
             Reply::Text(text) | Reply::Ask(text) => vec![(EntryKind::System, text)],
