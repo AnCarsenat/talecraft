@@ -6,6 +6,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod doc;
 pub mod game;
+pub mod hints;
 pub mod input;
 pub mod library;
 pub mod log;
