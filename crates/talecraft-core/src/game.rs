@@ -44,7 +44,12 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 8] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 9] = [
+    (
+        "oops",
+        "oops <word>",
+        "Fix the last word of your last command.",
+    ),
     (
         "save",
         "save [name]",
@@ -87,7 +92,8 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 8] = [
+const GAME_COMMANDS: [(&str, &str); 9] = [
+    ("/oops <word>", "Fix the last word of your last command."),
     (
         "/save [name]",
         "Save the game (also saved automatically every turn).",
@@ -207,6 +213,23 @@ impl Game {
                 Err(e) => format!("Could not undo: {e}"),
             }),
             "rewind" => Reply::Text(self.rewind(args)),
+            "oops" => {
+                let word = args.trim();
+                match (word.is_empty(), self.session(player).last_command.clone()) {
+                    (true, _) => Reply::Text(
+                        "Usage: /oops <word> fixes the last word of your last command.".to_owned(),
+                    ),
+                    (false, None) => Reply::Text("There is nothing to correct yet.".to_owned()),
+                    (false, Some((name, args))) => {
+                        let mut words: Vec<&str> = args.split_whitespace().collect();
+                        words.pop();
+                        words.push(word);
+                        let args = words.join(" ");
+                        let typed = format!("/{name} {args}");
+                        self.run_command(player, &typed, &name, &args)
+                    }
+                }
+            }
             "again" | "g" => match self.session(player).last_command.clone() {
                 Some((name, args)) => {
                     let typed = format!("/{name} {args}");

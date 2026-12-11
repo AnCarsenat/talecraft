@@ -29,12 +29,12 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: built-in mechanics: `rooms`, `inventory`, `flags` (rooms/items in `/world`, inventory per player)
 - [x] feat: world commands with synonyms and noun matching: look, go + directions, take, drop, inventory, examine, light, extinguish
 - [x] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, pronouns, disambiguation answers
-- [ ] feat: IF conveniences: `all`/`except`, `oops`
+- [x] feat: IF conveniences: `all`/`except` (item by item), `/oops`
 - [x] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
 - [x] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
-- [ ] feat: built-in commands per SPEC §8.1 (`/travel` with route finding over known rooms)
+- [x] feat: `/travel` with route finding over visited rooms (and completion of visited places)
 - [x] feat: autocompletion (`Game::complete`): commands, their arguments (items, exits), agents; Claude Code–style menu in the TUI
-- [ ] feat: completion of player names (multiplayer) and `/travel` places
+- [ ] feat: completion of player names (multiplayer)
 - [x] feat: walkthrough tests (`*.walk`) + `talecraft test`
 - [x] feat: `talecraft play` in the terminal (commands only until the narrator lands)
 - [x] feat: scenario library: bundled examples unpacked to the data folder, your own in `scenarios/`, `talecraft play <name>` from anywhere, `talecraft list`
