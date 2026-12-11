@@ -54,6 +54,11 @@ main ──●────────────●─────────
 Large features: split them into stacked PRs, or land them behind a config flag. Never
 let a branch live longer than a few days.
 
+**Nightly:** `main` is built and tested every night on Linux, macOS and Windows
+(`.github/workflows/nightly.yml`) and published as the rolling `nightly` pre-release. A
+red nightly is a bug with top priority: it usually means something only breaks on
+another OS. Fix it before starting new work.
+
 ## 3. The gauntlet loop
 
 The gauntlet is a fixed series of checks that a change must survive. The **loop** means

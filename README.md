@@ -128,11 +128,23 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
 
 ## Install
 
-### Prebuilt binaries 🚧
+### Nightly builds
 
-Downloads for Linux, macOS and Windows will be on the
-[Releases page](https://github.com/AnCarsenat/talecraft/releases) from v0.1. The Godot
-client will ship as a separate download.
+Every night, `main` is built and tested on Linux, macOS and Windows and published to
+the **[`nightly` pre-release](https://github.com/AnCarsenat/talecraft/releases/tag/nightly)**:
+
+| Platform | Download |
+|---|---|
+| Linux x86_64 | `talecraft-nightly-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple Silicon) | `talecraft-nightly-aarch64-apple-darwin.tar.gz` |
+| Windows x86_64 | `talecraft-nightly-x86_64-pc-windows-msvc.zip` |
+
+Check your download against `SHA256SUMS.txt` on the same page. Nightlies are pre-alpha
+and can break at any time.
+
+### Stable releases 🚧
+
+Versioned releases start at v0.1. The Godot client will ship as a separate download.
 
 ### From source
 
