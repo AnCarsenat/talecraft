@@ -5,7 +5,7 @@
 //!
 //! | File | Becomes |
 //! |---|---|
-//! | `*.md` | a doc |
+//! | `*.md` | a doc, parsed with its frontmatter ([`Doc`]) |
 //! | `*.lua` | a script |
 //! | `*.walk` | a walkthrough test |
 //! | `scenario.toml` (root) | the optional manifest |
@@ -21,6 +21,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+
+use crate::doc::Doc;
 
 /// The manifest file name, looked up at the scenario root only.
 pub const MANIFEST_FILE: &str = "scenario.toml";
@@ -43,8 +45,8 @@ pub struct Scenario {
     pub root: PathBuf,
     /// The parsed `scenario.toml`, if there is one.
     pub manifest: Option<Manifest>,
-    /// Markdown docs.
-    pub docs: Vec<String>,
+    /// Markdown docs that parsed. Docs with errors are in [`Scenario::errors`] instead.
+    pub docs: Vec<Doc>,
     /// Lua scripts.
     pub scripts: Vec<String>,
     /// Walkthrough tests.
@@ -55,6 +57,10 @@ pub struct Scenario {
     pub cover: Option<String>,
     /// Problems that do not stop the scenario from loading.
     pub warnings: Vec<String>,
+    /// Files that could not be used (a broken doc...). The rest of the scenario still
+    /// loads, so every problem can be reported at once; a scenario with errors is not
+    /// playable.
+    pub errors: Vec<String>,
 }
 
 /// A file that is not a doc, script, walkthrough, manifest or cover.
@@ -183,6 +189,7 @@ impl Scenario {
             assets: Vec::new(),
             cover: None,
             warnings: Vec::new(),
+            errors: Vec::new(),
         };
         let mut has_manifest = false;
 
@@ -220,7 +227,19 @@ impl Scenario {
             let at_root = entry.depth() == 1;
             match classify(&rel, at_root) {
                 Kind::Manifest => has_manifest = true,
-                Kind::Doc => s.docs.push(rel),
+                Kind::Doc => match fs::read(entry.path()) {
+                    Err(e) => s.errors.push(format!("{rel}: {e}")),
+                    Ok(bytes) => match String::from_utf8(bytes) {
+                        Err(_) => s.errors.push(format!("{rel}: not valid UTF-8 text")),
+                        Ok(text) => match Doc::parse(&rel, &text) {
+                            Ok((doc, warnings)) => {
+                                s.docs.push(doc);
+                                s.warnings.extend(warnings);
+                            }
+                            Err(e) => s.errors.push(e.to_string()),
+                        },
+                    },
+                },
                 Kind::Script => s.scripts.push(rel),
                 Kind::Walkthrough => s.walkthroughs.push(rel),
                 Kind::Cover => s.cover = Some(rel),
@@ -247,12 +266,12 @@ impl Scenario {
             s.manifest = Some(manifest);
             s.warnings.extend(warnings);
         }
-        if s.docs.is_empty() {
+        if s.docs.is_empty() && s.errors.is_empty() {
             s.warnings
                 .push("no markdown docs: there is nothing for the narrator to read yet".to_owned());
         }
 
-        s.docs.sort();
+        s.docs.sort_by(|a, b| a.path.cmp(&b.path));
         s.scripts.sort();
         s.walkthroughs.sort();
         s.assets.sort_by(|a, b| a.path.cmp(&b.path));
