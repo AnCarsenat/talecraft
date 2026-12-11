@@ -354,3 +354,9 @@ fn travel_completes_visited_places() {
         .collect();
     assert_eq!(places, vec!["/travel Cave mouth", "/travel The hall"]);
 }
+
+#[test]
+fn context_is_a_game_command_for_the_frontend() {
+    let mut g = game();
+    assert_eq!(g.submit("ana", "/context"), Reply::Context);
+}
