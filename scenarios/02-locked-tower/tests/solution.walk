@@ -1,0 +1,17 @@
+# The intended solution, through the scripts.
+> /n
+> /u
+expect output contains "locked"
+expect room is stairs
+> /s
+> /e
+> /pull rope
+expect inventory has iron_key
+expect flag bucket_up is true
+> /travel stairs
+> /unlock door
+expect flag door_open is true
+> /u
+expect room is top
+expect flag won is true
+expect output contains "You have won"

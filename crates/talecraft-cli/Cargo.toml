@@ -17,6 +17,7 @@ clap.workspace = true
 serde_json.workspace = true
 talecraft-ai.workspace = true
 talecraft-core.workspace = true
+talecraft-script.workspace = true
 talecraft-tui.workspace = true
 tokio.workspace = true
 

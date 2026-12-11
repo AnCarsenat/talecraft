@@ -135,6 +135,14 @@ impl Game {
         }
     }
 
+    /// Replaces the state and log (loading a save) while keeping this game's mechanics,
+    /// so a scenario's scripts stay loaded. Per-player memory (pronouns, `/again`) resets.
+    pub fn restore(&mut self, state: State, log: Log) {
+        self.state = state;
+        self.log = log;
+        self.sessions.clear();
+    }
+
     /// A game over a starting state with the given mechanics (built-ins plus, e.g.,
     /// scenario scripts and their mixins).
     pub fn with_mechanics(state: State, mechanics: Mechanics) -> Self {

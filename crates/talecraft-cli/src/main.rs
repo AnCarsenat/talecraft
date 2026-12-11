@@ -16,7 +16,8 @@ use talecraft_core::library::{Library, Source, data_dir, short_name};
 use talecraft_core::save::{self, AUTOSAVE, SaveFile, SaveInfo, saves_root};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
-use talecraft_core::walk::{PLAYER, Walkthrough, run as run_walkthrough};
+use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
+use talecraft_script::Scripts;
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
@@ -153,6 +154,22 @@ fn list() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The scenario's scripts, loaded into a sandbox. Problems are in `errors()`.
+fn scripts_for(scenario: &Scenario) -> Scripts {
+    let files = scenario
+        .scripts
+        .iter()
+        .map(|path| {
+            let source = fs::read_to_string(scenario.root.join(path)).unwrap_or_else(|e| {
+                // An unreadable file loads as a script that reports why.
+                format!("error({:?})", format!("could not read the file: {e}"))
+            });
+            (path.clone(), source)
+        })
+        .collect();
+    Scripts::load(files)
+}
+
 /// Loads a scenario and its starting state, or explains why it can't be played.
 fn load(path: &Path) -> Result<(Scenario, State), Vec<String>> {
     let path = resolve(path).map_err(|e| vec![e])?;
@@ -230,8 +247,16 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
         }
         Err(why) => (None, why),
     };
-    let mut game = Game::new(state);
-    let intro = game.join(PLAYER).map_err(|e| vec![e])?;
+    let scripts = scripts_for(&scenario);
+    let script_errors = scripts.errors().to_vec();
+    let mut game = Game::with_mechanics(state, scripts.into_mechanics());
+    let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
+    if !script_errors.is_empty() {
+        intro.push_str(&format!(
+            "\n\n(Some scripts could not load and are off: {})",
+            script_errors.join("; ")
+        ));
+    }
     let folder = scenario
         .root
         .file_name()
@@ -492,7 +517,7 @@ fn prepare_from_save(
         }
     };
     let mut prepared = prepare(&scenario_path, options)?;
-    prepared.game = saved.restore();
+    saved.restore_into(&mut prepared.game);
     prepared.game.join(PLAYER).map_err(|e| vec![e])?;
     if let Some(narrator) = prepared.narrator.as_mut() {
         narrator.restore_history(&prepared.game, PLAYER);
@@ -735,7 +760,7 @@ impl Session<'_> {
             }
             Err(e) => return format!("Could not load: {e}"),
         };
-        *self.game = loaded.restore();
+        loaded.restore_into(self.game);
         if let Err(e) = self.game.join(PLAYER) {
             return format!("Could not load: {e}");
         }
@@ -839,6 +864,14 @@ fn test(path: PathBuf) -> ExitCode {
                 continue;
             }
         };
+        let script_errors = scripts_for(&scenario).errors().to_vec();
+        if !script_errors.is_empty() {
+            for e in &script_errors {
+                println!("{name}: script error: {e}");
+            }
+            failed += 1;
+            continue;
+        }
         for walk_path in &scenario.walkthroughs {
             walks += 1;
             let label = format!("{name}/{walk_path}");
@@ -853,7 +886,10 @@ fn test(path: PathBuf) -> ExitCode {
                     continue;
                 }
             };
-            let report = run_walkthrough(&walk, state.clone());
+            let report = run_game(
+                &walk,
+                Game::with_mechanics(state.clone(), scripts_for(&scenario).into_mechanics()),
+            );
             steps += report.steps;
             checks += report.checks;
             if report.failures.is_empty() {
@@ -894,6 +930,7 @@ fn check(path: PathBuf) -> ExitCode {
     match Scenario::discover(&path) {
         Ok(scenario) => {
             let mut errors = scenario.errors.clone();
+            errors.extend(scripts_for(&scenario).errors().iter().cloned());
             let world = match State::seed(&scenario.docs) {
                 Ok(state) => Some(state),
                 Err(seed_errors) => {

@@ -1,4 +1,493 @@
-//! Talecraft scripting: sandboxed Lua runtime for scenario scripts and mixins.
+//! Scenario scripts in sandboxed Lua 5.4 (SPEC §6).
 //!
-//! See `docs/SPEC.md` for the design. This crate is a placeholder until its
-//! milestone in `TODO.md`.
+//! ```lua
+//! local tc = require("talecraft")      -- or just use the global `tc`
+//!
+//! tc.command {                          -- a new command
+//!   name = "whistle", aliases = { "wh" }, syntax = "whistle", help = "Whistle a tune.",
+//!   run = function(ctx, args)
+//!     ctx.set("/world/flags/whistled", true)
+//!     return "You whistle in the " .. ctx.location() .. "."   -- or ctx.fail("why not")
+//!   end,
+//! }
+//!
+//! tc.mixin("command:go", {              -- change an existing command
+//!   before  = function(ctx, args) if not ctx.has("lamp") then return false, "Too dark." end end,
+//!   replace = function(ctx, args) end,                -- return a string to replace the reply
+//!   after   = function(ctx, args, text) return text .. " It hums." end,
+//! })
+//! ```
+//!
+//! `ctx` gives `ctx.player`, `ctx.get(path)`, `ctx.set(path, value)` (JSON Pointer paths
+//! under `/world` and `/players`; every write is undoable), `ctx.location()`,
+//! `ctx.has(item)` and `ctx.fail(message)`.
+//!
+//! **Sandbox:** no `io`, `os`, `debug`, `package`, `load`, `loadfile`, `dofile` or
+//! `string.dump`; `require` only knows `"talecraft"`. Each call may run about a million
+//! instructions, and the state may use 32 MiB. A script whose code errors is disabled
+//! (its commands and mixins stop) with a message naming the file; the game goes on.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
+use talecraft_core::world::{CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics};
+
+/// Memory a scenario's scripts may use.
+const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
+/// The hook runs every this many instructions...
+const HOOK_EVERY: u32 = 1_000;
+/// ...and stops a call after this many hook runs (about a million instructions).
+const HOOK_BUDGET: u32 = 1_000;
+
+struct ScriptCommand {
+    file: String,
+    spec: CommandSpec,
+    run: Function,
+}
+
+struct ScriptMixin {
+    file: String,
+    target: String,
+    before: Option<Function>,
+    replace: Option<Function>,
+    after: Option<Function>,
+}
+
+/// What scripts registered while they loaded.
+#[derive(Default)]
+struct Registry {
+    commands: Vec<ScriptCommand>,
+    mixins: Vec<ScriptMixin>,
+    errors: Vec<String>,
+}
+
+struct Inner {
+    lua: Lua,
+    commands: Vec<ScriptCommand>,
+    mixins: Vec<ScriptMixin>,
+    disabled: RefCell<HashSet<String>>,
+    budget: Rc<Cell<u32>>,
+}
+
+/// A scenario's scripts, loaded into one sandboxed Lua state.
+pub struct Scripts {
+    inner: Rc<Inner>,
+    errors: Vec<String>,
+}
+
+impl Scripts {
+    /// Loads `(path, source)` pairs in order. Problems are collected in
+    /// [`Scripts::errors`]; the other scripts still load.
+    pub fn load(files: Vec<(String, String)>) -> Scripts {
+        let lua = match sandbox() {
+            Ok(lua) => lua,
+            Err(e) => {
+                return Scripts {
+                    inner: Rc::new(Inner {
+                        lua: Lua::new(),
+                        commands: Vec::new(),
+                        mixins: Vec::new(),
+                        disabled: RefCell::new(HashSet::new()),
+                        budget: Rc::new(Cell::new(0)),
+                    }),
+                    errors: vec![format!("could not start the script sandbox: {e}")],
+                };
+            }
+        };
+        let budget = Rc::new(Cell::new(0));
+        let registry = Rc::new(RefCell::new(Registry::default()));
+        let current = Rc::new(RefCell::new(String::new()));
+        let mut errors = Vec::new();
+
+        if let Err(e) = install_api(&lua, &registry, &current) {
+            errors.push(format!("could not set up the script API: {e}"));
+        }
+        if let Err(e) = install_limits(&lua, &budget) {
+            // Without the instruction limit, scripts must not run at all.
+            return Scripts {
+                inner: Rc::new(Inner {
+                    lua,
+                    commands: Vec::new(),
+                    mixins: Vec::new(),
+                    disabled: RefCell::new(HashSet::new()),
+                    budget,
+                }),
+                errors: vec![format!("could not limit script running time: {e}")],
+            };
+        }
+
+        for (path, source) in files {
+            current.replace(path.clone());
+            budget.set(0);
+            let before = registry.borrow().commands.len() + registry.borrow().mixins.len();
+            if let Err(e) = lua.load(source.as_str()).set_name(path.as_str()).exec() {
+                errors.push(format!("{path}: {}", short_error(&e)));
+                // Drop anything a half-run file registered.
+                let mut reg = registry.borrow_mut();
+                let total = reg.commands.len() + reg.mixins.len();
+                if total > before {
+                    reg.commands.retain(|c| c.file != path);
+                    reg.mixins.retain(|m| m.file != path);
+                }
+            }
+        }
+
+        // Take everything out of the shared registry (so no Lua closure keeps the
+        // functions alive in a cycle), then check names and targets.
+        let reg = std::mem::take(&mut *registry.borrow_mut());
+        errors.extend(reg.errors);
+        let builtin = Mechanics::builtin();
+        let mut commands: Vec<ScriptCommand> = Vec::new();
+        for command in reg.commands {
+            if builtin.spec(&command.spec.name).is_some() {
+                errors.push(format!(
+                    "{}: `{}` is a built-in command; change it with tc.mixin(\"command:{}\", {{ replace = ... }}) instead",
+                    command.file, command.spec.name, command.spec.name
+                ));
+            } else if commands.iter().any(|c| c.spec.name == command.spec.name) {
+                errors.push(format!(
+                    "{}: the command `{}` is already defined by another script",
+                    command.file, command.spec.name
+                ));
+            } else {
+                commands.push(command);
+            }
+        }
+        let mut mixins = Vec::new();
+        for mut mixin in reg.mixins {
+            let canonical = builtin.spec(&mixin.target).map(|s| s.name).or_else(|| {
+                commands
+                    .iter()
+                    .find(|c| c.spec.name == mixin.target || c.spec.aliases.contains(&mixin.target))
+                    .map(|c| c.spec.name.clone())
+            });
+            match canonical {
+                Some(name) => {
+                    mixin.target = name;
+                    mixins.push(mixin);
+                }
+                None => errors.push(format!(
+                    "{}: tc.mixin(\"command:{}\"): there is no `{}` command",
+                    mixin.file, mixin.target, mixin.target
+                )),
+            }
+        }
+
+        Scripts {
+            inner: Rc::new(Inner {
+                lua,
+                commands,
+                mixins,
+                disabled: RefCell::new(HashSet::new()),
+                budget,
+            }),
+            errors,
+        }
+    }
+
+    /// Problems found while loading, each naming its file.
+    pub fn errors(&self) -> &[String] {
+        &self.errors
+    }
+
+    /// The built-in mechanics plus these scripts' commands and mixins.
+    pub fn into_mechanics(self) -> Mechanics {
+        Mechanics::with(
+            vec![Box::new(ScriptCommands(self.inner.clone()))],
+            Some(Box::new(ScriptHooks(self.inner))),
+        )
+    }
+}
+
+/// A Lua state with only the safe libraries, and the dangerous base functions removed.
+fn sandbox() -> mlua::Result<Lua> {
+    let lua = Lua::new_with(
+        StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
+        LuaOptions::default(),
+    )?;
+    lua.set_memory_limit(MEMORY_LIMIT)?;
+    let globals = lua.globals();
+    for name in [
+        "dofile",
+        "loadfile",
+        "load",
+        "loadstring",
+        "collectgarbage",
+        "print",
+    ] {
+        globals.set(name, Value::Nil)?;
+    }
+    let string: Table = globals.get("string")?;
+    string.set("dump", Value::Nil)?;
+    Ok(lua)
+}
+
+fn install_limits(lua: &Lua, budget: &Rc<Cell<u32>>) -> mlua::Result<()> {
+    let budget = budget.clone();
+    lua.set_hook(
+        HookTriggers::new().every_nth_instruction(HOOK_EVERY),
+        move |_lua, _debug| {
+            let used = budget.get() + 1;
+            budget.set(used);
+            if used > HOOK_BUDGET {
+                Err(mlua::Error::RuntimeError(
+                    "script took too long (it ran over a million instructions)".to_owned(),
+                ))
+            } else {
+                Ok(VmState::Continue)
+            }
+        },
+    )
+}
+
+/// `tc.command`, `tc.mixin`, and `require("talecraft")`.
+fn install_api(
+    lua: &Lua,
+    registry: &Rc<RefCell<Registry>>,
+    current: &Rc<RefCell<String>>,
+) -> mlua::Result<()> {
+    let tc = lua.create_table()?;
+
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
+        "command",
+        lua.create_function(move |_, def: Table| {
+            let name: String = def.get("name")?;
+            let aliases: Vec<String> = def
+                .get::<Option<Vec<String>>>("aliases")?
+                .unwrap_or_default();
+            let syntax: String = def
+                .get::<Option<String>>("syntax")?
+                .unwrap_or_else(|| name.clone());
+            let help: String = def.get::<Option<String>>("help")?.unwrap_or_default();
+            let run: Function = def.get("run")?;
+            let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
+            reg.borrow_mut().commands.push(ScriptCommand {
+                file: file.borrow().clone(),
+                spec: CommandSpec::new(&name, &aliases, &syntax, &help),
+                run,
+            });
+            Ok(())
+        })?,
+    )?;
+
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
+        "mixin",
+        lua.create_function(move |_, (target, def): (String, Table)| {
+            let file = file.borrow().clone();
+            let Some(command) = target.strip_prefix("command:") else {
+                reg.borrow_mut().errors.push(format!(
+                    "{file}: tc.mixin(\"{target}\"): only `command:` mixins exist so far (tool:, context:, panel: and agent: come later)"
+                ));
+                return Ok(());
+            };
+            reg.borrow_mut().mixins.push(ScriptMixin {
+                file,
+                target: command.to_owned(),
+                before: def.get("before")?,
+                replace: def.get("replace")?,
+                after: def.get("after")?,
+            });
+            Ok(())
+        })?,
+    )?;
+
+    let globals = lua.globals();
+    globals.set("tc", tc.clone())?;
+    globals.set(
+        "require",
+        lua.create_function(move |_, name: String| {
+            if name == "talecraft" {
+                Ok(tc.clone())
+            } else {
+                Err(mlua::Error::RuntimeError(format!(
+                    "require(\"{name}\"): scenario scripts can only require \"talecraft\""
+                )))
+            }
+        })?,
+    )?;
+    Ok(())
+}
+
+/// The first line of a Lua error, without the stack traceback.
+fn short_error(e: &mlua::Error) -> String {
+    let text = match e {
+        mlua::Error::CallbackError { cause, .. } => return short_error(cause),
+        mlua::Error::MemoryError(_) => "the script ran out of memory (32 MiB)".to_owned(),
+        other => other.to_string(),
+    };
+    text.lines().next().unwrap_or_default().to_owned()
+}
+
+/// What a script function returned.
+enum Outcome {
+    /// Nothing (nil, or `true` from a `before`).
+    Nothing,
+    /// A reply text.
+    Text(String),
+    /// `ctx.fail(message)`, or `false, message` from a `before`.
+    Fail(String),
+}
+
+impl Inner {
+    /// Calls a script function with a fresh `ctx` bound to the command's context.
+    fn call(
+        &self,
+        ctx: &mut Ctx<'_>,
+        function: &Function,
+        args: &str,
+        text: Option<&str>,
+    ) -> mlua::Result<Outcome> {
+        self.budget.set(0);
+        let player = ctx.player.to_owned();
+        let cell = RefCell::new(ctx);
+        let lua = &self.lua;
+        lua.scope(|scope| {
+            let api = lua.create_table()?;
+            api.set("player", player)?;
+            api.set(
+                "get",
+                scope.create_function(|lua, path: String| {
+                    match cell.borrow().state.get(&path).cloned() {
+                        Some(value) => lua.to_value(&value),
+                        None => Ok(Value::Nil),
+                    }
+                })?,
+            )?;
+            api.set(
+                "set",
+                scope.create_function(|lua, (path, value): (String, Value)| {
+                    let json: serde_json::Value = lua.from_value(value)?;
+                    cell.borrow_mut()
+                        .set(&path, json)
+                        .map_err(|e| mlua::Error::RuntimeError(e.to_string()))
+                })?,
+            )?;
+            api.set(
+                "location",
+                scope.create_function(|_, ()| Ok(cell.borrow().location()))?,
+            )?;
+            api.set(
+                "has",
+                scope.create_function(|_, item: String| Ok(cell.borrow().has(&item)))?,
+            )?;
+            api.set(
+                "fail",
+                scope.create_function(|lua, message: String| {
+                    let marker = lua.create_table()?;
+                    marker.set("__talecraft_fail", message)?;
+                    Ok(marker)
+                })?,
+            )?;
+            let (first, second): (Value, Value) = match text {
+                Some(text) => function.call((api, args, text))?,
+                None => function.call((api, args))?,
+            };
+            Ok(match (first, second) {
+                (Value::String(s), _) => Outcome::Text(s.to_str()?.to_owned()),
+                (Value::Table(t), _) => match t.get::<Option<String>>("__talecraft_fail")? {
+                    Some(message) => Outcome::Fail(message),
+                    None => Outcome::Nothing,
+                },
+                (Value::Boolean(false), Value::String(message)) => {
+                    Outcome::Fail(message.to_str()?.to_owned())
+                }
+                (Value::Boolean(false), _) => Outcome::Fail("You can't do that.".to_owned()),
+                _ => Outcome::Nothing,
+            })
+        })
+    }
+
+    fn is_disabled(&self, file: &str) -> bool {
+        self.disabled.borrow().contains(file)
+    }
+
+    /// Turns a runtime error into a refusal and disables the script's file.
+    fn failed(&self, ctx: &mut Ctx<'_>, file: &str, error: &mlua::Error) -> CommandResult {
+        self.disabled.borrow_mut().insert(file.to_owned());
+        ctx.fail(format!(
+            "(script error in {file}: {}. The script is now disabled; the game goes on.)",
+            short_error(error)
+        ))
+    }
+}
+
+/// The scripts' commands, as a mechanic.
+struct ScriptCommands(Rc<Inner>);
+
+impl Mechanic for ScriptCommands {
+    fn name(&self) -> &'static str {
+        "scripts"
+    }
+
+    fn commands(&self) -> Vec<CommandSpec> {
+        self.0.commands.iter().map(|c| c.spec.clone()).collect()
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
+        let Some(script) = self.0.commands.iter().find(|c| c.spec.name == command) else {
+            return CommandResult::Unknown;
+        };
+        if self.0.is_disabled(&script.file) {
+            return ctx.fail(format!(
+                "(/{command} comes from {}, which was disabled after an error.)",
+                script.file
+            ));
+        }
+        match self.0.call(ctx, &script.run, args, None) {
+            Ok(Outcome::Text(text)) => ctx.done(text),
+            Ok(Outcome::Nothing) => ctx.done("Done."),
+            Ok(Outcome::Fail(message)) => ctx.fail(message),
+            Err(e) => self.0.failed(ctx, &script.file, &e),
+        }
+    }
+}
+
+/// The scripts' mixins, as command hooks.
+struct ScriptHooks(Rc<Inner>);
+
+impl CommandHooks for ScriptHooks {
+    fn before(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> Option<CommandResult> {
+        for mixin in self.0.mixins.iter().filter(|m| m.target == command) {
+            if self.0.is_disabled(&mixin.file) {
+                continue;
+            }
+            for function in [&mixin.before, &mixin.replace].into_iter().flatten() {
+                match self.0.call(ctx, function, args, None) {
+                    Ok(Outcome::Nothing) => {}
+                    Ok(Outcome::Text(text)) => return Some(ctx.done(text)),
+                    Ok(Outcome::Fail(message)) => return Some(ctx.fail(message)),
+                    Err(e) => return Some(self.0.failed(ctx, &mixin.file, &e)),
+                }
+            }
+        }
+        None
+    }
+
+    fn after(&self, ctx: &mut Ctx<'_>, command: &str, args: &str, mut text: String) -> String {
+        for mixin in self.0.mixins.iter().filter(|m| m.target == command) {
+            let Some(function) = &mixin.after else {
+                continue;
+            };
+            if self.0.is_disabled(&mixin.file) {
+                continue;
+            }
+            match self.0.call(ctx, function, args, Some(&text)) {
+                Ok(Outcome::Text(new)) => text = new,
+                Ok(_) => {}
+                Err(e) => {
+                    self.0.disabled.borrow_mut().insert(mixin.file.clone());
+                    text.push_str(&format!(
+                        "\n(script error in {}: {}. The script is now disabled.)",
+                        mixin.file,
+                        short_error(&e)
+                    ));
+                }
+            }
+        }
+        text
+    }
+}

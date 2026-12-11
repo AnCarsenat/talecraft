@@ -264,19 +264,31 @@ data:
 A spiral of iron stairs. The lantern room smells of cold oil...
 ```
 
-**3. Add rules with a few lines of Lua:**
+**3. Add rules with a few lines of Lua** (`scripts/*.lua`, sandboxed):
 
 ```lua
--- scripts/dark.lua
+-- scripts/door.lua: a locked door, and a command to unlock it
 local tc = require("talecraft")
-tc.mixin("command:look", {
-  before = function(ctx)
-    if ctx.room.dark and not ctx.player:has("lamp", { lit = true }) then
-      return false, "It's too dark to see."
+
+tc.command {
+  name = "unlock", syntax = "unlock <door>", help = "Unlock a door with a key you carry.",
+  run = function(ctx, args)
+    if not ctx.has("iron_key") then return ctx.fail("You have no key that fits.") end
+    ctx.set("/world/flags/door_open", true)
+    return "The iron key turns with a shriek."
+  end,
+}
+
+tc.mixin("command:go", {
+  before = function(ctx, args)
+    if args == "up" and not ctx.get("/world/flags/door_open") then
+      return false, "The iron door is locked."
     end
   end,
 })
 ```
+
+`scenarios/02-locked-tower` is a complete example, with walkthrough tests.
 
 **4. Add images, NPC agents, minigames, hints and tests** when you're ready. Or open it
 in **Create** and ask the author agent to build it with you. 🚧
