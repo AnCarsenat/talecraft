@@ -67,18 +67,24 @@ Run in order. Stop at the first failure.
 | # | Stage | Command (planned) | Catches |
 |---|---|---|---|
 | 1 | Format | `cargo fmt --all --check` · `gdformat --check godot/` | Style drift |
-| 2 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` · `gdlint godot/` | Bugs, smells |
-| 3 | Build | `cargo build --workspace --all-targets` | Compile errors, GDExtension build |
-| 4 | Unit tests | `cargo nextest run --workspace` (plus `cargo test --doc`) | Logic bugs |
-| 5 | Protocol | `cargo nextest run -p talecraft-protocol` + check that `protocol/schema.json` is up to date | Frontend/core drift |
-| 6 | Scenario replays | `cargo run -p talecraft-cli -- test scenarios/` with the mock provider | Mechanics and regression in real games |
-| 7 | TUI snapshots | `cargo insta test -p talecraft-tui --check` | Layout regressions |
+| 2 | Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` · `gdlint godot/` | Bugs, smells |
+| 3 | Build | `cargo build --workspace --all-targets --locked` | Compile errors, GDExtension build |
+| 4 | Tests | `cargo test --workspace --locked` (unit, integration, doc and snapshot tests, with `INSTA_UPDATE=no`) | Logic bugs |
+| 5 | Protocol | `talecraft schema --check protocol/schema.json` (the generated schema is up to date) | Frontend/core drift |
+| 6 | Scenario walkthroughs | `talecraft test scenarios` (`*.walk` files, mock provider) | Puzzles and mechanics regress |
+| 7 | TUI snapshots | No unreviewed `*.snap.new` / `*.pending-snap` files (the tests run in stage 4) | Blindly accepted layout changes |
 | 8 | Godot headless | `godot --headless --path godot -s tests/run.gd` | Godot client breakage |
 | 9 | Supply chain | `cargo deny check` | Bad licenses, vulnerable crates |
-| 10 | Secrets scan | `gitleaks detect --no-banner` | Leaked keys |
+| 10 | Secrets scan | `gitleaks git` (history) + `gitleaks dir` (working tree, minus ignored files) | Leaked keys |
 
-`scripts/gauntlet.sh --fast` runs stages 1–4 on changed crates only for quick inner loops. The full gauntlet is
-required before you mark a PR ready.
+`scripts/gauntlet.sh --fast` runs stages 1–4 for quick inner loops. The full gauntlet is
+required before you mark a PR ready. `--list` lists the stages.
+
+A stage is **n/a** only when what it checks does not exist yet (no `godot/` project, no
+`*.walk` files). A **missing tool is a failure**, with an install hint. Tools needed
+locally: Rust stable (with rustfmt and clippy), `cargo-deny`, `gitleaks`, and, once
+`godot/` exists, Godot 4 and `gdtoolkit`. CI (`.github/workflows/gauntlet.yml`) runs the
+same script.
 
 ### 3.2 The loop
 

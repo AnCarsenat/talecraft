@@ -1,0 +1,11 @@
+[package]
+name = "talecraft-mcp"
+description = "Talecraft MCP support: client for approved servers and the talecraft mcp server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

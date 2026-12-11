@@ -134,9 +134,9 @@ Downloads for Linux, macOS and Windows will be on the
 [Releases page](https://github.com/AnCarsenat/talecraft/releases) from v0.1. The Godot
 client will ship as a separate download.
 
-### From source 🚧
+### From source
 
-The workspace lands with milestone M0. Until then, this builds nothing useful.
+The CLI builds today, but it doesn't do much yet: see [Status](#status).
 
 You need [Rust](https://rustup.rs) (stable) and a C compiler.
 
@@ -271,6 +271,17 @@ command = "dice-mcp"            # MCP servers: scenarios can ask, you approve
 ```
 
 Keys are never stored in scenarios, saves or logs.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| Design (spec, UI, inspiration) | ✅ done |
+| M0 Foundations: workspace, gauntlet, CI | ✅ done |
+| M1 Core engine: scenario loading, state, parser | 🚧 in progress |
+| M2–M12: protocol, AI, TUI, Godot, scripts, agents, MCP, multiplayer, media, examples | ⏳ planned |
+
+Details in [`TODO.md`](TODO.md).
 
 ## Documentation
 
