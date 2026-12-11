@@ -250,6 +250,7 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
     let scripts = scripts_for(&scenario);
     let script_errors = scripts.errors().to_vec();
     let mut game = Game::with_mechanics(state, scripts.into_mechanics());
+    game.set_puzzles(talecraft_core::hints::parse(&scenario.docs));
     let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
     if !script_errors.is_empty() {
         intro.push_str(&format!(

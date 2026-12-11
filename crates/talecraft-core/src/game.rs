@@ -46,7 +46,8 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 10] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 11] = [
+    ("hint", "hint [puzzle]", "Get a hint, gentle first."),
     (
         "context",
         "context",
@@ -99,7 +100,8 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 10] = [
+const GAME_COMMANDS: [(&str, &str); 11] = [
+    ("/hint [puzzle]", "Get a hint, gentle first."),
     ("/context", "Show exactly what the narrator receives."),
     ("/oops <word>", "Fix the last word of your last command."),
     (
@@ -123,6 +125,7 @@ pub struct Game {
     state: State,
     log: Log,
     mechanics: Mechanics,
+    puzzles: Vec<crate::hints::Puzzle>,
     sessions: HashMap<String, PlayerSession>,
 }
 
@@ -133,6 +136,11 @@ impl Game {
             log,
             ..Game::new(state)
         }
+    }
+
+    /// The scenario's puzzles and hints, for `/hint` (from [`crate::hints::parse`]).
+    pub fn set_puzzles(&mut self, puzzles: Vec<crate::hints::Puzzle>) {
+        self.puzzles = puzzles;
     }
 
     /// Replaces the state and log (loading a save) while keeping this game's mechanics,
@@ -158,6 +166,7 @@ impl Game {
             state,
             log: Log::default(),
             mechanics: Mechanics::builtin(),
+            puzzles: Vec::new(),
             sessions: HashMap::new(),
         }
     }
@@ -239,6 +248,7 @@ impl Game {
                 Err(e) => format!("Could not undo: {e}"),
             }),
             "rewind" => Reply::Text(self.rewind(args)),
+            "hint" | "hints" => self.hint(player, typed, args),
             "oops" => {
                 let word = args.trim();
                 match (word.is_empty(), self.session(player).last_command.clone()) {
@@ -264,6 +274,73 @@ impl Game {
                 None => Reply::Text("There is nothing to repeat yet.".to_owned()),
             },
             _ => self.run_command(player, typed, name, args),
+        }
+    }
+
+    /// `/hint`: list the puzzles; `/hint <number or words>`: the next hint for one.
+    /// Hints seen are kept in `/players/<id>/hints`, so they are saved and undoable.
+    fn hint(&mut self, player: &str, typed: &str, args: &str) -> Reply {
+        if self.puzzles.is_empty() {
+            return Reply::Text(
+                "This scenario has no hints. (Its author can add a hints.md.)".to_owned(),
+            );
+        }
+        let seen = |game: &Game, title: &str| {
+            game.state
+                .get(&format!("/players/{player}/hints/{}", escape(title)))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize
+        };
+        let query = args.trim().to_lowercase();
+        if query.is_empty() {
+            let mut lines = vec!["Hints for:".to_owned()];
+            for (i, puzzle) in self.puzzles.iter().enumerate() {
+                lines.push(format!(
+                    "  {}. {} ({} of {} seen)",
+                    i + 1,
+                    puzzle.title,
+                    seen(self, &puzzle.title),
+                    puzzle.tiers.len()
+                ));
+            }
+            lines.push("Type /hint <number or words> for the next hint, gentle first.".to_owned());
+            return Reply::Text(lines.join("\n"));
+        }
+        let found = match query.parse::<usize>() {
+            Ok(n) => self.puzzles.get(n.wrapping_sub(1)),
+            Err(_) => self.puzzles.iter().find(|p| {
+                query
+                    .split_whitespace()
+                    .all(|w| p.title.to_lowercase().contains(w))
+            }),
+        };
+        let Some(puzzle) = found.cloned() else {
+            return Reply::Text(format!(
+                "No puzzle matches `{}`. /hint lists them.",
+                args.trim()
+            ));
+        };
+        let count = seen(self, &puzzle.title);
+        if count >= puzzle.tiers.len() {
+            return Reply::Text(format!(
+                "No more hints for this one. The last was: {}",
+                puzzle.tiers[puzzle.tiers.len() - 1]
+            ));
+        }
+        let path = format!("/players/{player}/hints/{}", escape(&puzzle.title));
+        let text = format!(
+            "Hint {} of {} ({}): {}",
+            count + 1,
+            puzzle.tiers.len(),
+            puzzle.title,
+            puzzle.tiers[count]
+        );
+        match self.state.set(&path, serde_json::json!(count + 1)) {
+            Ok(change) => {
+                self.log.record(player, typed, &text, vec![change]);
+                Reply::Text(text)
+            }
+            Err(e) => Reply::Text(format!("Could not record the hint: {e}")),
         }
     }
 
@@ -424,7 +501,12 @@ impl Game {
 
     fn complete_argument(&self, player: &str, command: &str, partial: &str) -> Vec<Completion> {
         let partial = partial.trim_start().to_lowercase();
-        let candidates: Vec<(String, String)> = if command == "help" {
+        let candidates: Vec<(String, String)> = if command == "hint" || command == "hints" {
+            self.puzzles
+                .iter()
+                .map(|p| (p.title.clone(), format!("{} hints", p.tiers.len())))
+                .collect()
+        } else if command == "help" {
             self.complete_command("")
                 .into_iter()
                 .map(|c| {
@@ -574,6 +656,11 @@ impl Game {
         );
         lines.join("\n")
     }
+}
+
+/// A JSON Pointer segment: `~` and `/` escaped.
+fn escape(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
 }
 
 /// Replaces the words "it" and "them" with the remembered item (`=id`).
