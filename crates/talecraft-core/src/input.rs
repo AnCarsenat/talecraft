@@ -193,3 +193,25 @@ fn asks_a_question(narration: &str) -> bool {
     let tail: String = narration.trim_end().chars().rev().take(200).collect();
     tail.contains('?')
 }
+
+/// What Enter will do with the text typed so far, for the hint at the end of the
+/// input line (UI.md §3).
+pub fn hint(text: &str) -> &'static str {
+    let text = text.trim_start();
+    match text.chars().next() {
+        None => "say or do something · / command · @ narrator · ? ask",
+        Some('/') => "command",
+        Some('@') => {
+            if text[1..].starts_with(char::is_whitespace) || text.len() == 1 {
+                "talk to the narrator"
+            } else {
+                "talk to an agent"
+            }
+        }
+        Some('?') => "ask (changes nothing)",
+        Some('~') => "narrate",
+        Some('#') => "table chat",
+        Some('\\') => "say/do (escaped)",
+        Some(_) => "say/do",
+    }
+}

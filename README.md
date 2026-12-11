@@ -197,7 +197,8 @@ On first launch, Talecraft detects local servers and walks you through it. 🚧
 ## Play
 
 ```sh
-talecraft play scenarios/01-lamp-and-key    # play in this terminal, narrated by your text profile
+talecraft play scenarios/01-lamp-and-key    # full-screen terminal UI, narrated by your text profile
+talecraft play --plain scenarios/01-lamp-and-key        # plain line mode (automatic when piped)
 talecraft play --show-tools scenarios/01-lamp-and-key   # also show the narrator's ⚙ tool calls
 talecraft check path/to/scenario            # validate a scenario: docs, scripts, assets
 talecraft test scenarios                    # run the walkthrough tests of every example

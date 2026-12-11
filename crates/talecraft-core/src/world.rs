@@ -248,6 +248,16 @@ fn item<'s>(state: &'s State, id: &str) -> Option<&'s Value> {
     state.get(&format!("/world/items/{id}"))
 }
 
+/// The full name of a direction (`n` gives `north`); other exit names unchanged.
+pub fn direction_name(word: &str) -> String {
+    canonical_direction(word).map_or_else(|| word.to_owned(), str::to_owned)
+}
+
+/// An item's display name: its `name`, or its id made readable.
+pub fn display_name(state: &State, id: &str) -> String {
+    item_name(state, id)
+}
+
 fn humanize(id: &str) -> String {
     id.replace(['_', '-'], " ")
 }

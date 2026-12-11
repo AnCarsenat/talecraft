@@ -7,5 +7,13 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[dependencies]
+ratatui.workspace = true
+talecraft-core.workspace = true
+textwrap.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
 [lints]
 workspace = true

@@ -28,6 +28,15 @@ pub enum Reply {
     Quit,
 }
 
+/// A side panel: a title and lines of text (UI.md §5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    /// Panel title.
+    pub title: String,
+    /// Its lines.
+    pub lines: Vec<String>,
+}
+
 /// Per-player memory between lines.
 #[derive(Debug, Clone, Default)]
 struct PlayerSession {
@@ -236,6 +245,52 @@ impl Game {
             parts.push(text);
         }
         parts.join("\n")
+    }
+
+    /// The side panels for a player (UI.md §5): where they are, and what they carry.
+    /// Frontends only draw these.
+    pub fn panels(&self, player: &str) -> Vec<Panel> {
+        let mut panels = Vec::new();
+        let get = |path: String| self.state.get(&path);
+        if let Some(here) = get(format!("/players/{player}/location")).and_then(|v| v.as_str()) {
+            let room = get(format!("/world/rooms/{here}"));
+            let name = room
+                .and_then(|r| r.get("name"))
+                .and_then(|n| n.as_str())
+                .map_or_else(|| here.replace(['_', '-'], " "), str::to_owned);
+            let mut exits: Vec<String> = room
+                .and_then(|r| r.get("exits"))
+                .and_then(|e| e.as_object())
+                .map(|e| e.keys().map(|k| crate::world::direction_name(k)).collect())
+                .unwrap_or_default();
+            exits.sort();
+            let mut lines = vec![name];
+            if !exits.is_empty() {
+                lines.push(format!("Exits: {}", exits.join(", ")));
+            }
+            panels.push(Panel {
+                title: "Location".to_owned(),
+                lines,
+            });
+        }
+        let mut items: Vec<String> = get(format!("/players/{player}/inventory"))
+            .and_then(|v| v.as_array())
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_str())
+                    .map(|id| crate::world::display_name(&self.state, id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        items.sort();
+        if items.is_empty() {
+            items.push("(empty-handed)".to_owned());
+        }
+        panels.push(Panel {
+            title: "Inventory".to_owned(),
+            lines: items,
+        });
+        panels
     }
 
     /// Runs one `/` command for the main agent's `run_command` tool. Nothing is logged:
