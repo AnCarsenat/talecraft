@@ -12,10 +12,12 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 
 ## M1 — Core engine (no AI)
 - [ ] feat: state store (typed, serde) with snapshot + restore
-- [ ] feat: append-only event log + undo
-- [ ] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
+- [ ] feat: append-only event log as a branch tree + undo/rewind
+- [ ] feat: crash-safe autosave every turn; save slots with name, thumbnail, recap
+- [ ] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
+- [ ] feat: `talecraft check <scenario>`: report docs, scripts, assets and errors (first usable command)
 - [ ] feat: optional `scenario.toml` manifest with defaults; validation errors that point to file:line
-- [ ] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `when`, `for`, `priority`, `data`), kind guessing from path
+- [ ] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `keys`, `when`, `for`, `priority`, `data`), kind guessing from path
 - [ ] feat: seed state from doc `data:` blocks (rooms, items, NPCs)
 - [ ] feat: doc index for on-demand docs (`doc.list`, `doc.read`, `doc.search`; BM25 first, embeddings later)
 - [ ] feat: asset registry (path, mime, hash, alt text from docs)
@@ -23,6 +25,9 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: mechanic interface (state schema, commands, tools, hooks, panels, context snippet)
 - [ ] feat: built-in mechanics: `rooms`, `inventory`, `flags`, with scopes (`player`, `shared`, `world`)
 - [ ] feat: command parser with verbs, synonyms, objects (`take`, `get`, `drop`, `go`, `look`)
+- [ ] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, `all`/`except`, pronouns, disambiguation questions, `oops`
+- [ ] feat: input modes Do/Say/Story/Ask (prefixes `>` `"` `~` `?`)
+- [ ] feat: walkthrough tests (`*.walk`) + `talecraft test`
 - [ ] feat: meta commands: `/help`, `/save`, `/load`, `/undo`, `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
 
@@ -44,22 +49,34 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: JSON-in-text tool fallback for models without native tool calling
 - [ ] feat: context builder with named layers + per-layer token budgets
 - [ ] feat: rolling summary + `memory.add` journal
+- [ ] feat: `lore` layer: keyword-triggered docs (`load: keys`)
+- [ ] feat: `steer` layer + `/steer`
+- [ ] feat: story control: retry, alternatives, continue, edit, rewind, branch switch
+- [ ] feat: recap on load (`/recap`), transcript export (`/transcript md|html`)
 - [ ] feat: input routing (meta, then command, then narrator)
 - [ ] feat: per-agent context (layers filtered by agent: docs `for`, visibility)
 
-## M4 — TUI (ratatui)
+## M4 — TUI (ratatui), per docs/UI.md
+- [ ] feat: app shell, screen router, theme system (`dusk`, `parchment`, `terminal`, `high-contrast`)
+- [ ] feat: first-run screen (detect local providers, test connection, demo without AI)
+- [ ] feat: main menu, library, new game setup, load game, settings
 - [ ] feat: layout: transcript, panels, input, status bar
 - [ ] feat: streaming narration
 - [ ] feat: canvas: text + grid layers
 - [ ] feat: image layer via `ratatui-image` (kitty/sixel, then half-blocks, then alt text)
-- [ ] feat: command palette (`Ctrl+K`), choice selection
+- [ ] feat: command palette (`Ctrl+K`), choice selection, input mode switch, keybinding config
+- [ ] feat: overlays: pause, help, branches (`F4`), journal, debug (`F12`)
+- [ ] feat: responsive layout (tabs below 80 cols, overlays below 60)
+- [ ] feat: screen-reader mode (`--screen-reader`)
 - [ ] feat: context mode editor (`F2`), diff review dialog for author mode
 - [ ] test: `insta` snapshot tests (ratatui `TestBackend`) at 80×24 and 160×48
 
 ## M5 — Godot client
 - [ ] feat: `talecraft-godot` GDExtension (gdext) exposing a `TalecraftSession` node that embeds the core
 - [ ] feat: Godot 4 project in `godot/` loading the extension; optional WebSocket mode for a remote core
-- [ ] feat: layout: canvas or image area, transcript, panels, input, choice buttons
+- [ ] feat: all screens from docs/UI.md §4 (menu, library, setup, lobby, join, load, create, settings)
+- [ ] feat: game screen: canvas or image area, transcript, panels, input, choice buttons, retry/alternatives buttons, portraits
+- [ ] feat: dice roll animation, reduce-motion, UI scale, gamepad navigation
 - [ ] feat: render text, grid, image and sprite layers
 - [ ] feat: context editor + diff review
 - [ ] feat: optional per-scenario theme
@@ -73,13 +90,18 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: `debug` mode: state inspector, event log viewer, raw prompt viewer per agent, `/debug mixins <target>`
 - [ ] feat: scenario mode locks (`[modes] allowed = [...]`)
 - [ ] feat: `talecraft new <name> --level N` scaffolder
+- [ ] feat: Create workspace screen (file tree, editor or `$EDITOR`, live checks, author bar, playtest)
 
 ## M7 — Scripts, mixins & minigames
 - [ ] feat: Lua runtime (`mlua`): sandbox (no io/os/net, memory + instruction limits), error isolation
 - [ ] feat: script API: `tc.command`, `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on(hook)`; `ctx.state`, `ctx.player`, `ctx.emit`, `ctx.roll`
 - [ ] feat: mixin registry: targets (`command:`, `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`), ops (`before`, `after`, `replace`, `append`, overrides), ordering + `priority`
 - [ ] feat: mixin-only scenarios as mods via `extends`
-- [ ] feat: built-ins: `stats`, `clock`, `journal`, `relationships`
+- [ ] feat: built-ins: `stats`, `clock`, `journal`, `relationships`, `score`, `achievements`
+- [ ] feat: `dice` checks: visible odds, retryable vs one-shot, `check.show`
+- [ ] feat: `canon` mechanic (`canon.add`, keyed canon in context)
+- [ ] feat: `beats` docs + director nudging
+- [ ] feat: tiered `hints` docs + `/hint`
 - [ ] feat: minigame runner (pause main loop, own input mode + canvas, return `{outcome, data}`)
 - [ ] feat: example minigames in Lua: lockpick (keys), riddle (text), dice duel (choice)
 - [ ] feat: world tools: `room.create`, `npc.create`, `item.create` (author mode, or `allow_improvise`)
@@ -103,7 +125,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: session model: players, roles (`host`, `player`, `spectator`, `gm`), characters, seats + reconnect
 - [ ] feat: `talecraft host` / `talecraft join` (WebSocket + TLS, short-lived join codes)
 - [ ] feat: per-player render state and visibility filtering (whispers, perception, `ai` docs never sent)
-- [ ] feat: turn styles: `free` (batching window), `round` (with timer), `gm` (human approves narration)
+- [ ] feat: views: `shared` (one table) and `private` (separate stories, per-player narration)
+- [ ] feat: character creation from `character_template` docs
+- [ ] feat: content preferences (lines & veils, merged anonymously), `/x` card
+- [ ] feat: turn styles: `free` (batching window), `round` (with timer, optional vote), `gm` (human approves narration)
 - [ ] feat: `/ooc`, `/w`, `/who`; party panel
 - [ ] feat: host controls: mode changes, kick, per-session token/cost budget, rate limits
 - [ ] feat: TUI + Godot lobby screens (host, join, pick character)
@@ -125,6 +150,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] test: replay test for each example with the mock provider
 
 ## Later / ideas
+- [ ] Import SillyTavern Character Card V2 (PNG/JSON) as agent docs, and lorebooks as keyed docs
+- [ ] Scenario import from git URL / zip in the Library
 - [ ] Scenario sharing format (zip + manifest + signature)
 - [ ] Voice narration via TTS providers
 - [ ] Relay/matchmaking service for internet play without port forwarding

@@ -1,114 +1,210 @@
+<div align="center">
+
 # Talecraft
 
-**An AI-narrated text adventure engine where the story is free, but the rules are real.**
+### The story is free. The rules are real.
 
-Talecraft is a modern take on Zork-style games. An AI narrator answers anything you type,
-while a deterministic engine keeps track of the truth: your inventory, the map, stats,
-flags. The AI changes the world only through validated **tools**, so it can't forget
-your lamp or make up a key you never found.
+**Text adventures where an AI narrates anything you type, while a real game engine
+keeps track of what's true.** Write a world in markdown, add rules when you want them,
+and play it in your terminal or in Godot, alone or with friends.
 
-> **Status: pre-alpha, design stage.** This repo currently holds the spec and the plan.
-> See [`TODO.md`](TODO.md) for the roadmap and [`docs/SPEC.md`](docs/SPEC.md) for the
-> full design.
+[Why](#why-talecraft) · [Features](#features) · [Install](#install) ·
+[Play](#play) · [Make a scenario](#make-your-own-scenario-in-two-minutes) ·
+[Friends](#play-with-friends) · [Contribute](#contributing) · [Docs](#documentation)
+
+`Rust` · `ratatui` · `Godot 4` · `local or API models` · `MCP` · `MIT`
+
+</div>
+
+> [!WARNING]
+> **Talecraft is pre-alpha.** The design is complete ([SPEC](docs/SPEC.md),
+> [UI](docs/UI.md)) and the engine is being built in the open, milestone by milestone
+> ([TODO](TODO.md)). Things below marked 🚧 are not there yet. Star or watch the repo to
+> follow along, and [contributions are welcome](#contributing).
 
 ---
 
-## Features (planned)
+## What it feels like
 
-- **A scenario is a folder.** Markdown docs (story, map, items, characters, instructions
-  for the AI), Lua scripts, and any assets (png, webp, ogg...). No required layout.
-- **Scripts and mixins.** Scripts add commands, tools, mechanics and minigames. Mixins
-  change existing ones (wrap, extend or replace), so mods stack cleanly.
-- **Custom mechanics.** Inventory, stats, map, clock, relationships, or your own. Each
-  one adds state, commands, AI tools and UI panels.
-- **Scenarios from tiny to huge.** Start with one markdown file. Add docs, scripts,
-  minigames and art only when you want them.
-- **Minigames.** Lockpicking, dice duels, riddles: small sub-games with their own input
-  and screen.
-- **Local or API models.** Ollama, llama.cpp, KoboldCpp, LM Studio, or Anthropic,
-  OpenAI, OpenRouter and any OpenAI-compatible endpoint.
-- **Two frontends, one core.** A keyboard-first **TUI** and a **Godot 4** client,
-  rendering the same game through the same protocol.
-- **The AI can draw.** ASCII maps and scenes in the terminal, real images in Godot, and
-  generated images when an image model is configured.
-- **Multiple agents.** Narrator, NPCs with private memory, referee, director, artist.
-  Each one can use its own model: local for NPCs, an API model for the narrator.
-- **MCP both ways.** Agents can use tools from any MCP server you approve, and
-  `talecraft mcp` lets external agents play or author a session.
-- **Play with friends.** Host a session; friends join from the TUI or Godot. Per-player
-  characters and inventories, whispers, free, round-based or human-GM turns. Keys stay on
-  the host.
-- **Editable context.** See exactly what the AI receives, and edit it yourself or let
-  the AI edit it in **author mode**, with a diff to approve for every change.
-
-## How it works
+*(Design target. This is what the TUI is being built to do.)*
 
 ```
-Scenario folder ──► CORE  (Rust: state · docs · scripts/mixins · agents · tools · sessions)
- (*.md, *.lua,        │  Talecraft Protocol         │ MCP client ──► MCP servers
-  assets)             │  (in-process / WebSocket)   │ MCP server ◄── external agents
-              ┌───────┴───────────┐
-       TUI (ratatui)      Godot 4 (gdext GDExtension)
-       host or join       host or join
+┌─ The Lamp and the Key ───────────────────────────────── play · turn 6 ───────┐
+│ The hall swallows the lamplight a few steps in. Something      │ Inventory   │
+│ drips. On a stone ledge, a small iron key glints.              │  lamp (lit) │
+│                                                                │ Map         │
+│ > take key                                                     │ [mouth]     │
+│ Taken. It's colder than it should be.                          │   │         │
+│                                                                │ [hall]●     │
+│ > I hum to keep my nerve and listen for the dripping           │             │
+│ Your humming echoes back wrong, half a beat late, as if        │             │
+│ someone further in is humming along. The dripping stops.       │             │
+│                                                                │             │
+│ ? is the echo dangerous                                        │             │
+│ (narrator) Nothing has attacked you. But you don't know that   │             │
+│ it's an echo.                                                  │             │
+├────────────────────────────────────────────────────────────────┴─────────────┤
+│ > _                                                     Do · Tab to change   │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **You type something.**
-2. **Meta commands** (`/save`, `/mode author`, `/context`) are handled by the engine.
-3. **Game commands** (`take lamp`, `go north`) are run deterministically by the
-   mechanics, and the AI then narrates the result.
-4. **Anything else** (`I sing to the troll`) goes to the narrator agent. It writes
-   prose, asks NPC agents to speak, and calls tools such as `inventory.add`,
-   `scene.draw`, `minigame.start` or an MCP tool. The engine validates each call against
-   the rules (and your scripts' mixins).
-5. **The core sends render state** (transcript, panels, canvas) to each player's
-   frontend, showing only what that player is allowed to see.
+`take key` is a **real command**: the key is now in your inventory, and no AI can make
+you forget it. The humming is **pure improvisation**. And when you ask a question with
+`?`, you get an answer that doesn't change the story.
 
-### Modes
+## Why Talecraft
 
-| Mode | What changes |
+AI story games are wonderfully open, but the AI forgets your inventory, invents keys you
+never found, and has no idea what a puzzle is. Classic text adventures have real puzzles
+and real rules, but `I don't understand that` the moment you get creative.
+
+Talecraft is both:
+
+| | Classic IF | AI story games | **Talecraft** |
+|---|---|---|---|
+| Type anything and get a real answer | ✗ | ✔ | ✔ |
+| Inventory, map and rules that can't drift | ✔ | ✗ | ✔ |
+| Puzzles with guaranteed solutions | ✔ | ✗ | ✔ |
+| Write a world without coding | ~ | ✔ | ✔ (markdown) |
+| Extend anything with scripts | ✔ | ~ | ✔ (Lua + mixins) |
+| Runs offline on your own model | ✔ | ~ | ✔ |
+| Several AI characters with their own minds | ✗ | ~ | ✔ |
+| Play with friends | ✗ | ~ | ✔ |
+
+It borrows the best ideas from parser IF, AI story games, tabletop RPGs and virtual
+tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from where.
+
+## Features
+
+**Write worlds like notes**
+- A scenario is **just a folder**: markdown docs for the story, map, items, characters
+  and AI instructions; Lua scripts for rules; any images or sounds.
+- Grow from **one markdown file** to full games with mechanics, minigames and art, one
+  optional step at a time.
+- **Lorebook-style docs** load only when their keywords come up, so big worlds stay
+  cheap.
+- **Walkthrough tests** (`*.walk`) prove your puzzles are still solvable.
+
+**Rules that hold**
+- The engine owns the truth. AI agents change the world only through **validated
+  tools**.
+- Built-in **mechanics**: rooms with an automap, inventory, stats, dice checks with
+  visible odds, clock, relationships, score, canon.
+- **Scripts** add commands, tools and minigames. **Mixins** change existing ones
+  without forking them, so mods stack cleanly.
+
+**You direct the story**
+- Input modes **Do**, **Say**, **Story** and **Ask**.
+- **Retry**, browse **alternatives**, **edit** any line, **rewind**, and keep every
+  **branch**.
+- **Steer** with a short note, and see the full **context** with token counts. No
+  hidden prompts.
+- **Author mode**: the AI co-writes your scenario, and you approve every change as a
+  diff.
+
+**Many minds, many players**
+- **Multiple agents**: a narrator, NPCs with their own memory and secrets, a referee, a
+  director that paces the plot, and an artist.
+- **Play with friends** from the TUI or Godot. Either everyone shares one table, or each
+  player lives their own story in a shared world.
+- Safety tools from tabletop play: **lines & veils** and the **X-card**.
+
+**Your hardware, your models**
+- **Local**: Ollama, llama.cpp, KoboldCpp, LM Studio. **API**: Anthropic, OpenAI,
+  OpenRouter, any OpenAI-compatible endpoint. Mix them, e.g. a local model for NPCs and
+  an API model for the narrator.
+- **Images** when you have an image model (ComfyUI, Forge, APIs, MCP). Without one,
+  everything still works in text.
+- **MCP both ways**: agents use tools from MCP servers you approve, and `talecraft mcp`
+  lets external agents play or author.
+- **Two frontends, one core**: a fast keyboard-first **TUI** and a **Godot 4** client.
+  Same game, same saves.
+
+## Install
+
+### Prebuilt binaries 🚧
+
+Downloads for Linux, macOS and Windows will be on the
+[Releases page](https://github.com/AnCarsenat/talecraft/releases) from v0.1. The Godot
+client will ship as a separate download.
+
+### From source 🚧
+
+The workspace lands with milestone M0. Until then, this builds nothing useful.
+
+You need [Rust](https://rustup.rs) (stable) and a C compiler.
+
+```sh
+git clone https://github.com/AnCarsenat/talecraft.git
+cd talecraft
+cargo build --release
+./target/release/talecraft --help
+```
+
+Or install the CLI directly:
+
+```sh
+cargo install --git https://github.com/AnCarsenat/talecraft talecraft-cli
+```
+
+### A model to narrate
+
+Talecraft works with whatever you have:
+
+| You have | Do this |
 |---|---|
-| `play` | Normal game. The AI narrates and uses gameplay tools only. |
-| `context` | You can view and edit every context layer sent to the AI. |
-| `author` | The AI (and you) can edit the scenario, lore and mechanics. Each change is shown as a diff to accept or reject. |
-| `debug` | Inspect state, the event log and raw prompts. |
+| A decent GPU, want free and offline | Install [Ollama](https://ollama.com), then `ollama pull qwen3:14b` (or any model that fits your hardware) |
+| An API key | `export ANTHROPIC_API_KEY=...` (or `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) |
+| Nothing yet | 🚧 Play the demo without AI: the parser and scripts still run |
 
-### The simple-to-complex ladder
+On first launch, Talecraft detects local servers and walks you through it. 🚧
 
-| Level | You write | You get |
-|---|---|---|
-| 0 | One `story.md` | A free-form AI story |
-| 1 | Several docs + `data:` frontmatter | A Zork-like game with a real map and inventory |
-| 2 | + small scripts (commands, win flags) | Puzzles with guaranteed solutions |
-| 3 | + mechanics, minigames, mixins, assets, extra agents | Full games with systems |
-| 4 | + `extends`, MCP servers, multiplayer | Shared worlds, mods, campaigns with friends |
-| ∞ | Author mode | The AI co-writes the world with you |
+## Play
 
-### A small scenario
-
+```sh
+talecraft check scenarios/01-lamp-and-key   # 🚧 validate a scenario: docs, scripts, assets
+talecraft                                   # 🚧 open the main menu (TUI)
+talecraft play scenarios/01-lamp-and-key    # 🚧 jump straight into a scenario
 ```
-lamp-and-key/
-  story.md        # tone, premise, goal
-  map.md          # rooms, with optional data: frontmatter
-  items.md
-  scripts/
-    dark.lua      # mixin: can't see in dark rooms without a lit lamp
-  assets/
-    cave.webp
+
+In the game:
+- Type what you want to do. `take lamp`, `n`, `x key` and `i` work like a classic text
+  adventure. Anything else goes to the narrator.
+- Press `Tab` to switch between **Do**, **Say** (`"`), **Story** (`~`) and **Ask** (`?`).
+- `Ctrl+R` retries, `Ctrl+Z` undoes, `Ctrl+K` opens the command palette, `F1` shows
+  help, and `Esc` opens the menu.
+
+The full interface is described in [`docs/UI.md`](docs/UI.md).
+
+## Make your own scenario in two minutes
+
+**1. A folder and one file is a game:**
+
+```sh
+mkdir -p my-world && cat > my-world/story.md <<'EOF'
+You wake in a lighthouse whose lamp went dark last night. Ships are due at dawn.
+The keeper is gone. Tone: quiet, eerie, a little hopeful.
+EOF
+talecraft check my-world
 ```
+
+**2. Add structure when you want it.** A map doc with `data:` gives you a real map the
+AI can't forget:
 
 ```markdown
-<!-- map.md -->
 ---
 kind: map
 data:
   rooms:
-    cave_mouth: { exits: { north: hall }, items: [lamp] }
-    hall:       { exits: { south: cave_mouth }, items: [key], dark: true }
+    lantern_room: { exits: { down: stairs }, items: [matches] }
+    stairs:       { exits: { up: lantern_room, down: keepers_room } }
+    keepers_room: { exits: { up: stairs }, items: [logbook], dark: true }
 ---
-# The cave
-The mouth of the cave breathes cold air. Beyond it, the hall is pitch black...
-![cave mouth](assets/cave.webp)
+# The lighthouse
+A spiral of iron stairs. The lantern room smells of cold oil...
 ```
+
+**3. Add rules with a few lines of Lua:**
 
 ```lua
 -- scripts/dark.lua
@@ -116,73 +212,88 @@ local tc = require("talecraft")
 tc.mixin("command:look", {
   before = function(ctx)
     if ctx.room.dark and not ctx.player:has("lamp", { lit = true }) then
-      return false, "It is pitch black. You might be eaten by something."
+      return false, "It's too dark to see."
     end
   end,
 })
 ```
 
-See [`docs/SPEC.md`](docs/SPEC.md) §5–§6 for the full scenario format, scripts and
-mixins.
+**4. Add images, NPC agents, minigames, hints and tests** when you're ready. Or open it
+in **Create** and ask the author agent to build it with you. 🚧
 
-## Configuration (planned)
+The full format is in [`docs/SPEC.md` §5–§7](docs/SPEC.md#5-the-scenario-folder).
+
+## Play with friends 🚧
+
+```sh
+talecraft host scenarios/night-heist      # prints a join code, e.g. K7-QX
+talecraft join 192.168.1.20 --code K7-QX  # your friends, from TUI or Godot
+```
+
+- **Shared table:** everyone sees every action and all chat. Think of a tabletop group.
+- **Separate stories:** everyone lives their own story in the same world. Great for
+  intrigue.
+- Turn styles: free, round-based, party vote, or a human GM.
+- Your API keys and the scenario's secrets never leave the host.
+
+## Configuration
 
 ```toml
 # ~/.config/talecraft/config.toml
 [text.default]
-provider = "ollama"              # or anthropic, openai, openrouter, openai_compat
-model = "llama3.1:8b"
+provider = "ollama"
+model = "qwen3:14b"
 
 [text.claude]
 provider = "anthropic"
-model = "claude-sonnet-5-5"      # key read from ANTHROPIC_API_KEY
+model = "claude-sonnet-5-5"     # key from ANTHROPIC_API_KEY or the OS keyring
 
 [image.default]
-provider = "comfyui"             # optional; image tools stay hidden without one
+provider = "comfyui"            # optional
 url = "http://127.0.0.1:8188"
 
-[mcp.dice]                       # MCP servers; scenarios can ask for them, you approve
-command = "dice-mcp"             # stdio server
-[mcp.wiki]
-url = "http://127.0.0.1:9000/mcp"
+[mcp.dice]
+command = "dice-mcp"            # MCP servers: scenarios can ask, you approve
 ```
 
-API keys come from environment variables or the OS keyring, never from scenario files,
-saves or logs.
+Keys are never stored in scenarios, saves or logs.
 
-## Planned usage
+## Documentation
 
-```sh
-talecraft play scenarios/01-lamp-and-key        # play solo in the TUI
-talecraft host scenarios/03-night-heist         # host a game; prints a join code
-talecraft join 192.168.1.20 --code K7-QX        # join a friend's game
-talecraft serve scenarios/01-lamp-and-key       # headless core for a separate Godot client
-talecraft mcp scenarios/01-lamp-and-key         # expose a session as an MCP server
-talecraft new my-world --level 0                # scaffold a scenario folder
-talecraft test scenarios/                       # replay scenario tests with a mock model
-```
-
-## Tech
-
-- **Language:** Rust (stable), one Cargo workspace
-- **Core:** `serde`, `tokio`, `reqwest`; scripts and mixins in sandboxed Lua (`mlua`); MCP via `rmcp`
-- **TUI:** `ratatui` + `crossterm`, images via `ratatui-image`
-- **Godot:** Godot 4.x with a `gdext` GDExtension that embeds the core; GDScript for layout only
-- **Remote:** `talecraft serve` exposes the protocol over WebSocket
-- **Tests:** `cargo test`/`nextest`, scenario replay with a mock provider, `insta`
-  snapshots of the TUI, Godot headless tests
-
-## Security note
-
-Scenario scripts (level 3) are Lua running in a **sandbox**: no file, OS or network
-access, plus memory and time limits. API keys are never readable from scripts.
+| Doc | What's in it |
+|---|---|
+| [`docs/SPEC.md`](docs/SPEC.md) | The full design: scenarios, scripts, mixins, agents, story control, multiplayer, MCP, providers |
+| [`docs/UI.md`](docs/UI.md) | Every screen, layout, flow and keybinding |
+| [`docs/INSPIRATION.md`](docs/INSPIRATION.md) | What similar games do well, and what Talecraft takes from them |
+| [`TODO.md`](TODO.md) | The roadmap, milestone by milestone |
+| [`AGENTS.md`](AGENTS.md) | How to contribute: GitHub flow and the gauntlet loop |
 
 ## Contributing
 
-Read [`AGENTS.md`](AGENTS.md). It covers the GitHub flow, branch and commit rules, and
-the gauntlet loop that every change must pass. This applies to humans and AI agents
-alike.
+Talecraft is built in the open and you're welcome to help: code, scenarios, docs, art,
+or ideas.
+
+**Good first steps**
+- **Write a scenario.** It's just markdown. Scenarios make the best bug reports.
+- **Pick a TODO item.** Every [`TODO.md`](TODO.md) line is sized for one pull request.
+  Comment on or open an issue to claim it.
+- **Report bugs and ideas** in [Issues](https://github.com/AnCarsenat/talecraft/issues).
+
+**How we work** (details in [`AGENTS.md`](AGENTS.md); it applies to humans and AI
+coding agents alike):
+1. Branch from `main`: `feat/…`, `fix/…`, `docs/…`.
+2. Write the test first, then the code.
+3. Run the **gauntlet** until it's all green: `scripts/gauntlet.sh` (format, clippy,
+   build, tests, scenario walkthroughs, snapshots, supply chain, secrets).
+4. Open a PR with a [Conventional Commit](https://www.conventionalcommits.org) title.
+   It is reviewed and squash-merged.
+
+```sh
+git clone https://github.com/AnCarsenat/talecraft.git && cd talecraft
+scripts/gauntlet.sh --fast    # format, lint, build, unit tests
+scripts/gauntlet.sh           # everything, before opening a PR
+```
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+[MIT](LICENSE). Scenarios you write are yours. License them however you like.
