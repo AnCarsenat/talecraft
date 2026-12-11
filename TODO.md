@@ -26,7 +26,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: built-in mechanics: `rooms`, `inventory`, `flags`, with scopes (`player`, `shared`, `world`)
 - [ ] feat: command parser with verbs, synonyms, objects (`take`, `get`, `drop`, `go`, `look`)
 - [ ] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, `all`/`except`, pronouns, disambiguation questions, `oops`
-- [ ] feat: input modes Do/Say/Story/Ask (prefixes `>` `"` `~` `?`)
+- [ ] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
+- [ ] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
+- [ ] feat: built-in commands per SPEC §8.1 (`/travel` with route finding over known rooms)
+- [ ] feat: `input.complete`: Tab completion for commands, arguments, agent and player names
 - [ ] feat: walkthrough tests (`*.walk`) + `talecraft test`
 - [ ] feat: meta commands: `/help`, `/save`, `/load`, `/undo`, `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
@@ -64,7 +67,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: streaming narration
 - [ ] feat: canvas: text + grid layers
 - [ ] feat: image layer via `ratatui-image` (kitty/sixel, then half-blocks, then alt text)
-- [ ] feat: command palette (`Ctrl+K`), choice selection, input mode switch, keybinding config
+- [ ] feat: one input line on every screen with live prefix hint + tint; command palette (`Ctrl+K`); choices by number; shortcuts run typed commands; keybinding config
 - [ ] feat: overlays: pause, help, branches (`F4`), journal, debug (`F12`)
 - [ ] feat: responsive layout (tabs below 80 cols, overlays below 60)
 - [ ] feat: screen-reader mode (`--screen-reader`)

@@ -11,8 +11,11 @@ Only the drawing differs. Section numbers in [`SPEC.md`](SPEC.md) are written as
 
 1. **One main screen while playing.** Everything else is a short menu or an overlay
    that closes with `Esc`.
-2. **Keyboard first, mouse welcome.** Every action has a key. In Godot every action is
-   also clickable, and menus work with a gamepad.
+2. **Everything goes through the terminal.** Every screen has the same input line, and
+   every action is a typed command (SPEC §8). Menus, keys and buttons are
+   **shortcuts**: picking one runs its command and adds it to the input history, so
+   players learn the commands by using the UI. In Godot everything is also clickable,
+   and menus work with a gamepad.
 3. **Show the story, hide the machinery.** Panels, tokens and models are one key away,
    never in the way.
 4. **Never lose work.** Autosave every turn. Leaving a screen with unsaved edits asks
@@ -51,7 +54,12 @@ Only the drawing differs. Section numbers in [`SPEC.md`](SPEC.md) are written as
 - **Speakers have colours.** The narrator uses the default text colour. Each NPC agent
   and each player gets a stable colour from the theme palette, so the transcript is
   readable at a glance. Colour is never the only signal: names are always shown too.
-- **Input modes have glyphs:** `>` Do, `"` Say, `~` Story, `?` Ask.
+- **The input line reads the prefix as you type** and shows a hint on the right:
+  *(none)* say/do · `/` command · `@` direct the narrator · `?` ask · `~` narrate ·
+  `#` table chat. The text is tinted to match (for example, commands in the accent
+  colour, `@` in amber), so you always know what Enter will do.
+- **On menu screens**, plain text **filters** the list, `/` runs a command, `↑`/`↓` and
+  Enter pick an item, and `Esc` goes back.
 - **Themes:** `dusk` (default dark), `parchment` (light), `terminal` (green on black),
   `high-contrast`. A scenario can suggest a Godot theme and accent colour. The player's
   choice always wins.
@@ -101,28 +109,32 @@ Shown only when no text provider is configured.
 │                      T A L E C R A F T                                       │
 │              the story is free, the rules are real                           │
 │                                                                              │
-│                  ▸ Continue      Night Heist · 14 min ago                    │
-│                    New game                                                  │
-│                    Load game                                                 │
-│                    Join game                                                 │
-│                    Create                                                    │
-│                    Settings                                                  │
-│                    Quit                                                      │
+│      ▸ Continue      /continue    Night Heist · 14 min ago                   │
+│        New game      /new                                                    │
+│        Load game     /load                                                   │
+│        Join game     /join                                                   │
+│        Create        /create                                                 │
+│        Settings      /settings                                               │
+│        Quit          /quit                                                   │
 │                                                                              │
-│                                                                              │
-│  ollama · qwen3:14b                                          v0.1.0 · ? help │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ > /new night_                                    Tab: night-heist, nightfall │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  ollama · qwen3:14b                                          v0.1.0 · /help  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-| Item | Does |
-|---|---|
-| **Continue** | Resumes the most recent autosave. Hidden if there is none. Shows the scenario and time. |
-| **New game** | Opens the Library (4.3). |
-| **Load game** | Opens Load game (4.7). |
-| **Join game** | Opens Join (4.6). |
-| **Create** | Opens the Library filtered to your own scenarios, with **New scenario** on top (4.8). |
-| **Settings** | Opens Settings (4.9). |
-| **Quit** | Exits. Asks first only if something is unsaved. |
+| Item | Command | Does |
+|---|---|---|
+| **Continue** | `/continue` | Resumes the most recent autosave. Hidden if there is none. Shows the scenario and time. |
+| **New game** | `/new [scenario]` | Opens the Library (4.3); with a name, goes straight to New game setup. |
+| **Load game** | `/load [save]` | Opens Load game (4.7). |
+| **Join game** | `/join [address] [code]` | Opens Join (4.6); with both arguments, connects directly. |
+| **Create** | `/create [scenario]` | Opens the Library filtered to your scenarios, or the Create workspace for one (4.8). |
+| **Settings** | `/settings [category]` | Opens Settings (4.9). |
+| **Quit** | `/quit` | Exits. Asks first only if something is unsaved. |
+
+Selecting an item with the arrows and Enter runs the same command.
 
 - The footer shows the active text provider and model. Selecting it jumps to
   Settings → Providers. It turns red if the last connection test failed.
@@ -132,7 +144,7 @@ Shown only when no text provider is configured.
 ### 4.3 Library
 
 ```
-┌─ Library ─────────────────────── / search ── tags: all ▾ ── players: any ▾ ──┐
+┌─ Library ──────────────────── type to filter ── tags: all ▾ ── players: any ▾ ┐
 │ ▸ Night Heist           heist·stealth   1-4p  1-2h  teen │ ┌──────────────┐  │
 │   The Lamp and the Key  classic·cave    1p    20m   all  │ │  (cover art) │  │
 │   Locked Tower          puzzle          1p    45m   all  │ └──────────────┘  │
@@ -147,7 +159,7 @@ Shown only when no text provider is configured.
 │                                                          │ (optional), MCP:  │
 │                                                          │ dice (approve)    │
 ├──────────────────────────────────────────────────────────┴───────────────────┤
-│ Enter play solo · h host · e edit · o open folder · i import · Esc back      │
+│ Enter /play · /host · /edit · /open · /import <path|zip|git url> · Esc back  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -197,10 +209,10 @@ a *Randomize* button and a short preview of the resulting character sheet.
 │    Chloé    player (creating…)  … │  Content teen · merged lines & veils (2) │
 │    — empty seat —                 │  Budget  200k tokens                     │
 ├───────────────────────────────────┴──────────────────────────────────────────┤
-│ Chloé: one sec, picking a name                                               │
+│ # Chloé: one sec, picking a name                                             │
 │ > _                                                                          │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ r ready · c character · Tab chat · k kick (host) · s start (host) · Esc leave│
+│ /ready · /character · # chat · /kick (host) · /start (host) · /leave         │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -208,7 +220,7 @@ a *Randomize* button and a short preview of the resulting character sheet.
 - **Start** is enabled when every player is ready. The host can force-start.
 - Content preferences are merged **anonymously**: the lobby shows how many apply, never
   who set them.
-- The lobby chat is `/ooc` and is never sent to agents.
+- Lobby chat uses `#` (table chat) and is never sent to agents.
 
 ### 4.6 Join
 
@@ -250,19 +262,21 @@ For building scenarios with or without the AI. It opens a scenario in **author m
 │  assets/ (4)       │ ---                                   │                 │
 │                    │ # The docks                           │ [Playtest]      │
 ├────────────────────┴───────────────────────────────────────┴─────────────────┤
-│ author> add a sewer entrance under the docks that leads to the vault         │
+│ > add a sewer entrance under the docks that leads to the vault   → author    │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Files:** the scenario tree. `n` creates a doc from a template (lore, map, character,
+- **Files:** the scenario tree. `/new-doc <kind> <name>` creates a doc from a template (lore, map, character,
   hints...).
-- **Editor:** a simple markdown and Lua editor, or `o` to open the file in your
+- **Editor:** a simple markdown and Lua editor (`/open <file>`), or `/edit-external` to open the file in your
   `$EDITOR` / OS editor. The engine hot-reloads on save.
 - **Checks:** live results of `talecraft check` (discovery, frontmatter, script errors)
   and the walkthrough tests.
-- **Author bar:** ask the author agent for changes. Each change opens the **Diff review**
+- **Input line:** here there is no story, so plain text goes to the **author** agent
+  (the same as `@author`). Commands work as usual (`/check`, `/test`, `/playtest`).
+  Ask the author agent for changes. Each change opens the **Diff review**
   overlay (6.4).
-- **Playtest** (`F5`) starts a solo game in a split, with debug mode available.
+- **Playtest** (`/playtest`, `F5`) starts a solo game in a split, with debug mode available.
 
 ### 4.9 Settings
 
@@ -275,7 +289,7 @@ immediately. `Esc` goes back.
 | **Agents** | Default profile per role (narrator, NPCs, referee, director, artist); per-turn budget. |
 | **MCP servers** | Add (stdio command or URL), test, see which tools each one exposes, revoke scenario approvals. |
 | **Display** | Theme, font sizes, image protocol (auto, kitty, sixel, half-blocks, off), panel side, transcript width. |
-| **Gameplay** | Default input mode, autosave interval, visible checks, streaming speed, recap on load. |
+| **Gameplay** | Autosave interval, visible checks, streaming speed, recap on load. |
 | **Content** | Your lines and veils, maximum rating. |
 | **Accessibility** | Screen-reader mode, reduce motion, high contrast, dyslexia-friendly font (Godot), text speed. |
 | **Controls** | Keybindings (rebindable), gamepad layout (Godot). |
@@ -289,19 +303,19 @@ The heart of Talecraft. One screen, four regions.
 
 ```
 ┌─ Night Heist ─────────────────────────────────── play · round 3 · Ana ───────┐
-│ ┌─ canvas (when used) ──────────────────────┐ │ Inventory              (i)  │
+│ ┌─ canvas (when used) ──────────────────────┐ │ Inventory                   │
 │ │   ~~~~~ the vault door ~~~~~               │ │  lockpick                    │
 │ │   [####]  (image or ASCII art)             │ │  lantern (lit)               │
 │ └───────────────────────────────────────────┘ │ Stats                        │
 │ The corridor smells of oil and old coins. A   │  Stealth ████████░░ 8        │
-│ guard snores against the far wall.            │ Map                    (m)   │
+│ guard snores against the far wall.            │ Map                          │
 │                                               │   [docks]─[alley]            │
 │ Vex  "Two minutes. Then the shift changes."   │      │                       │
 │                                               │   [sewer]─[VAULT]●           │
-│ > pick the lock   [Lockpicking 65%]           │ Party                        │
+│ Ana  I pick the lock  [Lockpicking 65%]       │ Party                        │
 │ 🎲 Lockpicking: 41 + 10 vs 50 → success       │  Ana ●  Ben ●  Chloé ○       │
 ├───────────────────────────────────────────────┴──────────────────────────────┤
-│ > _                                                     Do · Tab to change   │
+│ > I'd better hurry_                    say/do · / command · @ narrator · ? ask│
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ qwen3:14b · 2.1k/8k ctx · 0.4 s       ^K palette · F1 help · Esc menu        │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -311,15 +325,15 @@ The heart of Talecraft. One screen, four regions.
 |---|---|
 | **Header** | Scenario title · mode · turn/round · your player name. In author or debug mode the mode is highlighted. |
 | **Transcript** (left) | Narration, speech (speaker name in colour), your inputs with their mode glyph, inline choices, check results. Scrolls with `PgUp`/`PgDn`; `Home` jumps to the start of the branch. |
-| **Canvas** (top of transcript) | Appears when a scene draws something; `v` collapses it. |
-| **Panels** (right) | Stacked panels from mechanics: inventory, stats, map (automap), party, journal. `Tab` focuses them; each has a hotkey; `]` hides the whole column. |
-| **Input bar** | The current input mode glyph, then text. Shows "waiting for 2 players" or a round timer in multiplayer. |
+| **Canvas** (top of transcript) | Appears when a scene draws something; `/canvas` (`F7`) collapses it. |
+| **Panels** (right) | Stacked panels from mechanics: inventory, stats, map (automap), party, journal. Each panel has a command (`/inventory`, `/map`...) that opens it full-size; `/panels` (`F6`) hides or shows the column. |
+| **Input bar** | The one input line, with the live prefix hint on the right. Shows "waiting for 2 players" or a round timer in multiplayer. |
 | **Status bar** | Model · context used/limit · last latency (and cost for API models) · key hints. |
 
 - **Below 80 columns**, panels move to a tab strip under the header (`1..5` switches).
-  **Below 60 columns**, panels are reachable only by hotkey, as overlays.
-- **Choices** appear as numbered lines in the transcript. Press `1`–`9`, or keep typing
-  freely.
+  **Below 60 columns**, panels open only by command (`/inventory`...), as overlays.
+- **Choices** appear as numbered lines in the transcript. Type the number and Enter, or
+  type anything else.
 
 ### 5.2 Godot layout
 
@@ -336,13 +350,14 @@ The heart of Talecraft. One screen, four regions.
 │                                                       │                  │
 │  [1] Sneak past   [Sneak 65%]   [2] Bribe   [3] Run   │                  │
 ├───────────────────────────────────────────────────────┴──────────────────┤
-│ [ Do ▾ ]  type here…                                       [ Send ]  ⟲ ⇆ │
+│ [say/do] type here…   (chip shows the prefix meaning)      [ Send ]  ⟲ ⇆ │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
 - The same regions as the TUI. The canvas is larger and shows real images.
 - Choices are buttons. Checks show the odds on the button, then an animated dice roll.
-- `⟲` is Retry and `⇆` is Alternatives, next to the input.
+- `⟲` runs `/retry` and `⇆` runs `/alt`. Clicking the prefix chip lists the prefixes
+  and inserts one.
 - Panels collapse individually. On narrow windows, the panel column becomes a drawer.
 - Optional **portraits**: if a character doc has an image, it is shown next to that
   speaker's lines.
@@ -354,7 +369,7 @@ The heart of Talecraft. One screen, four regions.
   (`Ana ✔ Ben … Chloé ✔`). Submitted actions stay hidden until the round resolves.
 - **Private view:** your transcript shows only your story. A small **Party** panel shows
   who's online and where their character is (if your character would know). Party chat
-  (if enabled) opens with `Tab` into a chat line, separate from the story.
+  (if enabled) uses `#`, shown in a separate chat strip, not in the story.
 - **GM** (in `gm` turns): a **Pending** panel shows the drafted narration with
   **Approve**, **Edit** and **Regenerate**, before players see it.
 
@@ -364,49 +379,49 @@ All overlays open over the game screen and close with `Esc`.
 
 | # | Overlay | Opens with | Purpose |
 |---|---|---|---|
-| 6.1 | **Pause menu** | `Esc` | Resume · Save · Load · Settings · Transcript export · Quit to menu |
-| 6.2 | **Command palette** | `Ctrl+K` | Fuzzy search over every action and meta command, with its key shown |
-| 6.3 | **Context editor** | `F2` (context mode) | Pick an agent; see each layer with its token count; edit layers inline; reset to automatic |
-| 6.4 | **Diff review** | Automatic in author mode | Per-file diff of proposed changes; accept or reject each hunk or all; `e` edits before accepting |
-| 6.5 | **Branches** | `F4` | A tree of the story; each node shows the turn and its first line; Enter switches; `n` names a branch |
-| 6.6 | **Journal** | `j` | Handouts, quests/beats revealed, canon facts, hints used |
+| 6.1 | **Pause menu** | `/menu`, `Esc` | Resume · Save · Load · Settings · Transcript export · Quit to menu (each item shows its command) |
+| 6.2 | **Command palette** | `Ctrl+K` | Fuzzy search over every command available right now, with its shortcut; Enter inserts it into the input line |
+| 6.3 | **Context editor** | `/context [agent]`, `F2` (context mode) | Pick an agent; see each layer with its token count; edit layers inline; reset to automatic |
+| 6.4 | **Diff review** | Automatic in author mode; `/diff` reopens it | Per-file diff of proposed changes; accept or reject each hunk or all; `e` edits before accepting |
+| 6.5 | **Branches** | `/branches`, `F4` | A tree of the story; each node shows the turn and its first line; Enter switches; `n` names a branch |
+| 6.6 | **Journal** | `/journal` | Handouts, quests/beats revealed, canon facts, hints used |
 | 6.7 | **Minigame** | Started by the game | Takes the canvas and input until it ends; its own key help in the footer |
-| 6.8 | **Help** | `F1` or `?` on empty input | Keys, input modes, current scenario's commands |
-| 6.9 | **Debug** | `F12` (debug mode) | State tree, event log, mixin chains, raw prompts and replies per agent |
+| 6.8 | **Help** | `/help [command]`, `F1` | Prefixes, keys, and the commands available right now |
+| 6.9 | **Debug** | `/debug [what]`, `F12` (debug mode) | State tree, event log, mixin chains, raw prompts and replies per agent |
 
 ## 7. Keybindings (defaults, all rebindable)
 
-| Key | Action |
-|---|---|
-| `Enter` | Send input |
-| `Tab` | Cycle input mode (Do → Say → Story → Ask) |
-| `Shift+Tab` | Cycle focus: input → transcript → panels |
-| `Ctrl+K` | Command palette |
-| `Ctrl+R` | Retry last narration |
-| `←` / `→` (transcript focus, last narration) | Previous / next alternative |
-| `Ctrl+Enter` (empty input) | Continue |
-| `Ctrl+Z` | Undo one turn |
-| `e` (transcript focus) | Edit selected line |
-| `1`–`9` | Pick a choice |
-| `↑` / `↓` (input) | Input history |
-| `PgUp` / `PgDn` | Scroll the transcript |
-| `i` `m` `j` `p` | Inventory · Map · Journal · Party (when input is empty) |
-| `]` | Show or hide the panel column |
-| `v` | Show or hide the canvas |
-| `F1` | Help |
-| `F2` | Context editor (context mode) |
-| `F4` | Branches |
-| `F5` | Playtest (Create screen) |
-| `F12` | Debug overlay (debug mode) |
-| `Esc` | Close the overlay, or open the pause menu |
+Every shortcut runs a typed command, and the command appears in the input history.
+There are **no single-letter shortcuts**, so typing is never hijacked.
 
-Single-letter keys work only when the input line is empty, so typing is never hijacked.
-In Godot, the same shortcuts apply, and every action is also a button or a menu item.
+| Key | Runs / does |
+|---|---|
+| `Enter` | Send the input line |
+| `Tab` | Complete the command, argument, agent or player name |
+| `↑` / `↓` | Input history (in menus: move the selection) |
+| `Shift+Tab` | Move focus: input → transcript → panels (for scrolling and selecting) |
+| `PgUp` / `PgDn` | Scroll the transcript |
+| `Ctrl+K` | Command palette |
+| `Ctrl+R` | `/retry` |
+| `Alt+←` / `Alt+→` | `/alt` previous / next |
+| `Ctrl+Enter` | `/continue` |
+| `Ctrl+Z` | `/undo` |
+| `F1` | `/help` |
+| `F2` | `/context` (context mode) |
+| `F4` | `/branches` |
+| `F5` | `/playtest` (Create workspace) |
+| `F6` | `/panels` |
+| `F7` | `/canvas` |
+| `F12` | `/debug` (debug mode) |
+| `Esc` | Close the overlay, or `/menu` |
+
+In Godot, the same shortcuts apply, and every command is also reachable from a button or
+menu item that shows its command in a tooltip.
 
 ## 8. Accessibility
 
 - **Screen-reader mode (TUI):** a linear layout with no borders, no panels beside the
-  transcript, and no cursor tricks. Panels are read on demand (`i`, `m`...). New
+  transcript, and no cursor tricks. Panels are read on demand (`/inventory`, `/map`...). New
   narration is announced as plain lines. Turned on by `--screen-reader` or in Settings.
 - **Godot:** all controls have accessible names. Narration can be read by the OS screen
   reader. The UI scales from 75 % to 200 %.
@@ -416,8 +431,8 @@ In Godot, the same shortcuts apply, and every action is also a button or a menu 
   transitions.
 - **Time pressure:** round timers can be turned off per player, or set to "pause for
   me".
-- **Maps:** the automap is also available as a text list of rooms and exits (`m` then
-  `t`).
+- **Maps:** the automap is also available as a text list of rooms and exits
+  (`/map text`).
 
 ## 9. Sizes and scaling
 
@@ -429,7 +444,8 @@ In Godot, the same shortcuts apply, and every action is also a button or a menu 
 ## 10. Acceptance checks for the UI
 
 - Every screen in §4 is reachable by keyboard alone, in both frontends.
-- Every action in §7 also appears in the command palette.
+- Every action on every screen is a typed command, and every shortcut and button runs
+  one (no action exists only as a key or a click).
 - TUI snapshot tests cover each screen at 80×24 and 160×48, plus screen-reader mode.
 - Godot headless tests open each screen and verify it renders the same protocol state as
   the TUI snapshot.

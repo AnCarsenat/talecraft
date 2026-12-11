@@ -9,8 +9,8 @@ solved it well.
 
 | They do well | Talecraft adopts | Spec |
 |---|---|---|
-| A terse, forgiving parser: `x` for examine, `n/s/e/w`, `g` for again, `take all`, pronouns (`it`, `them`), `oops` to fix a typo | Same verbs and shortcuts built into the command parser | §8.2 |
-| Disambiguation ("Which key do you mean, the brass key or the iron key?") instead of guessing | The parser asks, and the answer is a single word | §8.2 |
+| A terse, forgiving parser: `x` for examine, `n/s/e/w`, `g` for again, `take all`, pronouns (`it`, `them`), `oops` to fix a typo | The same verbs and shortcuts as `/` commands (`/x`, `/n`, `/g`, `/take all`) | §8.1 |
+| Disambiguation ("Which key do you mean, the brass key or the iron key?") instead of guessing | The parser asks, and the answer is a single word | §8.1 |
 | `undo` is always available | Undo, plus a full branch tree | §9 |
 | Atmosphere from a few precise words | Style docs plus a "brevity" setting per scenario | §5.4 |
 | Score and a sense of progress | Optional `score` and `achievements` mechanics | §6.2 |
@@ -24,8 +24,8 @@ solved it well.
 
 | They do well | Talecraft adopts | Spec |
 |---|---|---|
-| **Input modes**: *Do*, *Say*, *Story* (write narration yourself) | `Do` / `Say` / `Story` / `Ask` modes, with a one-key switch | §8.1 |
-| **Retry / Continue / Erase / Edit** on any AI output | All four, on any narration line | §9 |
+| **Input modes**: *Do*, *Say*, *Story* (write narration yourself) | No mode switching: plain text is say or do, decided by context. Prefixes for the rest: `/` command, `@` direct the AI, `?` ask, `~` narrate | §8 |
+| **Retry / Continue / Erase / Edit** on any AI output | `/retry`, `/continue`, `/undo`, `/edit` | §9 |
 | **World info / lorebook / story cards**: entries injected only when their keywords appear | `load: keys` docs with `keys: [...]` | §5.1, §14 |
 | **Memory** (always-on facts) and **Author's note** (a short steer near the end of the prompt) | The `memory` layer and the `steer` layer, which players can edit in play (`/steer`) | §9, §14 |
 | **Context viewer** with token counts | `/context` with per-layer token counts | §14 |
@@ -40,7 +40,7 @@ That's why game state is engine-owned (§2).
 
 | They do well | Talecraft adopts | Spec |
 |---|---|---|
-| **Swipes**: generate alternative replies and pick one | `Alternatives` (`←`/`→` on the last narration) | §9 |
+| **Swipes**: generate alternative replies and pick one | `/alt` (`Alt+←`/`Alt+→`) | §9 |
 | **Group chats** with several characters, each with its own card | Multiple agents with `kind: agent` docs | §10 |
 | **Character cards** (PNG with embedded JSON, a widely shared format) | Import Character Card V2 as agent docs (later) | TODO |
 | Extensions ecosystem | Scripts, mixins and MCP | §6, §16 |
