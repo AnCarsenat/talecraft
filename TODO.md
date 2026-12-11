@@ -62,7 +62,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: `steer` layer + `/steer`
 - [ ] feat: story control: retry, alternatives, continue, edit, rewind, branch switch
 - [ ] feat: recap on load (`/recap`), transcript export (`/transcript md|html`)
-- [ ] feat: input routing (meta, then command, then narrator)
+- [x] feat: input routing (meta, then command, then narrator)
 - [ ] feat: main agent context layers (SPEC §14); sub-agent context (agent doc, `sees`, memory, task)
 
 ## M4 — TUI (ratatui), per docs/UI.md
@@ -120,8 +120,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: world tools: `room.create`, `npc.create`, `item.create` (author mode, or `allow_improvise`)
 
 ## M8 — Agent loop & sub-agents (like Claude Code)
-- [ ] feat: main agent turn loop exactly as SPEC §10.2 (steps A–G), with `?`/`@`/`~` variants
-- [ ] feat: per-turn budget (model calls, sub-agent runs, tokens) with a final no-tools narration call
+- [x] feat: main agent turn loop as SPEC §10.2 (steps A–G), with `?`/`@`/`~` variants; `run_command` + `get_state` tools; one story turn = one undo step
+- [x] feat: `talecraft play` narrated by a text profile (`--profile`, `--config`, `--show-tools`)
+- [x] feat: per-turn model-call budget with a final no-tools narration call
+- [ ] feat: token budget per turn and per session
 - [ ] feat: tool activity lines in the transcript (`/tools on|off`)
 - [ ] feat: sub-agents: `kind: agent` docs (`name`, `description`, `profile`, `speaks`, `tools`, `sees`), `agent.run(name, task)`, only when specified
 - [ ] feat: `[agents] enable` / `allow_create`, `/agents enable <name>`, Settings → Agents

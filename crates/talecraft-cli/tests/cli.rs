@@ -215,9 +215,12 @@ fn play_reads_lines_and_prints_replies() {
     let tmp = TempDir::new().unwrap();
     lamp_scenario(tmp.path(), "");
 
+    let home = TempDir::new().unwrap();
     let mut child = talecraft()
         .arg("play")
         .arg(tmp.path())
+        .env("HOME", home.path())
+        .env_remove("XDG_CONFIG_HOME")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -237,5 +240,40 @@ fn play_reads_lines_and_prints_replies() {
         "the intro describes the start room: {stdout}"
     );
     assert!(stdout.contains("Taken: lamp."), "{stdout}");
-    assert!(stdout.contains("No narrator yet"), "{stdout}");
+    assert!(stdout.contains("no narrator configured"), "{stdout}");
+    assert!(stdout.contains("only /commands work"), "{stdout}");
+}
+
+#[test]
+fn play_with_a_narrator_profile_narrates_plain_text() {
+    use std::io::Write;
+    let tmp = TempDir::new().unwrap();
+    lamp_scenario(tmp.path(), "");
+    let config = tmp.path().join("config.toml");
+    fs::write(
+        &config,
+        "[text.demo]\nprovider = \"mock\"\nmodel = \"none\"\n",
+    )
+    .unwrap();
+
+    let mut child = talecraft()
+        .args(["play", "--show-tools", "--config"])
+        .arg(&config)
+        .arg(tmp.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"I hum a tune\n/quit\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("(narrator: mock)"), "{stdout}");
+    assert!(stdout.contains("(mock narrator)"), "{stdout}");
 }
