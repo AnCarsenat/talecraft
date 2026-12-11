@@ -135,6 +135,15 @@ impl Game {
         }
     }
 
+    /// A game over a starting state with the given mechanics (built-ins plus, e.g.,
+    /// scenario scripts and their mixins).
+    pub fn with_mechanics(state: State, mechanics: Mechanics) -> Self {
+        Game {
+            mechanics,
+            ..Game::new(state)
+        }
+    }
+
     /// A game over a starting state, with the built-in mechanics.
     pub fn new(state: State) -> Self {
         Game {
@@ -359,17 +368,22 @@ impl Game {
     }
 
     fn complete_command(&self, typed: &str) -> Vec<Completion> {
-        let mut entries: Vec<(&str, &[&str], &str, &str)> = self
+        // (name, aliases, usage, help) for every mechanic command and engine command.
+        let mut entries: Vec<(String, Vec<String>, String, String)> = self
             .mechanics
             .commands()
+            .into_iter()
             .map(|(_, spec)| (spec.name, spec.aliases, spec.syntax, spec.help))
             .collect();
-        entries.extend(
-            GAME_COMPLETIONS
-                .iter()
-                .map(|(n, u, h)| (*n, &[][..], *u, *h)),
-        );
-        let rank = |(name, aliases, _, _): &(&str, &[&str], &str, &str)| {
+        entries.extend(GAME_COMPLETIONS.iter().map(|(name, usage, help)| {
+            (
+                (*name).to_owned(),
+                Vec::new(),
+                (*usage).to_owned(),
+                (*help).to_owned(),
+            )
+        }));
+        let rank = |name: &str, aliases: &[String]| {
             if name.starts_with(typed) {
                 Some(0)
             } else if aliases.iter().any(|a| a.starts_with(typed)) {
@@ -381,17 +395,16 @@ impl Game {
             }
         };
         let mut ranked: Vec<(usize, Completion)> = entries
-            .iter()
-            .filter_map(|entry| {
-                let (name, _, syntax, help) = *entry;
-                rank(entry).map(|r| {
+            .into_iter()
+            .filter_map(|(name, aliases, syntax, help)| {
+                rank(&name, &aliases).map(|r| {
                     let needs_more = syntax.contains('<');
                     (
                         r,
                         Completion {
                             text: format!("/{name}{}", if needs_more { " " } else { "" }),
                             label: format!("/{syntax}"),
-                            detail: help.to_owned(),
+                            detail: help,
                         },
                     )
                 })
@@ -417,7 +430,7 @@ impl Game {
             let Some(spec) = self.mechanics.spec(command) else {
                 return Vec::new();
             };
-            crate::world::argument_candidates(&self.state, player, spec.name)
+            crate::world::argument_candidates(&self.state, player, &spec.name)
                 .into_iter()
                 .map(|(name, place)| (name, place.to_owned()))
                 .collect()

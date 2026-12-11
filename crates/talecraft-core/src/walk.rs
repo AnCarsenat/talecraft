@@ -139,10 +139,15 @@ fn parse_check(text: &str) -> Result<Check, String> {
     Err(format!("unknown check `{text}` (checks: {CHECKS_HELP})"))
 }
 
-/// Plays a walkthrough from a starting state.
+/// Plays a walkthrough from a starting state, with the built-in mechanics.
 pub fn run(walk: &Walkthrough, state: State) -> Report {
+    run_game(walk, Game::new(state))
+}
+
+/// Plays a walkthrough on a prepared game (e.g. one with scenario scripts loaded).
+pub fn run_game(walk: &Walkthrough, game: Game) -> Report {
     let mut report = Report::default();
-    let mut game = Game::new(state);
+    let mut game = game;
     let mut output = match game.join(PLAYER) {
         Ok(intro) => intro,
         Err(e) => {
