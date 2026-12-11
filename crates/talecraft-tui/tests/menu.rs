@@ -82,10 +82,11 @@ fn arrows_and_enter_pick_a_menu_item() {
 fn items_that_are_not_built_yet_say_so() {
     let mut m = menu();
     m.handle_key(key(KeyCode::Down));
+    m.handle_key(key(KeyCode::Down));
     assert_eq!(
         m.handle_key(key(KeyCode::Enter)),
         None,
-        "Load game stays on the menu"
+        "Join game stays on the menu"
     );
     assert!(
         m.message().unwrap_or("").contains("coming soon"),
@@ -172,4 +173,45 @@ fn library_80x24() {
     let mut l = LibraryScreen::new(items());
     l.handle_key(key(KeyCode::Down));
     insta::assert_snapshot!(draw(|f| render_library(f, &l), 80, 24));
+}
+
+#[test]
+fn continue_comes_first_when_there_is_an_autosave() {
+    let mut m = menu().with_continue("The Lamp and the Key · 14 min ago");
+    assert_eq!(
+        m.handle_key(key(KeyCode::Enter)),
+        Some(MenuChoice::Continue)
+    );
+
+    let mut m = menu();
+    typed(&mut m, "/continue", |m, k| {
+        m.handle_key(k);
+    });
+    assert_eq!(m.handle_key(key(KeyCode::Enter)), None);
+    assert!(m.message().unwrap_or("").contains("nothing to continue"));
+}
+
+#[test]
+fn load_game_opens_the_saves_or_loads_one_by_name() {
+    let mut m = menu();
+    m.handle_key(key(KeyCode::Down));
+    assert_eq!(
+        m.handle_key(key(KeyCode::Enter)),
+        Some(MenuChoice::Load(None))
+    );
+
+    let mut m = menu();
+    typed(&mut m, "/load before-the-hall", |m, k| {
+        m.handle_key(k);
+    });
+    assert_eq!(
+        m.handle_key(key(KeyCode::Enter)),
+        Some(MenuChoice::Load(Some("before-the-hall".into())))
+    );
+}
+
+#[test]
+fn main_menu_with_continue_80x24() {
+    let m = menu().with_continue("The Lamp and the Key · 14 min ago");
+    insta::assert_snapshot!(draw(|f| render_menu(f, &m), 80, 24));
 }

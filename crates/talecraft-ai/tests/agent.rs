@@ -240,3 +240,32 @@ async fn history_carries_earlier_turns() {
             .any(|m| m.role == Role::Assistant && m.content == "First.")
     );
 }
+
+#[tokio::test]
+async fn after_a_load_the_narrator_remembers_the_logged_turns() {
+    let (mut game, mut narrator, _) = setup(vec![ChatResponse::text("You hum.")]);
+    narrator
+        .turn(&mut game, "ana", &story("I hum"))
+        .await
+        .unwrap();
+
+    let (_, mut fresh, mock) = setup(vec![ChatResponse::text("ok")]);
+    fresh.restore_history(&game, "ana");
+    fresh
+        .turn(&mut game, "ana", &story("I stop"))
+        .await
+        .unwrap();
+
+    let messages = &mock.requests()[0].messages;
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.role == Role::Assistant && m.content == "You hum."),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.role == Role::User && m.content == "ana: I hum")
+    );
+}

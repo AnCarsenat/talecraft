@@ -224,6 +224,23 @@ Scenario:\n{scenario}",
         )
     }
 
+    /// Rebuilds the narrator's memory of recent turns from a game's log (after a load).
+    pub fn restore_history(&mut self, game: &Game, player: &str) {
+        self.history.clear();
+        let turns = game.log().current_branch();
+        let skip = turns.len().saturating_sub(HISTORY_MESSAGES / 2);
+        for turn in turns.into_iter().skip(skip) {
+            let who = if turn.player.is_empty() {
+                player
+            } else {
+                &turn.player
+            };
+            self.history
+                .push(Message::user(format!("{who}: {}", turn.input)));
+            self.history.push(Message::assistant(turn.output.clone()));
+        }
+    }
+
     fn remember(&mut self, player: &str, typed: &str, narration: &str) {
         self.history
             .push(Message::user(format!("{player}: {typed}")));
