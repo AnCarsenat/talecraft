@@ -135,11 +135,12 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: per-turn model-call budget with a final no-tools narration call
 - [ ] feat: token budget per turn and per session
 - [ ] feat: tool activity lines in the transcript (`/tools on|off`)
-- [ ] feat: sub-agents: `kind: agent` docs (`name`, `description`, `profile`, `speaks`, `tools`, `sees`), `agent.run(name, task)`, only when specified
+- [x] feat: sub-agents: `kind: agent` docs (`name`, `description`, `speaks`, `tools`, `sees`), `agent_run(name, task)`, only when specified; isolated context, read-only tools, own memory, 3 runs per turn
+- [ ] feat: sub-agent `profile` (a different model per agent)
 - [ ] feat: `[agents] enable` / `allow_create`, `/agents enable <name>`, Settings → Agents
 - [ ] feat: built-in sub-agents `referee` and `director` (off until enabled)
 - [ ] feat: built-in `artist` sub-agent (off until enabled; prefers existing assets)
-- [ ] test: knowledge isolation (a sub-agent sees only its doc, `sees`, memory and task)
+- [x] test: knowledge isolation (a sub-agent sees only its doc, `sees`, memory and task)
 
 ## M9 — MCP
 - [ ] feat: MCP client (`rmcp`): stdio + HTTP servers from user config

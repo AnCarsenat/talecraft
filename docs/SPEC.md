@@ -683,6 +683,22 @@ You are Vex. Speak in short, clipped sentences. You don't know the vault code...
 | `director` | Watches pacing and `beats`; sends private notes to the main agent | `[agents] enable = ["director"]` |
 | `artist` | Turns scenes into image prompts; picks existing assets first | `[agents] enable = ["artist"]` (otherwise the main agent calls `image.generate` itself) |
 
+### 10.5.1 As built
+
+- A sub-agent's name is its `name`, or else its file name.
+- It gets, in order:
+  - its doc body as instructions;
+  - the bodies of the docs in `sees`;
+  - its own memory (the last 3 tasks and answers);
+  - the task.
+- It may use only the read-only tools listed in `tools` (`get_state`, `doc_search`,
+  `doc_read`), and its doc tools only see its `sees` docs.
+- Only the main agent changes the world.
+- `speaks: direct` lines are shown under the agent's name; `via_main` results only go
+  back to the main agent.
+- Not yet: `profile` (a separate model per sub-agent) and the built-in
+  `referee`/`director`/`artist`.
+
 ### 10.6 Budgets and logs
 
 - A per-turn budget covers model calls (default 8), sub-agent runs (default 3) and
