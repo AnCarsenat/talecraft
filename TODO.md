@@ -122,7 +122,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: `dice` checks: visible odds, retryable vs one-shot, `check.show`
 - [ ] feat: `canon` mechanic (`canon.add`, keyed canon in context)
 - [ ] feat: `beats` docs + director nudging
-- [ ] feat: tiered `hints` docs + `/hint`
+- [x] feat: tiered `hints` docs + `/hint` (seen tiers in state: saved and undoable; completion of puzzle titles)
+- [ ] feat: `/hint` with no hints docs asks the narrator for a nudge
 - [ ] feat: minigame runner (pause main loop, own input mode + canvas, return `{outcome, data}`)
 - [ ] feat: example minigames in Lua: lockpick (keys), riddle (text), dice duel (choice)
 - [ ] feat: world tools: `room.create`, `npc.create`, `item.create` (author mode, or `allow_improvise`)
