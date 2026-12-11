@@ -15,7 +15,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M1 — Core engine (no AI)
 - [x] feat: state store (JSON tree, JSON Pointer paths, reversible changes, snapshot via serde)
 - [x] feat: append-only event log as a branch tree + undo/rewind + branch switching (`Game`)
-- [ ] feat: crash-safe autosave every turn; save slots with name, thumbnail, recap
+- [x] feat: crash-safe autosave every turn; named saves with recap (`/save`, `/load`); Continue and Load game in the menu
+- [ ] feat: save thumbnails (with images, M11)
 - [x] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
 - [x] feat: `talecraft check <scenario>`: report docs, scripts, assets and errors (first usable command)
 - [x] feat: optional `scenario.toml` manifest with defaults; validation errors that point to file:line (`[scenario]` parsed; other sections kept raw until their milestones)
@@ -38,7 +39,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: `talecraft play` in the terminal (commands only until the narrator lands)
 - [x] feat: scenario library: bundled examples unpacked to the data folder, your own in `scenarios/`, `talecraft play <name>` from anywhere, `talecraft list`
 - [x] feat: meta commands: `/help`, `/undo`, `/rewind`, `/again`, `/quit`
-- [ ] feat: meta commands: `/save`, `/load`, `/mode`, `/context`
+- [ ] feat: meta commands: `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
 
 ## M2 — Protocol

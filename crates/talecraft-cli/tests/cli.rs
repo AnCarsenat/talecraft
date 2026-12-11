@@ -322,3 +322,46 @@ fn list_shows_the_library() {
     assert!(stdout.contains("The Lamp and the Key"), "{stdout}");
     assert!(stdout.contains("example"), "{stdout}");
 }
+
+fn play_lines(home: &std::path::Path, lines: &str) -> String {
+    use std::io::Write;
+    let mut child = talecraft()
+        .args(["play", "--plain", "lamp-and-key"])
+        .env("HOME", home)
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(lines.as_bytes())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn save_and_load_across_runs_and_autosave() {
+    let home = TempDir::new().unwrap();
+    let first = play_lines(home.path(), "/take lamp\n/save before-the-hall\n/quit\n");
+    assert!(first.contains("Saved: before-the-hall"), "{first}");
+    let saves = home
+        .path()
+        .join(".local/share/talecraft/saves/lamp-and-key");
+    assert!(saves.join("before-the-hall.json").is_file());
+    assert!(
+        saves.join("autosave.json").is_file(),
+        "turns that change something are autosaved"
+    );
+
+    let second = play_lines(home.path(), "/load\n/load before-the-hall\n/i\n/quit\n");
+    assert!(
+        second.contains("before-the-hall"),
+        "/load lists the saves: {second}"
+    );
+    assert!(second.contains("Loaded: before-the-hall"), "{second}");
+    assert!(second.contains("You are carrying: brass lamp."), "{second}");
+}
