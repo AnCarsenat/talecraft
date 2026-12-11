@@ -205,8 +205,9 @@ keys: [vex, smuggler]    # with load: keys; inject when these words appear in re
 when: "flags.met_vex"    # with load: when; an expression over state
 for: [narrator, vex]     # which agents receive it (default: all)
 priority: 10             # ordering within a context layer
-data:                    # optional structured data, seeded into state at start
-  npc: { id: vex, trust: 0, location: docks }
+data:                    # optional structured data, merged into /world at start
+  npcs:
+    vex: { trust: 0, location: docks }
 ---
 # Vex
 A smuggler who owes the player a favour, and hates the guard captain...
@@ -238,7 +239,11 @@ Rules:
 - **`audience: players`** docs appear in the Journal. **`ai`** docs are never shown to
   players, except in `context` or `debug` mode.
 - **`data:`** gives the engine structured facts. This is how a doc-only scenario still
-  gets a real map and inventory.
+  gets a real map and inventory. Every doc's `data:` is **deep-merged into `/world`**:
+  maps from different docs combine, so `map.md` can define `rooms.hall.exits` and
+  `hall.md` can add `rooms.hall.desc`. The same value twice is fine. Two different
+  values for the same path are an error naming both docs. Use maps keyed by id
+  (`rooms: { hall: ... }`, `npcs: { vex: ... }`), not lists, so docs can combine.
 - **`keys:` alone implies `load: keys`**, and **`when:` alone implies `load: when`**.
   `load: keys` without keys, or `load: when` without a condition, is an error. Keys or a
   condition next to a different explicit `load` produce a warning.
@@ -740,7 +745,19 @@ unless the host opts out.
 Switch with `/mode <name>` or the UI toggle. In multiplayer, only the host or GM can.
 Scenarios can lock modes.
 
-## 18. Saves, branches, determinism
+## 18. State, saves, branches, determinism
+
+- **State is a JSON tree** with two fixed containers: `/world` (rooms, items, NPCs,
+  flags, anything mechanics and scripts add) and `/players/<id>` (per-character state).
+  It is dynamic, because Lua mechanics add their own fields. Each mechanic validates
+  its part.
+- **Paths are JSON Pointers** (`/world/rooms/hall/dark`). The root and the two
+  containers cannot be replaced.
+- **Every write is a reversible `Change`** `{path, before, after}`. Reverting changes in
+  reverse order restores the earlier state exactly, and re-applying them redoes. A
+  write that creates missing parents is recorded at the highest created parent, so
+  undo removes them too.
+- Object keys are sorted, so the same state always serializes identically.
 
 - Every action is an **event** in an append-only log, tagged with player, agent and
   branch. The log is a **tree**: retry, edit and rewind create forks, and nothing is lost.

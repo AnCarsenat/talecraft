@@ -114,3 +114,40 @@ fn check_fails_with_location_on_a_broken_doc_and_reports_the_rest() {
         "{stdout}"
     );
 }
+
+#[test]
+fn check_summarizes_the_starting_world() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(
+        tmp.path().join("map.md"),
+        "---\ndata:\n  rooms:\n    hall: { dark: true }\n    mouth: { items: [lamp] }\n---\n# Map\n",
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("items.md"),
+        "---\ndata:\n  items:\n    lamp: { light: true }\n---\n",
+    )
+    .unwrap();
+
+    let out = talecraft().arg("check").arg(tmp.path()).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("  world: items (1), rooms (2)"), "{stdout}");
+}
+
+#[test]
+fn check_fails_when_two_docs_clash_over_the_world() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("a.md"), "---\ndata:\n  gold: 5\n---\n").unwrap();
+    fs::write(tmp.path().join("b.md"), "---\ndata:\n  gold: 6\n---\n").unwrap();
+
+    let out = talecraft().arg("check").arg(tmp.path()).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("error: /world/gold: set by a.md and again, differently, by b.md"),
+        "{stdout}"
+    );
+}
