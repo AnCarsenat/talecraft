@@ -112,9 +112,11 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: Create workspace screen (file tree, editor or `$EDITOR`, live checks, author bar, playtest)
 
 ## M7 — Scripts, mixins & minigames
-- [ ] feat: Lua runtime (`mlua`): sandbox (no io/os/net, memory + instruction limits), error isolation
-- [ ] feat: script API: `tc.command`, `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on(hook)`; `ctx.state`, `ctx.player`, `ctx.emit`, `ctx.roll`
-- [ ] feat: mixin registry: targets (`command:`, `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`), ops (`before`, `after`, `replace`, `append`, overrides), ordering + `priority`
+- [x] feat: Lua runtime (`mlua`, Lua 5.4 vendored): sandbox (no io/os/load, 32 MiB, ~1M instructions per call), error isolation (a failing file is disabled, the game goes on)
+- [x] feat: script API, first part: `tc.command`; `ctx.player/get/set/location/has/fail`
+- [ ] feat: script API: `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on(hook)`, `tc.alias`; `ctx.emit`, `ctx.roll`
+- [x] feat: mixins on `command:` targets (`before`, `replace`, `after`), in load order
+- [ ] feat: mixins on `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`; `append`, overrides, `priority`
 - [ ] feat: mixin-only scenarios as mods via `extends`
 - [ ] feat: built-ins: `stats`, `clock`, `journal`, `relationships`, `score`, `achievements`
 - [ ] feat: `dice` checks: visible odds, retryable vs one-shot, `check.show`
@@ -167,7 +169,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M12 — Example scenarios (one per level)
 - [x] feat: `00-hello-cave` (one `story.md`)
 - [x] feat: `01-lamp-and-key` (docs + `data:` frontmatter, dark rooms, hints, two walkthroughs)
-- [ ] feat: `02-locked-tower` (script commands, win flag)
+- [x] feat: `02-locked-tower` (script commands, mixins, win flag, two walkthroughs)
 - [ ] feat: `03-night-heist` (stealth mechanic, lockpick minigame, Vex as a specified sub-agent, images)
 - [ ] feat: `04-shared-campaign` (`extends` a base world, MCP dice, 2–4 players, round turns)
 - [ ] test: replay test for each example with the mock provider

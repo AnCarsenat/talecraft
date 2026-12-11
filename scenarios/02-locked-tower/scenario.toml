@@ -1,0 +1,6 @@
+[scenario]
+title = "The Locked Tower"
+summary = "An old tower, an iron door, and a key that is not where it should be."
+tags = ["puzzle", "scripts", "tutorial"]
+length = "15m"
+rating = "everyone"
