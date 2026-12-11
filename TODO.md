@@ -32,7 +32,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
 - [x] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
 - [ ] feat: built-in commands per SPEC §8.1 (`/travel` with route finding over known rooms)
-- [ ] feat: `input.complete`: Tab completion for commands, arguments, agent and player names
+- [x] feat: autocompletion (`Game::complete`): commands, their arguments (items, exits), agents; Claude Code–style menu in the TUI
+- [ ] feat: completion of player names (multiplayer) and `/travel` places
 - [x] feat: walkthrough tests (`*.walk`) + `talecraft test`
 - [x] feat: `talecraft play` in the terminal (commands only until the narrator lands)
 - [x] feat: scenario library: bundled examples unpacked to the data folder, your own in `scenarios/`, `talecraft play <name>` from anywhere, `talecraft list`

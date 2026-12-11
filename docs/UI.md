@@ -335,6 +335,35 @@ The heart of Talecraft. One screen, four regions.
 - **Choices** appear as numbered lines in the transcript. Type the number and Enter, or
   type anything else.
 
+### 5.1.1 The bottom bar (like Claude Code)
+
+The input sits in a rounded box at the bottom. One dim footer line sits under it: what
+Enter will do on the left, the model on the right.
+
+```text
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ > /ta                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  /take <item>      Pick something up.
+```
+
+- **Autocompletion** opens under the box as you type, the way Claude Code's slash
+  menu does:
+  - After `/`, it lists commands with their descriptions.
+  - After a command, it lists its arguments from the game: items here for `/take`,
+    items carried for `/drop`, both for `/x` and `/light`, exits for `/go`, commands
+    for `/help`.
+  - After `@`, it offers the narrator.
+- **Keys:**
+  - `↑`/`↓` move through the menu.
+  - `Tab` completes.
+  - `Enter` runs a complete command, or fills in one that still needs an argument.
+  - `Esc` closes the menu (a second `Esc` clears the line).
+- The menu shows 8 rows and scrolls with the selection.
+- Long input wraps inside the box, which grows up to 5 lines.
+- Suggestions come from the core (`Game::complete`), so the Godot client offers the
+  same ones.
+
 ### 5.2 Godot layout
 
 ```

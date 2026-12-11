@@ -266,3 +266,62 @@ fn panels_without_a_map_show_only_the_inventory() {
     assert_eq!(panels.len(), 1);
     assert_eq!(panels[0].lines, vec!["(empty-handed)"]);
 }
+
+fn texts(list: &[talecraft_core::game::Completion]) -> Vec<String> {
+    list.iter().map(|c| c.text.clone()).collect()
+}
+
+#[test]
+fn slash_completes_command_names_with_their_help() {
+    let g = game();
+    let all = g.complete("ana", "/");
+    assert!(texts(&all).contains(&"/look".to_owned()));
+    assert!(texts(&all).contains(&"/undo".to_owned()));
+
+    let ta = g.complete("ana", "/ta");
+    assert_eq!(
+        ta[0].text, "/take ",
+        "commands that need an argument end with a space"
+    );
+    assert_eq!(ta[0].label, "/take <item>");
+    assert_eq!(ta[0].detail, "Pick something up.");
+
+    let un = g.complete("ana", "/un");
+    assert_eq!(texts(&un), vec!["/undo"]);
+}
+
+#[test]
+fn arguments_complete_from_the_game() {
+    let mut g = game();
+    assert_eq!(
+        texts(&g.complete("ana", "/take b")),
+        vec!["/take brass key", "/take brass lamp"]
+    );
+    assert_eq!(
+        texts(&g.complete("ana", "/take k")),
+        vec!["/take brass key", "/take iron key"],
+        "any word matches"
+    );
+    assert_eq!(g.complete("ana", "/take b")[0].detail, "here");
+    say(&mut g, "/take lamp");
+    assert_eq!(
+        texts(&g.complete("ana", "/drop ")),
+        vec!["/drop brass lamp"]
+    );
+    assert_eq!(
+        texts(&g.complete("ana", "/x l")),
+        vec!["/x brass lamp"],
+        "aliases complete like their command"
+    );
+    assert_eq!(texts(&g.complete("ana", "/go ")), vec!["/go north"]);
+}
+
+#[test]
+fn at_completes_agents_and_plain_text_completes_nothing() {
+    let g = game();
+    let at = g.complete("ana", "@");
+    assert_eq!(at[0].text, "@ ");
+    assert!(at[0].detail.contains("narrator"));
+    assert!(g.complete("ana", "I take the lamp").is_empty());
+    assert!(g.complete("ana", "").is_empty());
+}
