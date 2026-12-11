@@ -36,8 +36,8 @@ main ──●────────────●─────────
 3. **Commit** often with [Conventional Commits](https://www.conventionalcommits.org):
    - `feat(core): add inventory capacity validation`
    - `fix(tui): keep input focus after minigame exit`
-   - Scopes: `core`, `protocol`, `ai`, `mechanics`, `tui`, `godot`, `scenarios`,
-     `docs`, `ci`
+   - Scopes: `core`, `protocol`, `ai`, `agents`, `script`, `mcp`, `net`, `mechanics`,
+     `tui`, `godot`, `scenarios`, `docs`, `ci`
    - Breaking protocol or pack-format changes: `feat(protocol)!:` plus a `BREAKING
      CHANGE:` footer
 4. **Run the gauntlet loop** (§3) until it is green.
@@ -110,7 +110,8 @@ Loop rules:
 - [ ] The protocol changed? `protocol/schema.json` is regenerated, both frontends handle it
       (or the PR says which follow-up does)
 - [ ] UI changed? It works at 80×24 (TUI) and has a text fallback for every visual
-- [ ] No secrets, no real API calls in tests
+- [ ] No secrets, no real API calls or real MCP servers in tests (use mocks)
+- [ ] Multiplayer-visible change? Hidden info (whispers, `ai` docs, keys) cannot leak to other players; a test proves it
 - [ ] `TODO.md` is checked off; `docs/SPEC.md` is updated if behaviour changed
 
 ## 5. Project layout (target)
@@ -121,15 +122,16 @@ crates/
   talecraft-core/        state, events, scenario loader, mechanics, command parser, modes
   talecraft-protocol/    serde message types, transports (in-process, WebSocket)
   talecraft-ai/          Provider trait, providers, context builder, tool registry, orchestrator
-  talecraft-script/      sandboxed Lua runtime for scripted mechanics
+  talecraft-script/      sandboxed Lua runtime: scripts, mixins
+  talecraft-mcp/         MCP client + server (rmcp)
   talecraft-tui/         ratatui renderer only
   talecraft-godot/       gdext GDExtension (cdylib) embedding the core
-  talecraft-cli/         `talecraft` binary: play | serve | new | test
+  talecraft-cli/         `talecraft` binary: play | host | join | serve | mcp | new | test
 godot/                  Godot 4 project (layout + input only)
 protocol/               schema.json, generated from talecraft-protocol
 scenarios/              example packs, one per complexity level
 scripts/                gauntlet.sh and dev helpers
-docs/           SPEC.md, adr/, NAMES.md
+docs/                   SPEC.md, adr/, NAMES.md
 ```
 
 ## 6. Notes for AI agents specifically
