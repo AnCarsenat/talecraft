@@ -29,6 +29,11 @@ Companion documents:
 - **MCP server** support. **Multiple agent** support.
 - **Playing with friends**, where either **everyone sees everyone's decisions and
   chat**, or **everyone has their own story**.
+- **Everything goes through the terminal**: you type. No prefix means *saying or
+  doing something* in the story, and context decides which (when "X attacks you", you
+  type `I cower`, not `> I cower`). A prefix marks commands (`/inventory`, `/map`,
+  `/travel`), and another prefix marks talking to the agent itself ("change the story
+  to X").
 - Learn from what **similar games do well**.
 - Everything must be clearly explained.
 
@@ -41,15 +46,18 @@ Companion documents:
    you have a game. Scripts and assets are optional and additive.
 3. **Everything is extendable, including the built-ins.** Scripts add new things;
    mixins change existing things without forking them.
-4. **The player is in control of the story.** Retry, pick alternatives, edit, rewind,
+4. **Type everything.** The input line is the one interface. Every action, menu
+   included, is something you can type. Keys and buttons are shortcuts for typed
+   commands.
+5. **The player is in control of the story.** Retry, pick alternatives, edit, rewind,
    branch, and steer, as AI story games do. Undo is never far away.
-5. **One game, many screens, many people.** All logic lives in the core. The TUI and
+6. **One game, many screens, many people.** All logic lives in the core. The TUI and
    Godot are thin renderers of the same protocol, solo or with friends.
-6. **You own your setup.** Run fully offline with a local model, or use any API. Plug in
+7. **You own your setup.** Run fully offline with a local model, or use any API. Plug in
    any MCP server. No vendor lock-in, and no keys ever stored in scenarios.
-7. **AI is a cast, not a single voice.** A narrator, NPCs, a referee and an artist can
+8. **AI is a cast, not a single voice.** A narrator, NPCs, a referee and an artist can
    each be their own agent with their own model, memory and tools.
-8. **Proven ideas over novelty.** When parser IF, AI story games, tabletop RPGs or VTTs
+9. **Proven ideas over novelty.** When parser IF, AI story games, tabletop RPGs or VTTs
    have already solved a problem well, we reuse the solution (see `INSPIRATION.md`).
 
 ## 3. Core concepts
@@ -129,16 +137,16 @@ Core → frontend (notifications):
 - `panels.update` `[{id, title, kind: list|bars|kv|text|map, data}]`
 - `canvas.update` `{layers: [...]}` (see 4.2)
 - `asset.offer` `{id, path, mime, size, hash}` (fetched with `asset.get`, cached by hash)
-- `input.request` `{kind: text|choice|keys, prompt, choices?, deadline?, modes?}`
+- `input.request` `{kind: text|choice|keys, prompt, choices?, deadline?}`
+- `input.completions` `{items: [{text, hint}]}` (answer to `input.complete`)
 - `check.show` `{skill, difficulty, chance, roll?, modifiers?, outcome?}` (§11.5)
 - `session.players`, `turn.state`, `mode.changed`, `diff.proposed`, `branch.tree`, `error`, `status`
 
 Frontend → core (requests):
 - `session.create|join|leave|load|save`, `player.set_character`, `player.ready`
-- `input.submit` `{text, mode: do|say|story|ask}` · `input.choice` `{id}` · `input.key` `{key}`
-- `story.retry|continue|alternative|edit|rewind|branch.switch`, `story.steer` `{text}`
-- `chat.send` `{channel, text}`, `safety.x`
-- `mode.set`, `context.get|set`, `diff.accept|reject`, `asset.get`
+- `input.submit` `{text}` (raw text, prefix included: **the core** parses prefixes, so every frontend behaves the same) · `input.complete` `{text, cursor}` · `input.choice` `{id}` · `input.key` `{key}`
+- `diff.accept|reject`, `asset.get`, `context.set` (for the editor overlay)
+- Everything else (story control, modes, saves, chat...) is a typed command sent with `input.submit`. Frontend shortcuts just submit the command text.
 
 Message types are defined once in `talecraft-protocol` (serde). `protocol/schema.json` is
 generated from them (`schemars`) for non-Rust clients. Both frontends are tested against
@@ -374,55 +382,118 @@ keeps running.
 | 4 | + `extends`, MCP servers, multiplayer settings | Shared worlds, mods, campaigns with friends |
 | ∞ | Author mode | Agents extend the scenario with you, every change reviewed |
 
-## 8. Input and commands
+## 8. Input: everything goes through the terminal
 
-### 8.1 Input modes
+There is **one input line**, in the TUI and in Godot, on every screen. What you type is
+decided by its **first character**:
 
-Borrowed from AI story games. The input box shows the current mode, and `Tab` cycles
-through them (or use the prefix):
+| Prefix | Meaning | Examples |
+|---|---|---|
+| *(none)* | **Say or do**, in the story, as your character. Context decides which (§8.0). | `We're not here to fight.` · `I cower.` · `"Run!" I grab the lamp.` |
+| `/` | **Command**: deterministic game and system commands | `/inventory` · `/map` · `/travel docks` · `/take lamp` · `/save` |
+| `@` | **Direct an agent**, outside the story: change, steer or fix the story | `@ make it start raining` · `@ change the story so Vex is the traitor` · `@author add a sewer under the docks` |
+| `?` | **Ask**: an out-of-story question; changes nothing | `? what exits are there` · `? who is Marla again` |
+| `~` | **Narrate**: write a narration line yourself; agents continue from it | `~ Thunder rolls over the docks.` |
+| `#` | **Table chat**: out-of-character chat with other players, never sent to agents | `# brb, pizza` |
+| `\` | **Escape**: send the rest literally as speech | `\/shrug, whatever you say` |
 
-| Mode | Prefix | Meaning | Example |
-|---|---|---|---|
-| **Do** (default) | `>` | An action. Tried as a command first, then narrated. | `> pick the lock` |
-| **Say** | `"` | Your character speaks. NPC agents may answer. | `" We're not here to fight.` |
-| **Story** | `~` | You write narration yourself; agents continue from it. | `~ Thunder rolls over the docks.` |
-| **Ask** | `?` | An out-of-story question to the narrator. Changes nothing. | `? what can I see from here` |
+### 8.0 Say or do: decided by context
 
-Meta commands start with `/` in any mode.
+You never mark whether you are speaking or acting. The core classifies each plain input
+as **say**, **do**, or **both**, using the scene:
 
-### 8.2 Routing and the parser
+| Situation | You type | Read as |
+|---|---|---|
+| *The troll swings its club at you.* | `I cower` | do |
+| *The troll swings its club at you.* | `duck!` | do (an action in reply to an attack) |
+| *Vex: "Are you in or not?"* | `I'm in.` | say (an answer to a question) |
+| *Vex: "Are you in or not?"* | `I nod and pocket the map` | do |
+| anywhere | `"Get down!" I pull Ana behind the crates` | both: the quoted part is said, the rest is done |
 
-1. **Meta commands** (`/save`, `/undo`, `/mode`, `/context`, `/steer`, `/hint`, `/x`,
-   `/who`, `/w`, `/ooc`, `/transcript`, `/help`) are always deterministic.
-2. **The command parser** tries scenario and mechanic verbs, with the classic IF
-   conveniences:
-   - abbreviations: `x` (examine), `i` (inventory), `l` (look), `n/s/e/w/u/d`, `g` (again)
-   - `all` and `except` (`take all except sword`), pronouns (`it`, `them`, `him`, `her`)
-   - **disambiguation**: "Which key, the brass key or the iron key?", answered in a word
-   - `oops <word>` fixes the last typo
-   - On a match, the engine runs the command, and the narrator describes the result
-     (optional per command).
-3. **Everything else** goes to the agents, through the narrator.
+How it works:
+1. **Cheap rules first:** quoted text is speech. A first-person verb ("I ...", "we ...")
+   is an action. A reply to a question an NPC just asked leans toward speech.
+2. **The narrator decides the rest** in the same call that handles the turn (no extra
+   model call). It returns the classification along with its reply.
+3. **The transcript shows the result:** speech appears as dialogue (`Ana: "I'm in."`),
+   actions as an action line (`Ana cowers.` style, or your words in italics). If it read
+   you wrong, `/retry` or `/edit` fixes it, like any other line.
 
-`take lamp` always behaves the same. `I try to charm the troll with a song` gets a
-creative answer. `choice.offer` shows numbered choices inline, but typing is always
-allowed.
+Rules:
+- **No prefix is never a command.** `take lamp` is your character *saying or doing*
+  "take lamp", and the narrator handles it (and may call `inventory.add`, validated as
+  usual). `/take lamp` is the deterministic command. Ambiguity is impossible.
+- **Tab completes**: command names, arguments (`/travel <Tab>` lists places you know,
+  `/take <Tab>` lists items here), agent names after `@`, and player names in
+  multiplayer. `↑`/`↓` walk the input history.
+- **Prefix hints:** the input line shows the meaning of the current prefix as you type
+  (`/ command`, `@ direct the narrator`...), so new players learn by typing.
+
+### 8.1 Commands (`/`)
+
+Commands share one namespace. Scenario scripts and mechanics add their own. `/help`
+lists everything available right now, grouped like this:
+
+| Group | Commands (built-in) |
+|---|---|
+| **World** | `/look` (`/l`), `/examine <thing>` (`/x`), `/take <item>`, `/drop <item>`, `/use <item> [on <thing>]`, `/go <dir>` (`/n`, `/s`, `/e`, `/w`, `/u`, `/d`), `/travel <place>` |
+| **You** | `/inventory` (`/i`), `/stats`, `/map`, `/journal`, `/party`, `/hint` |
+| **Story** | `/retry`, `/alt [n]`, `/continue`, `/edit [line]`, `/undo`, `/rewind <n>`, `/branches`, `/recap`, `/steer <text>`, `/x` (X-card) |
+| **Game** | `/save [name]`, `/load [name]`, `/transcript [md\|html]`, `/settings`, `/menu`, `/quit` |
+| **Table** | `/who`, `/w <player> <text>` (whisper), `/ready`, `/kick <player>` (host) |
+| **Modes** | `/mode play\|context\|author\|debug`, `/context [agent]`, `/debug <what>` |
+
+IF conveniences apply to world commands: `all` and `except` (`/take all except sword`),
+pronouns (`/x it`), `/g` repeats the last command, `/oops <word>` fixes a typo, and
+**disambiguation** ("Which key, the brass key or the iron key?") is answered by typing
+just `brass`.
+
+`/travel <place>` moves you along known paths to a place you have already visited (the
+`rooms` mechanic finds the route). Each step still happens in the story, and travel stops
+if something interrupts.
+
+### 8.2 Directing agents (`@`)
+
+`@` talks *to* the AI, not *in* the story:
+- `@ <text>` goes to the **narrator** (or to the **author** agent in author mode).
+- `@<agent> <text>` goes to a named agent, for example `@director slow the pacing down`.
+  Talking out of character to an NPC agent (`@vex ...`) is allowed only in debug mode,
+  so NPC secrets stay secret in play.
+- What `@` can change depends on the **mode** (§17):
+  - **play:** the story's direction and tone, retcons of narration, pacing. Game state
+    still changes only through validated tools. "Give me 1000 gold" is refused unless
+    the scenario allows it.
+  - **context:** also edits context layers (memory, summary, steer).
+  - **author:** also edits docs and scripts, as diffs you approve.
+- In multiplayer, `@` is limited to the host (or GM) by default. The host can allow it
+  for everyone, in which case each `@` request is shown to the table.
+
+### 8.3 Routing
+
+1. A prefixed input goes to its handler (table above).
+2. **Say** and **Do** go to the agents, through the narrator, who may run the matching
+   command internally (`I take the lamp` leads to `inventory.add`, validated like
+   `/take lamp`).
+3. A command result can be narrated (optional per command): `/take lamp` gives
+   "Taken." plus, if the scenario wants, a line of narration.
+4. `choice.offer` shows numbered choices. Typing the number picks one; free input is
+   always still allowed.
 
 ## 9. Story control
 
 The player is always in control of the AI's output:
 
-| Action | Key (TUI) | What it does |
+| Command | Shortcut | What it does |
 |---|---|---|
-| **Retry** | `Ctrl+R` | Regenerate the last narration (state changes from it are undone first) |
-| **Alternatives** | `←` / `→` on the last narration | Browse the generated versions, keep one |
-| **Continue** | `Ctrl+Enter` on empty input | The narrator writes more without new input |
-| **Edit** | `e` on a selected line | Rewrite any narration line by hand; the canon follows |
-| **Undo / Rewind** | `Ctrl+Z` / `/rewind <n>` | Go back one or n turns |
-| **Branches** | `F4` | Every retry, rewind or edit fork is kept as a branch you can switch to |
-| **Steer** | `/steer <text>` | A short note (like an *author's note*) placed near the end of the narrator's prompt, e.g. "build tension, the guards are close" |
-| **Recap** | Automatic on load, `/recap` | "Previously…": a short summary of the story so far |
-| **Transcript** | `/transcript [md\|html]` | Export the current branch |
+| `/retry` | `Ctrl+R` | Regenerate the last narration (state changes from it are undone first) |
+| `/alt [n]` | `Alt+←` / `Alt+→` | Browse the generated versions of the last narration, keep one |
+| `/continue` | `Ctrl+Enter` | The narrator writes more without new input |
+| `/edit [line]` | — | Rewrite a narration line by hand; the canon follows |
+| `/undo`, `/rewind <n>` | `Ctrl+Z` | Go back one or n turns |
+| `/branches` | `F4` | Every retry, rewind or edit fork is kept as a branch you can switch to |
+| `/steer <text>` | — | A short note (like an *author's note*) placed near the end of the narrator's prompt, e.g. "build tension, the guards are close". It persists until changed. `@` is the one-off version. |
+| `/recap` | — | "Previously…": a short summary (automatic on load) |
+| `/transcript [md\|html]` | — | Export the current branch |
 
 In multiplayer, only the host (or GM) can retry, edit or rewind in a shared view. In a
 private view, each player can retry their own last narration if the host allows it.
@@ -546,7 +617,7 @@ The host picks the **view** for the session (the scenario sets the default with
 |---|---|---|
 | Actions | Everyone sees everyone's actions as they're submitted | You see only your own actions |
 | Narration | One story feed, the same for everyone | Each player gets their own feed, told from their character's point of view |
-| Chat | One party chat; everyone sees all `/ooc` and in-character speech | Your own conversation with the narrator; party chat is optional (host setting), and characters in the same place hear each other's in-character speech |
+| Chat | One table; everyone sees all `#` table chat and in-character speech | Your own conversation with the narrator; party chat is optional (host setting), and characters in the same place hear each other's in-character speech |
 | Checks & rolls | Shared dice log | Only the roller (and whoever their character is with) sees them |
 | Secrets | Possible only with whispers (`/w`, `player.whisper`) | Built in: a player sees only what their character perceives |
 | Same world? | Yes | Yes. One world state; if your actions affect someone else's character, they find out the way their character would |
@@ -612,7 +683,7 @@ each one in context mode:
 7. `summary`: a rolling summary of older turns (auto-generated, editable)
 8. `recent`: the last N turns, verbatim, filtered by visibility
 9. `steer`: the current `/steer` note and director notes (near the end, so they weigh most)
-10. `turn`: the current input(s), with their input modes, plus command results
+10. `turn`: the current input(s), with their kind (say, do, narrate), plus command results
 
 Each layer has a token budget. `/context [agent]` shows exactly what will be sent, with
 token counts per layer. No hidden prompts.

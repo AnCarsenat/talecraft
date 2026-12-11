@@ -32,25 +32,30 @@ and play it in your terminal or in Godot, alone or with friends.
 ┌─ The Lamp and the Key ───────────────────────────────── play · turn 6 ───────┐
 │ The hall swallows the lamplight a few steps in. Something      │ Inventory   │
 │ drips. On a stone ledge, a small iron key glints.              │  lamp (lit) │
-│                                                                │ Map         │
-│ > take key                                                     │ [mouth]     │
-│ Taken. It's colder than it should be.                          │   │         │
-│                                                                │ [hall]●     │
-│ > I hum to keep my nerve and listen for the dripping           │             │
+│                                                                │  iron key   │
+│ > /take key                                                    │ Map         │
+│ Taken. It's colder than it should be.                          │ [mouth]     │
+│                                                                │   │         │
+│ > I hum to keep my nerve                                       │ [hall]●     │
 │ Your humming echoes back wrong, half a beat late, as if        │             │
 │ someone further in is humming along. The dripping stops.       │             │
 │                                                                │             │
-│ ? is the echo dangerous                                        │             │
-│ (narrator) Nothing has attacked you. But you don't know that   │             │
-│ it's an echo.                                                  │             │
+│ > hello? who's there?                                          │             │
+│ You: "Hello? Who's there?" Silence. Then, close: "Here."       │             │
+│                                                                │             │
+│ > @ make whatever this is curious, not hostile                 │             │
+│ (narrator) Noted. It's curious about you.                      │             │
 ├────────────────────────────────────────────────────────────────┴─────────────┤
-│ > _                                                     Do · Tab to change   │
+│ > _                                 say/do · / command · @ narrator · ? ask  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-`take key` is a **real command**: the key is now in your inventory, and no AI can make
-you forget it. The humming is **pure improvisation**. And when you ask a question with
-`?`, you get an answer that doesn't change the story.
+- No prefix means you **say or do** something. Talecraft works out which from context:
+  `I hum` is an action, `hello? who's there?` is speech.
+- `/take key` is a **real command**: the key is now in your inventory, and no AI can
+  make you forget it.
+- The humming is **pure improvisation**.
+- `@` talks **to the narrator itself**, outside the story, to steer or change it.
 
 ## Why Talecraft
 
@@ -94,7 +99,8 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
   without forking them, so mods stack cleanly.
 
 **You direct the story**
-- Input modes **Do**, **Say**, **Story** and **Ask**.
+- **Just type.** Plain text is speech or action, decided by context. `/` runs commands,
+  `@` talks to the narrator about the story, `?` asks questions, `~` lets you narrate.
 - **Retry**, browse **alternatives**, **edit** any line, **rewind**, and keep every
   **branch**.
 - **Steer** with a short note, and see the full **context** with token counts. No
@@ -168,11 +174,19 @@ talecraft play scenarios/01-lamp-and-key    # 🚧 jump straight into a scenario
 ```
 
 In the game:
-- Type what you want to do. `take lamp`, `n`, `x key` and `i` work like a classic text
-  adventure. Anything else goes to the narrator.
-- Press `Tab` to switch between **Do**, **Say** (`"`), **Story** (`~`) and **Ask** (`?`).
-- `Ctrl+R` retries, `Ctrl+Z` undoes, `Ctrl+K` opens the command palette, `F1` shows
-  help, and `Esc` opens the menu.
+Everything goes through one input line:
+
+| Type | What happens | Example |
+|---|---|---|
+| plain text | Your character says or does it; context decides which | `I cower` · `We come in peace.` |
+| `/` | A game or system command | `/inventory` · `/map` · `/travel docks` · `/take lamp` · `/save` |
+| `@` | Talk to the narrator (or another agent) about the story | `@ change the story so it's raining` |
+| `?` | Ask a question that changes nothing | `? what exits are there` |
+| `~` | Write a line of narration yourself | `~ Thunder rolls over the docks.` |
+| `#` | Chat with other players | `# brb` |
+
+`Tab` completes commands and names, `Ctrl+R` runs `/retry`, `Ctrl+Z` runs `/undo`,
+`Ctrl+K` opens the command palette, `F1` is `/help`, and `Esc` opens the menu.
 
 The full interface is described in [`docs/UI.md`](docs/UI.md).
 
