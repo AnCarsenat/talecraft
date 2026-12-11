@@ -4,6 +4,10 @@ This document restates the original request, then defines it precisely, followin
 *intent* behind each point rather than its literal wording. When code and this spec
 disagree, fix one of them in the same PR.
 
+Companion documents:
+- [`UI.md`](UI.md): every screen, the layout, navigation and keybindings
+- [`INSPIRATION.md`](INSPIRATION.md): what similar games do well, and what we take from them
+
 ---
 
 ## 1. Original request (verbatim intent)
@@ -13,20 +17,19 @@ disagree, fix one of them in the same PR.
   **minigames**, **commands**, etc.
 - Supports **local models** and **API keys**.
 - Has a **TUI** and a **Godot** display. Both read from a **shared core**.
-- Both interfaces are **good** and **simple**.
+- Both interfaces are **good** and **simple**. The main menu and UI are clearly defined.
 - You can **edit the context** yourself, or **ask the AI to edit it**, when a certain
   **mode** is enabled.
 - Scales from **simple to complicated** scenarios.
 - The AI agent has **tools**: edit data, edit the scenario, draw to the screen/TUI, and
   generate images when an image model is available (e.g. Perchance).
-- A **scenario is a folder** containing:
-  - any number of **markdown documents** explaining the story, map, items, general
-    instructions for the AI, etc.
-  - **scripts** that add commands, tools, and **mixins** that change existing behaviour.
-  - any **assets** (png, webp, etc.).
-- **MCP server** support.
-- **Multiple agent** support.
-- **Playing with friends** support.
+- A **scenario is a folder** containing any number of **markdown docs** (story, map,
+  items, instructions for the AI...), **scripts** (commands, tools, **mixins** that
+  change existing behaviour) and any **assets** (png, webp...).
+- **MCP server** support. **Multiple agent** support.
+- **Playing with friends**, where either **everyone sees everyone's decisions and
+  chat**, or **everyone has their own story**.
+- Learn from what **similar games do well**.
 - Everything must be clearly explained.
 
 ## 2. The intent behind it
@@ -37,17 +40,17 @@ disagree, fix one of them in the same PR.
 2. **Writing a scenario feels like writing notes.** Drop markdown files in a folder and
    you have a game. Scripts and assets are optional and additive.
 3. **Everything is extendable, including the built-ins.** Scripts add new things;
-   mixins change existing things (commands, tools, mechanics, prompts, UI) without
-   forking them.
-4. **One game, many screens, many people.** All logic lives in the core. The TUI and
-   Godot are thin renderers of the same protocol, whether you play alone or with
-   friends over the network.
-5. **You own your setup.** Run fully offline with a local model, or use any API. Plug in
+   mixins change existing things without forking them.
+4. **The player is in control of the story.** Retry, pick alternatives, edit, rewind,
+   branch, and steer, as AI story games do. Undo is never far away.
+5. **One game, many screens, many people.** All logic lives in the core. The TUI and
+   Godot are thin renderers of the same protocol, solo or with friends.
+6. **You own your setup.** Run fully offline with a local model, or use any API. Plug in
    any MCP server. No vendor lock-in, and no keys ever stored in scenarios.
-6. **AI is a cast, not a single voice.** A narrator, NPCs, a referee and an artist can
+7. **AI is a cast, not a single voice.** A narrator, NPCs, a referee and an artist can
    each be their own agent with their own model, memory and tools.
-7. **The AI is a co-author when you allow it.** In play it acts with limited powers. In
-   author mode it can rewrite the world, but every change is shown as a diff you approve.
+8. **Proven ideas over novelty.** When parser IF, AI story games, tabletop RPGs or VTTs
+   have already solved a problem well, we reuse the solution (see `INSPIRATION.md`).
 
 ## 3. Core concepts
 
@@ -56,35 +59,36 @@ disagree, fix one of them in the same PR.
 | **Core** | Headless engine: state, rules, agents, tools, saves, sessions. No UI code. |
 | **Frontend** | A renderer plus input source: TUI or Godot. Talks to the core over the Talecraft Protocol. |
 | **Scenario** | A folder of markdown docs, scripts and assets that defines a playable world (§5). |
-| **Doc** | A markdown file in a scenario. It can describe lore, a map, items, characters, rules, or instructions for agents. |
-| **Script** | A sandboxed Lua file in a scenario that registers commands, tools, mechanics, minigames, hooks or mixins (§6). |
-| **Mixin** | A script entry that changes something that already exists: wraps, extends or replaces a command, tool, mechanic, context layer or panel (§6.3). |
+| **Doc** | A markdown file in a scenario: lore, map, items, characters, rules, hints, beats, handouts, or instructions for agents. |
+| **Script** | A sandboxed Lua file that registers commands, tools, mechanics, minigames, hooks or mixins (§6). |
+| **Mixin** | A script entry that changes something that already exists: wraps, extends or replaces it (§6.3). |
 | **Asset** | Any other file in a scenario (images, audio, fonts, data), addressable by path. |
-| **Mechanic** | A reusable bundle of **state**, **rules**, **commands**, **tools**, **panels** and a **context snippet**. Inventory, health, money, time, map are mechanics. |
-| **Command** | A player input handled deterministically by the engine (`take lamp`, `/inv`, `/save`). Anything else goes to the agents. |
-| **Minigame** | A self-contained sub-loop with its own input and rendering. It returns a result to the main game. |
-| **Tool** | A function an agent may call (`inventory.add`, `scene.draw`, `image.generate`, or an MCP tool). Validated, permissioned and logged. |
-| **Agent** | An AI role with its own provider, context, memory and tool allowlist: narrator, NPC, referee, artist... (§10). |
-| **Context** | Everything sent to one agent on one call, built from named, editable layers. |
-| **Mode** | A permission set that decides what players and agents may change. |
+| **Mechanic** | A reusable bundle of state, rules, commands, tools, panels and a context snippet. |
+| **Command** | A player input handled deterministically by the engine (`take lamp`, `/save`). |
+| **Minigame** | A self-contained sub-loop with its own input and rendering. It returns a result. |
+| **Tool** | A function an agent may call. Validated, permissioned and logged. |
+| **Agent** | An AI role with its own provider, context, memory and tool allowlist (§10). |
+| **Context** | Everything sent to one agent on one call, built from named, editable layers (§14). |
+| **Branch** | One path through the story. Retry, alternatives and rewinds create branches (§9). |
+| **Mode** | A permission set that decides what players and agents may change (§17). |
 | **Provider** | A backend for text or image generation (local or API). |
-| **MCP server** | An external tool/resource server speaking the Model Context Protocol (§11). |
+| **MCP server** | An external tool/resource server speaking the Model Context Protocol (§16). |
 | **Session** | One running game: a scenario, its state, its players and its agents (§12). |
-| **Player** | A person connected to a session, with a role (host, player, spectator) and, usually, a character. |
+| **View** | What one player sees: the shared table or their own story (§12.3). |
 
 ## 4. Architecture
 
 ```
        ┌─────────────── Scenario folder ───────────────┐
-       │ *.md docs · scripts/*.lua · assets/* · (opt.) │
-       │ scenario.toml                                 │
+       │ *.md docs · *.lua scripts · *.walk tests ·    │
+       │ assets/* · (optional) scenario.toml           │
        └───────────────────────┬───────────────────────┘
                                │ load / hot-reload
 ┌──────────────────────────────▼──────────────────────────────────────────┐
 │                             TALECRAFT CORE                              │
-│  Session (players, roles, turns) ── State store ── Event log / saves    │
+│  Session (players, roles, views, turns) ── State ── Event log / branches│
 │  Doc index ── Script runtime (Lua) ── Mixin registry                    │
-│  Mechanics ── Command parser ── Minigame runner                         │
+│  Mechanics ── Command parser ── Minigame runner ── Story systems        │
 │  Agent orchestrator ── Context builder ── Tool registry + permissions   │
 │        │                                   │                            │
 │  Providers: text / image (local, API)      MCP client ──► MCP servers   │
@@ -95,7 +99,6 @@ disagree, fix one of them in the same PR.
    ┌───▼───┐          ┌─────▼─┐   ┌────▼──┐     external agents
    │  TUI  │          │  TUI  │   │ Godot │     (Claude Code, etc.)
    └───────┘          └───────┘   └───────┘
-   (host)             (friends, or a Godot host embedding the core)
 ```
 
 **Decision (recorded in ADR-0001):** everything is written in **Rust**, as one Cargo
@@ -103,35 +106,38 @@ workspace:
 
 | Crate | Role |
 |---|---|
-| `talecraft-core` | State, events, scenario loader, doc index, mechanics, command parser, modes, sessions. No model I/O, no UI. |
+| `talecraft-core` | State, events, branches, scenario loader, doc index, mechanics, parser, modes, sessions. No model I/O, no UI. |
 | `talecraft-protocol` | Serde message types plus transports: in-process channel and WebSocket. |
-| `talecraft-ai` | Provider trait, local/API providers, agent orchestrator, context builder, tool registry (tokio). |
+| `talecraft-ai` | Provider trait, providers, agent orchestrator, context builder, tool registry (tokio). |
 | `talecraft-script` | Embedded **Lua** (via `mlua`, sandboxed) for scripts and mixins. |
 | `talecraft-mcp` | MCP client and server (official Rust SDK `rmcp`). |
-| `talecraft-tui` | **ratatui** + crossterm renderer; images through `ratatui-image` (kitty, sixel, half-blocks). |
-| `talecraft-godot` | **godot-rust (gdext)** GDExtension `cdylib`. It links the core directly into Godot 4. |
-| `talecraft-cli` | The `talecraft` binary: `play`, `host`, `join`, `serve`, `mcp`, `new`, `test`. |
+| `talecraft-tui` | **ratatui** + crossterm renderer; images through `ratatui-image`. |
+| `talecraft-godot` | **godot-rust (gdext)** GDExtension `cdylib` that links the core into Godot 4. |
+| `talecraft-cli` | The `talecraft` binary: `play`, `host`, `join`, `serve`, `mcp`, `new`, `check`, `test`. |
 
-Because the core is a Rust library, **both frontends can embed the same core
-in-process**: the TUI calls it directly, and Godot loads it as a GDExtension. Either one
-can also connect to a remote core over WebSocket. That is how friends join (§12).
+Both frontends can embed the core in-process, or connect to a remote core over
+WebSocket, which is how friends join.
 
 ### 4.1 The Talecraft Protocol
 
-The core sends **render state**, per player. Frontends send **input**. Frontends hold no
+The core sends **render state per view**. Frontends send **input**. Frontends hold no
 game logic.
 
 Core → frontend (notifications):
-- `transcript.append` `{role, speaker?, text, style?, visibility}` (streamed in chunks; `speaker` names the agent or player)
-- `panels.update` `[{id, title, kind: list|bars|kv|text, data}]`
+- `transcript.append` `{id, role, speaker?, text, style?, visibility, branch}` (streamed in chunks)
+- `transcript.replace` `{id, text}` (retry, alternatives, edits)
+- `panels.update` `[{id, title, kind: list|bars|kv|text|map, data}]`
 - `canvas.update` `{layers: [...]}` (see 4.2)
-- `asset.offer` `{id, path, mime, size, hash}` (the frontend fetches it with `asset.get` and caches it by hash)
-- `input.request` `{kind: text|choice|keys, prompt, choices?, deadline?}`
-- `session.players`, `turn.state`, `mode.changed`, `diff.proposed`, `error`, `status`
+- `asset.offer` `{id, path, mime, size, hash}` (fetched with `asset.get`, cached by hash)
+- `input.request` `{kind: text|choice|keys, prompt, choices?, deadline?, modes?}`
+- `check.show` `{skill, difficulty, chance, roll?, modifiers?, outcome?}` (§11.5)
+- `session.players`, `turn.state`, `mode.changed`, `diff.proposed`, `branch.tree`, `error`, `status`
 
 Frontend → core (requests):
-- `session.create|join|leave|load|save|undo`, `player.set_character`
-- `input.submit` `{text}` · `input.choice` `{id}` · `input.key` `{key}` · `chat.ooc` `{text}`
+- `session.create|join|leave|load|save`, `player.set_character`, `player.ready`
+- `input.submit` `{text, mode: do|say|story|ask}` · `input.choice` `{id}` · `input.key` `{key}`
+- `story.retry|continue|alternative|edit|rewind|branch.switch`, `story.steer` `{text}`
+- `chat.send` `{channel, text}`, `safety.x`
 - `mode.set`, `context.get|set`, `diff.accept|reject`, `asset.get`
 
 Message types are defined once in `talecraft-protocol` (serde). `protocol/schema.json` is
@@ -140,49 +146,43 @@ the same conformance suite.
 
 ### 4.2 Drawing: one model for both screens
 
-The canvas is a stack of layers that each frontend renders as well as it can:
-
 | Layer kind | TUI rendering | Godot rendering |
 |---|---|---|
-| `text` (styled lines) | Rich text | RichTextLabel |
+| `text` (styled lines) | Styled text | RichTextLabel |
 | `grid` (cells: char, fg, bg) | Character grid (maps, ASCII art) | TileMap / monospace grid |
-| `image` (asset or generated) | Kitty/Sixel if the terminal supports it, otherwise half-blocks, otherwise the alt text | TextureRect |
+| `image` (asset or generated) | Kitty/Sixel if supported, otherwise half-blocks, otherwise alt text | TextureRect |
 | `sprite` (image at a grid position) | Glyph fallback | Sprite2D |
 
 Every visual has a **text fallback** (`alt`). A scenario that draws an image still plays
-fine in a plain terminal.
+fine in a plain terminal or with a screen reader.
 
 ## 5. The scenario folder
 
-A scenario is **just a folder**. There is no required file and no required layout.
-Talecraft discovers what is inside by file type:
+A scenario is **just a folder**, with no required file and no required layout.
 
 ```
 night-heist/
-  scenario.toml          optional: title, settings, mode locks, agents, MCP requests
+  scenario.toml          optional manifest
+  cover.webp             optional: shown in the scenario library
   story.md               docs: any number, any names, any subfolders
   map.md
-  characters/
-    vex.md
-    guard-captain.md
-  items.md
-  ai/
-    narrator-style.md    instructions for agents are docs too
-  scripts/
-    lockpick.lua         scripts: commands, tools, minigames, mixins
-    stealth.lua
-  assets/
-    vault.webp           assets: anything else, referenced by path
-    alarm.ogg
+  characters/vex.md
+  hints.md
+  ai/narrator-style.md   instructions for agents are docs too
+  scripts/lockpick.lua   scripts: commands, tools, minigames, mixins
+  tests/main.walk        walkthrough tests
+  assets/vault.webp      assets: anything else
 ```
 
 Discovery rules:
 - `*.md` files are **docs**.
 - `*.lua` files are **scripts**.
-- `scenario.toml` is the optional **manifest**.
+- `*.walk` files are **walkthrough tests** (§5.5).
+- `scenario.toml` is the **manifest**.
+- `cover.(png|webp|jpg)` at the root is the **cover image**.
 - **Every other file** is an **asset**.
-- Files and folders starting with `.` or `_` are ignored, as is anything listed in
-  `.talecraftignore`.
+- Files and folders starting with `.` or `_` are ignored, as is anything matched by
+  `.talecraftignore` (gitignore syntax).
 
 ### 5.1 Docs
 
@@ -190,9 +190,10 @@ Docs are plain markdown. Optional YAML **frontmatter** tells the engine how to u
 
 ```markdown
 ---
-kind: character          # lore | map | items | character | rules | instructions | agent | notes
-audience: ai             # ai | players | both   (default: ai)
-load: always             # always | on_demand | when   (default: auto, see below)
+kind: character          # see the table below
+audience: ai             # ai | players | both     (default: ai)
+load: auto               # auto | always | on_demand | keys | when
+keys: [vex, smuggler]    # with load: keys; inject when these words appear in recent text
 when: "flags.met_vex"    # with load: when; an expression over state
 for: [narrator, vex]     # which agents receive it (default: all)
 priority: 10             # ordering within a context layer
@@ -203,19 +204,33 @@ data:                    # optional structured data, seeded into state at start
 A smuggler who owes the player a favour, and hates the guard captain...
 ```
 
-- **No frontmatter** means: `kind` is guessed from the folder or file name (`map.md` is
-  `map`, `characters/*` is `character`), with `lore` as the fallback. `audience: ai`.
-- **`load: auto`** (the default) puts short docs in context every turn. Long docs are
-  indexed instead, and agents read them on demand with `doc.read` / `doc.search`. The
-  threshold is a token budget in `scenario.toml`.
-- **`audience: players`** docs are shown in a "Journal / Handbook" panel. **`ai`** docs
-  are never shown to players, except in `context` or `debug` mode.
-- **`kind: instructions`** docs become part of the agents' instruction layer (style,
-  rules of play, what to never reveal).
-- **`kind: agent`** docs define an extra agent (§10.2).
-- **`data:`** blocks give the engine structured facts (rooms, items, NPC stats). This is
-  how a doc-only scenario still gets a real, unforgettable inventory and map.
-- Images in docs (`![vault](assets/vault.webp)`) become assets the agents can show.
+| `kind` | Purpose |
+|---|---|
+| `lore` | World background (the default) |
+| `map` | Places; its `data:` seeds the `rooms` mechanic |
+| `items` | Objects; its `data:` seeds item definitions |
+| `character` | People and creatures; its `data:` seeds NPCs |
+| `rules` | House rules the referee and narrator follow |
+| `instructions` | Style and behaviour for agents (tone, what never to reveal) |
+| `agent` | Defines an agent (§10.2) |
+| `beats` | Plot beats the director steers toward (§11.1) |
+| `hints` | Tiered hints (§11.3) |
+| `handout` | A player-facing letter or map shown in the Journal (implies `audience: players`) |
+| `character_template` | Questions asked during character creation (§12.2) |
+| `notes` | Author notes, never sent to any agent |
+
+Rules:
+- **No frontmatter:** `kind` is guessed from the path (`map.md` is `map`,
+  `characters/*` is `character`, `hints.md` is `hints`), with `lore` as the fallback.
+- **`load: auto`** puts short docs in context every turn. Long docs are indexed, and
+  agents read them on demand (`doc.read` / `doc.search`).
+- **`load: keys`** works like a lorebook entry in AI story games: it is injected only
+  when one of its `keys` appears in the last few turns. Many small keyed docs keep
+  context small and relevant.
+- **`audience: players`** docs appear in the Journal. **`ai`** docs are never shown to
+  players, except in `context` or `debug` mode.
+- **`data:`** gives the engine structured facts. This is how a doc-only scenario still
+  gets a real map and inventory.
 
 ### 5.2 Scripts
 
@@ -223,39 +238,66 @@ Lua files that register things with the engine. See §6.
 
 ### 5.3 Assets
 
-Any file: `png`, `webp`, `jpg`, `gif`, `svg`, `ogg`, `wav`, `mp3`, `ttf`, `json`,
-`csv`...
-- Referenced by **relative path** (`assets/vault.webp`) from docs, scripts and agent tools.
-- The core sends them to frontends on demand, cached by hash, so remote friends receive
-  only what they need.
-- Images are listed with their alt text (or a doc caption) so agents know what exists
-  and can `scene.show_asset` them instead of generating new ones.
-- Generated images are saved as session assets, next to the save file.
+Any file (`png`, `webp`, `jpg`, `gif`, `svg`, `ogg`, `wav`, `mp3`, `ttf`, `json`,
+`csv`...). Referenced by relative path. Sent to frontends on demand, cached by hash.
+Agents see the list of images with their alt text, so they can `scene.show_asset` them
+instead of generating new ones.
 
 ### 5.4 Manifest (optional)
 
 ```toml
 [scenario]
 title = "Night Heist"          # default: folder name
-extends = ["../base-fantasy"]  # inherit docs/scripts/assets from other scenarios (later ones win)
+summary = "Rob the Duke's vault before dawn."
+tags = ["heist", "fantasy", "stealth"]
+length = "1-2h"
+rating = "teen"                # everyone | teen | mature   (§11.4)
+extends = ["../base-fantasy"]  # inherit docs/scripts/assets (later wins)
+
+[style]
+person = "second"              # first | second | third
+tense = "present"
+brevity = "short"              # short | medium | long narration
 
 [play]
-players = { min = 1, max = 4 } # default 1..8
-turns = "round"                # free | round | gm   (§12.2)
+players = { min = 1, max = 4 }
+view = "shared"                # shared | private   (§12.3)
+turns = "round"                # free | round | gm  (§12.4)
+checks = "visible"             # visible | hidden   (§11.5)
 allow_improvise = true         # may agents create items/rooms in play mode?
 
 [modes]
-allowed = ["play", "context", "debug"]  # lock out author mode for a published game
+allowed = ["play", "context", "debug"]
 
 [context]
-always_load_tokens = 1500      # docs shorter than this are loaded every turn
+always_load_tokens = 1500
 
-[agents.vex]                   # optional overrides; agents can also be docs
+[agents.vex]
 profile = "local-small"
 
-[mcp]                          # servers this scenario would like; the user must approve
+[mcp]
 wants = ["dice", "wiki"]
 ```
+
+### 5.5 Walkthrough tests
+
+Like Inform's `test me`, a `.walk` file replays commands and checks the result with a
+mock narrator. That way scenario puzzles stay solvable as the scenario changes:
+
+```
+# tests/main.walk
+> take lamp
+expect inventory has lamp
+> n
+expect room is hall
+> light lamp
+> take key
+expect inventory has key
+expect flag escaped is false
+```
+
+`talecraft test <scenario>` runs them. They are part of the gauntlet for the example
+scenarios.
 
 ## 6. Scripts, mechanics and mixins
 
@@ -265,7 +307,7 @@ wants = ["dice", "wiki"]
 -- scripts/lockpick.lua
 local tc = require("talecraft")
 
-tc.command {                       -- deterministic player verb
+tc.command {
   name = "pick", syntax = "pick <target>", aliases = { "lockpick" },
   run = function(ctx, args)
     if not ctx.player:has("lockpick") then return ctx.fail("You have nothing to pick it with.") end
@@ -273,7 +315,7 @@ tc.command {                       -- deterministic player verb
   end,
 }
 
-tc.tool {                          -- something agents may call
+tc.tool {
   name = "alarm.raise", description = "Raise the vault alarm.",
   params = { reason = "string" }, modes = { "play" },
   run = function(ctx, p) ctx.state.flags.alarm = true; ctx.emit("sound", "assets/alarm.ogg") end,
@@ -281,30 +323,27 @@ tc.tool {                          -- something agents may call
 
 tc.mechanic { name = "stealth", state = { noise = 0 }, panel = "bars", ... }
 tc.minigame { name = "lockpick", input = "keys", ... }
-tc.on("turn_end", function(ctx) ... end)   -- hooks: turn_start, turn_end, command, tool, enter_room...
+tc.alias { "steal", "take" }                -- extra parser synonyms
+tc.on("turn_end", function(ctx) ... end)    -- hooks: turn_start, turn_end, command, tool, enter_room, check...
 ```
 
 ### 6.2 Built-in mechanics
 
-These ship with the core, and scripts use or mix them: `rooms`/`map`, `inventory`,
-`stats`, `flags`, `clock`, `dice`, `journal`, `relationships`, `party` (multiplayer
-characters). Each has a **scope**: `player` (one per player, e.g. inventory), `shared`
-(the party's), or `world`.
+`rooms` (with an automap panel), `inventory`, `stats`, `flags`, `clock`, `dice` (with
+checks, §11.5), `journal`, `relationships`, `party`, `score`, `achievements`, `canon`
+(§11.2). Each has a **scope**: `player` (one per character), `shared` (the party's) or
+`world`.
 
 ### 6.3 Mixins: changing what already exists
 
-A mixin targets something by name and changes it, without copying it:
-
 ```lua
--- inventory gets heavy: wrap the built-in tool
 tc.mixin("tool:inventory.add", {
-  before = function(ctx, p)        -- validate or modify the arguments; return false to block
+  before = function(ctx, p)
     if ctx.player.stats.carry + p.item.weight > 20 then return false, "Too heavy." end
   end,
   after = function(ctx, p, result) ctx.player.stats.carry = ctx.player.stats.carry + p.item.weight end,
 })
-
-tc.mixin("command:look", { replace = function(ctx, args) ... end })  -- full override
+tc.mixin("command:look", { replace = function(ctx, args) ... end })
 tc.mixin("context:instructions", { append = "Never let NPCs reveal the vault code." })
 tc.mixin("panel:inventory", { columns = { "item", "weight" } })
 tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
@@ -312,192 +351,252 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
 
 - **Targets:** `command:*`, `tool:*`, `mechanic:*`, `minigame:*`, `context:<layer>`,
   `panel:*`, `agent:*`.
-- **Operations:** `before`, `after`, `replace`, `append`/`prepend` (text layers), and
-  field overrides.
-- **Order:** mixins apply in load order (`extends` scenarios first, then files
-  alphabetically). `priority = n` overrides that. `/debug mixins` lists the effective
-  chain for any target.
-- This is also how **mods** work: a scenario that only contains mixins can be added to
-  any other via `extends`.
+- **Operations:** `before`, `after`, `replace`, `append`/`prepend`, and field overrides.
+- **Order:** load order (`extends` first, then files alphabetically). `priority = n`
+  overrides it. `/debug mixins <target>` shows the effective chain.
+- A scenario made only of mixins is a **mod**, added to others via `extends`.
 
 ### 6.4 Sandbox
 
 Lua runs with no `io`, `os`, network or `require` outside the `talecraft` API, and with
 memory and instruction limits per call. Scripts cannot read API keys or files outside
-their scenario. A script that errors is disabled with a clear message. The game keeps
-running.
+their scenario. A script that errors is disabled with a clear message, and the game
+keeps running.
 
 ## 7. The simple-to-complex ladder
 
 | Level | What the author writes | What you get |
 |---|---|---|
 | 0 | One `story.md` | A free-form AI story |
-| 1 | Several docs (map, items, characters) + `data:` frontmatter | A Zork-like game with a real map and inventory that agents can't forget |
-| 2 | + small scripts (custom commands, win/lose flags) | Puzzles with guaranteed solutions |
-| 3 | + mechanics, minigames, mixins, assets, extra agents | Full games with systems |
+| 1 | Several docs + `data:` frontmatter | A Zork-like game with a real map and inventory |
+| 2 | + small scripts, keyed lore, hints, walkthrough tests | Puzzles with guaranteed solutions |
+| 3 | + mechanics, minigames, mixins, assets, agents, beats | Full games with systems |
 | 4 | + `extends`, MCP servers, multiplayer settings | Shared worlds, mods, campaigns with friends |
 | ∞ | Author mode | Agents extend the scenario with you, every change reviewed |
 
-The repo ships one example per level (`scenarios/00-*` … `04-*`).
+## 8. Input and commands
 
-## 8. Commands and input routing
+### 8.1 Input modes
 
-1. Input starting with `/` is a **meta command** (`/save`, `/mode author`, `/context`,
-   `/undo`, `/who`, `/ooc`, `/help`). Always deterministic.
-2. Otherwise, the **command parser** tries scenario and mechanic verbs (with aliases;
-   `get` = `take`). If it matches and validates, the engine runs it, then asks the
-   narrator to describe the result (optional per command).
-3. Otherwise, the input goes to the **agents**, through the narrator by default (§10).
+Borrowed from AI story games. The input box shows the current mode, and `Tab` cycles
+through them (or use the prefix):
 
-So `take lamp` always works the same way, while `I try to charm the troll with a song`
-gets a creative answer.
+| Mode | Prefix | Meaning | Example |
+|---|---|---|---|
+| **Do** (default) | `>` | An action. Tried as a command first, then narrated. | `> pick the lock` |
+| **Say** | `"` | Your character speaks. NPC agents may answer. | `" We're not here to fight.` |
+| **Story** | `~` | You write narration yourself; agents continue from it. | `~ Thunder rolls over the docks.` |
+| **Ask** | `?` | An out-of-story question to the narrator. Changes nothing. | `? what can I see from here` |
 
-## 9. AI tools
+Meta commands start with `/` in any mode.
 
-Tools are grouped. Each mode and each agent allows a subset. Every call is validated,
-logged in the event log, and can be undone.
+### 8.2 Routing and the parser
 
-| Group | Tools | Notes |
+1. **Meta commands** (`/save`, `/undo`, `/mode`, `/context`, `/steer`, `/hint`, `/x`,
+   `/who`, `/w`, `/ooc`, `/transcript`, `/help`) are always deterministic.
+2. **The command parser** tries scenario and mechanic verbs, with the classic IF
+   conveniences:
+   - abbreviations: `x` (examine), `i` (inventory), `l` (look), `n/s/e/w/u/d`, `g` (again)
+   - `all` and `except` (`take all except sword`), pronouns (`it`, `them`, `him`, `her`)
+   - **disambiguation**: "Which key, the brass key or the iron key?", answered in a word
+   - `oops <word>` fixes the last typo
+   - On a match, the engine runs the command, and the narrator describes the result
+     (optional per command).
+3. **Everything else** goes to the agents, through the narrator.
+
+`take lamp` always behaves the same. `I try to charm the troll with a song` gets a
+creative answer. `choice.offer` shows numbered choices inline, but typing is always
+allowed.
+
+## 9. Story control
+
+The player is always in control of the AI's output:
+
+| Action | Key (TUI) | What it does |
 |---|---|---|
-| state | `state.get`, `state.patch`, plus mechanic tools (`inventory.add`...) | `state.patch` is author-mode only; play goes through mechanic tools |
-| docs | `doc.list`, `doc.read`, `doc.search` | Read-only in play; agents only see docs addressed to them |
-| world | `room.create`, `npc.create`, `item.create` | Author mode, or play if `allow_improvise = true` |
-| scenario | `scenario.edit_doc`, `scenario.edit_script`, `scenario.add_asset` | Author mode; every change is a diff for approval |
-| context | `context.read`, `context.edit_layer`, `memory.add` | `memory.add` in play; layer edits need author mode |
-| display | `scene.draw`, `scene.show_asset`, `panel.show`, `transcript.style` | Always allowed |
-| media | `image.generate`, `sound.play` | Registered only if a capable provider exists |
-| flow | `minigame.start`, `choice.offer`, `dice.roll`, `game.end` | Allowed in play |
-| agents | `agent.ask(name, prompt)`, `agent.say(name, text)` | Delegation between agents (§10) |
-| players | `player.whisper(player, text)`, `player.list` | Private messages in multiplayer |
-| mcp | `mcp.<server>.<tool>` | Tools from approved MCP servers (§11) |
-| script | anything registered with `tc.tool` | Same rules |
+| **Retry** | `Ctrl+R` | Regenerate the last narration (state changes from it are undone first) |
+| **Alternatives** | `←` / `→` on the last narration | Browse the generated versions, keep one |
+| **Continue** | `Ctrl+Enter` on empty input | The narrator writes more without new input |
+| **Edit** | `e` on a selected line | Rewrite any narration line by hand; the canon follows |
+| **Undo / Rewind** | `Ctrl+Z` / `/rewind <n>` | Go back one or n turns |
+| **Branches** | `F4` | Every retry, rewind or edit fork is kept as a branch you can switch to |
+| **Steer** | `/steer <text>` | A short note (like an *author's note*) placed near the end of the narrator's prompt, e.g. "build tension, the guards are close" |
+| **Recap** | Automatic on load, `/recap` | "Previously…": a short summary of the story so far |
+| **Transcript** | `/transcript [md\|html]` | Export the current branch |
 
-If a model has no native tool calling (some small local models), the core falls back to
-a JSON-in-text protocol with strict parsing and a retry.
+In multiplayer, only the host (or GM) can retry, edit or rewind in a shared view. In a
+private view, each player can retry their own last narration if the host allows it.
 
 ## 10. Multiple agents
 
 ### 10.1 Roles
 
-A session runs one or more agents. Each one has its own **provider profile**, **context
-layers**, **memory** and **tool allowlist**.
-
 | Agent | Default | Job |
 |---|---|---|
 | `narrator` | Always on | Leads each turn: describes, routes, calls tools, delegates |
-| `npc:<id>` | Opt-in per character | Speaks and decides as one character, with private memory (what *they* know) |
-| `referee` | Opt-in | Checks proposed state changes against rules and docs before they apply |
-| `director` | Opt-in | Watches pacing and plot every N turns; nudges the narrator with private notes |
-| `artist` | On if an image provider exists | Turns scene descriptions into image prompts; reuses assets first |
+| `npc:<id>` | Opt-in per character | Speaks and decides as one character, with private memory |
+| `referee` | Opt-in | Checks flagged state changes against rules and docs |
+| `director` | Opt-in | Watches pacing and `beats`; sends private notes to the narrator |
+| `artist` | On if an image provider exists | Picks existing assets first, then writes image prompts |
 | `author` | Author mode only | Edits docs and scripts with you |
+| *(custom)* | Via `kind: agent` docs | Anything, e.g. inner voices (`speaks: aside`) |
 
 ### 10.2 Defining agents
-
-An agent is a doc with `kind: agent`. Its body is the agent's instructions:
 
 ```markdown
 ---
 kind: agent
 name: vex
-profile: local-small         # provider profile from the user's config
+profile: local-small
+speaks: dialogue           # dialogue | narration | aside | silent
 tools: [agent.say, memory.add, relationships.adjust]
-sees: [characters/vex.md, story.md]   # docs in its context (default: docs `for` it)
+sees: [characters/vex.md, story.md]
 ---
 You are Vex. Speak in short, clipped sentences. You never mention the vault code...
 ```
 
 ### 10.3 Orchestration
 
-- The **narrator** handles each turn. It calls `agent.ask("npc:vex", ...)` when a
-  character must answer, and folds the result into the scene, or lets the NPC speak
-  directly with `agent.say`.
-- **Budget:** a maximum number of agent calls and tokens per turn (configurable), so a
-  turn can't spiral.
-- **Mix models freely:** cheap local models for NPCs, a strong API model for the
-  narrator.
-- **Visibility:** each agent sees only its layers and the docs addressed to it, so NPCs
-  can't know things they shouldn't.
+- The **narrator** handles each turn and calls `agent.ask("npc:vex", ...)` or lets an NPC
+  speak directly with `agent.say`.
+- **Budget:** a maximum number of agent calls and tokens per turn.
+- **Mix models:** cheap local models for NPCs, a strong API model for the narrator.
+- **Isolation:** each agent sees only its layers and the docs addressed to it.
 - Every agent call is in the event log and visible in `debug` mode.
 
-## 11. MCP support
+## 11. Story systems
 
-Talecraft speaks MCP in **both directions**, using the official Rust SDK (`rmcp`).
+### 11.1 Beats
 
-### 11.1 Talecraft as an MCP client
+`kind: beats` docs list plot points the story *can* hit, with optional conditions. The
+director (or the narrator, if there is no director) nudges toward the next open beat
+without forcing it:
 
-- **User-level servers** in `~/.config/talecraft/config.toml` (stdio or HTTP).
-- **Scenarios can request servers** by name (`[mcp] wants = [...]`). They are matched
-  against the user's configured servers. A scenario **cannot** add, install or launch a
-  server on its own. The user approves each one per scenario, once.
-- MCP tools appear to agents as `mcp.<server>.<tool>`, subject to the same mode and agent
-  allowlists as any other tool. MCP **resources** can be read like docs.
-- Examples: an image-generation server, a dice/RNG server, a wiki or lore database, a
-  music server.
+```markdown
+---
+kind: beats
+---
+- **The fence** — the player learns the vault has a second lock. *(after: met_vex)*
+- **The double-cross** — Vex sells them out unless trust ≥ 3. *(after: vault_open)*
+- **Dawn** — the guards change shift; time is up. *(at: clock ≥ 06:00)*
+```
 
-### 11.2 Talecraft as an MCP server (`talecraft mcp`)
+### 11.2 Canon
 
-This lets an external AI agent (Claude Code, another client) **play, run or author** a
-session:
-- **Tools:** `submit_input`, `get_state`, `list_docs`, `read_doc`, `edit_doc`,
-  `edit_script`, `run_scenario_test`... filtered by the session's mode.
-- **Resources:** the scenario docs and assets, the transcript, the current state.
-- Typical uses: authoring a scenario with an external coding agent, or an external
-  agent acting as the game master for a group.
-- It binds to localhost (stdio by default). Author tools still produce diffs that a
-  human approves, unless the host opts out.
+When an agent improvises a fact ("the innkeeper's name is Marla"), the `canon`
+mechanic records it with `canon.add`. Canon facts go into the narrator's context
+(keyed by name), so improvisation stays consistent. Players can view canon in the
+Journal, and edit it in context mode.
+
+### 11.3 Hints
+
+In the style of Invisiclues: `kind: hints` docs hold tiered hints per puzzle. `/hint`
+gives the next tier for the puzzle you're stuck on (the narrator picks the puzzle from
+state). With no hint docs, `/hint` asks the narrator for a gentle nudge that is
+grounded in state.
+
+### 11.4 Content and safety
+
+- **Rating** per scenario (`everyone`, `teen`, `mature`) is shown in the library and
+  sent to agents as an instruction.
+- **Content preferences** per player (Lines & Veils, from tabletop RPGs): *lines* are
+  never included; *veils* happen off-screen. They are set in Settings, and merged in the
+  lobby for multiplayer (anonymously).
+- **`/x`** (the X-card): rewinds the last narration and steers away from it, with no
+  explanation needed. In multiplayer, any player can use it, anonymously.
+
+### 11.5 Checks
+
+The `dice` mechanic provides skill checks in the style of Disco Elysium and Baldur's
+Gate 3:
+- With `checks = "visible"`, a choice shows its odds before you commit (`[Sneak 65%]`).
+  Then the roll, modifiers and outcome appear (`check.show`).
+- Checks can be **retryable** or **one-shot** (`retry = false`).
+- Rolls use the seeded RNG, so walkthrough tests are deterministic.
 
 ## 12. Playing with friends
 
-### 12.1 Sessions
+### 12.1 Sessions and roles
 
-- **The host** runs the core: `talecraft host <scenario>`, or "Host" in Godot. The
-  host's machine holds the scenario, the state, the agents and **the API keys**. Friends
-  never see the keys or the hidden docs.
-- **Friends join** with `talecraft join <address> --code <join-code>`, or "Join" in
-  Godot. They use the TUI or Godot, whichever they like. The protocol is the same.
+- **The host** runs the core (`talecraft host <scenario>`, or **Host** in the menu). The
+  host's machine holds the scenario, state, agents and **API keys**. Friends never see
+  the keys or `ai` docs.
+- **Friends join** with `talecraft join <address> --code <code>`, or **Join** in the
+  menu, from the TUI or Godot.
 - **Roles:**
   - `host`: everything, including mode changes and kicking players.
   - `player`: plays a character.
-  - `spectator`: read-only.
-  - `gm`: optional. A human game master who gets author and context powers.
-- **Characters:** each player picks or creates one. `player`-scope mechanics (inventory,
-  stats) are tracked per character, and the party panel shows everyone.
+  - `spectator`: watches. In a private view, a spectator follows one player at a time.
+  - `gm`: optional. A human game master with author and context powers.
 - Players can reconnect into the same seat. Saves live on the host.
 
-### 12.2 Turn styles (`[play] turns = ...`)
+### 12.2 Character creation
+
+If the scenario has `kind: character_template` docs, each player answers their questions
+in the lobby (name, background, a stat spread...), as AI story games prompt for a
+character name. Answers are seeded into `player`-scope mechanics. Without templates,
+players just pick a name.
+
+### 12.3 Views: shared table or separate stories
+
+The host picks the **view** for the session (the scenario sets the default with
+`[play] view`):
+
+| | **Shared** (one table) | **Private** (separate stories) |
+|---|---|---|
+| Actions | Everyone sees everyone's actions as they're submitted | You see only your own actions |
+| Narration | One story feed, the same for everyone | Each player gets their own feed, told from their character's point of view |
+| Chat | One party chat; everyone sees all `/ooc` and in-character speech | Your own conversation with the narrator; party chat is optional (host setting), and characters in the same place hear each other's in-character speech |
+| Checks & rolls | Shared dice log | Only the roller (and whoever their character is with) sees them |
+| Secrets | Possible only with whispers (`/w`, `player.whisper`) | Built in: a player sees only what their character perceives |
+| Same world? | Yes | Yes. One world state; if your actions affect someone else's character, they find out the way their character would |
+| Feels like | A tabletop group around one GM | A shared world where everyone lives their own story, then compares notes |
+| Good for | Co-op puzzles, small groups, streaming | Intrigue, betrayal, larger groups |
+
+Implementation: every transcript line carries a `visibility` (`all`, `player:<id>`,
+`players:[...]`, `gm`). In a shared view, almost everything is `all`. In a private view,
+the narrator writes per-player narration (one call per affected player per turn, within
+the budget), and the engine filters lines per connection. The same engine and the same
+leak tests cover both.
+
+### 12.4 Turn styles
 
 | Style | How it works | Good for |
 |---|---|---|
-| `free` | Anyone acts any time. Inputs arriving within a short window (default 3 s) are resolved together in one narrator turn. | Casual play, small groups |
-| `round` | Each player submits an action (with an optional timer), then the narrator resolves the round. | Fair, tactical play |
+| `free` | Anyone acts any time. Inputs arriving within a short window (default 3 s) are resolved together. | Casual play, private view |
+| `round` | Each player submits an action (with an optional timer); then the round resolves. Variant `resolve = "vote"`: players propose, the party votes, the winning action happens. | Fair, tactical play |
 | `gm` | A human GM approves, edits or writes each narration before players see it. Agents assist. | Tabletop-style campaigns |
 
-### 12.3 Visibility
+### 12.5 Networking and safety
 
-- Every transcript line has a visibility: `all`, `player:<id>`, or `gm`.
-  `player.whisper` and `/w <name>` send private lines. A player only sees what their
-  character perceives (e.g. the scout alone sees the trap).
-- `/ooc` chat is out of character and never sent to agents.
-
-### 12.4 Networking & safety
-
-- WebSocket with TLS (self-signed by default, with the fingerprint shown to the host).
-  Join codes are short-lived tokens.
+- WebSocket with TLS (self-signed by default, with the fingerprint shown). Join codes are
+  short (`K7-QX`) and short-lived.
 - LAN works out of the box. Over the internet, use port forwarding or a tunnel
-  (Tailscale, etc.). A relay service is out of scope for now.
-- Rate limits per player. The host sets the per-session token and cost budget.
+  (Tailscale, etc.).
+- Rate limits per player. The host sets a token and cost budget for the session.
 
-## 13. Modes
+## 13. AI tools
 
-| Mode | Players can | Agents can | Purpose |
-|---|---|---|---|
-| **play** (default) | Play | Narrate; gameplay tools only | Normal game |
-| **context** | View and edit context layers in an editor panel | Same as play | Steer the story by hand |
-| **author** | Everything above, plus edit docs, scripts and assets | Scenario and context tools; every change is a diff to accept or reject | Build the world with the AI |
-| **debug** | Inspect state, the event log, mixin chains and raw prompts per agent | Same as the current base mode | Development |
+Each mode and agent allows a subset. Every call is validated, logged and can be undone.
 
-You switch with `/mode <name>` or a UI toggle. In multiplayer, only the host (or GM)
-changes modes. Scenarios can lock modes.
+| Group | Tools | Notes |
+|---|---|---|
+| state | `state.get`, `state.patch`, plus mechanic tools (`inventory.add`...) | `state.patch` is author-mode only |
+| docs | `doc.list`, `doc.read`, `doc.search` | Agents only see docs addressed to them |
+| world | `room.create`, `npc.create`, `item.create` | Author mode, or play if `allow_improvise = true` |
+| canon | `canon.add`, `canon.get` | Allowed in play |
+| scenario | `scenario.edit_doc`, `scenario.edit_script`, `scenario.add_asset` | Author mode; every change is a diff |
+| context | `context.read`, `context.edit_layer`, `memory.add` | Layer edits need author mode |
+| display | `scene.draw`, `scene.show_asset`, `panel.show`, `transcript.style` | Always allowed |
+| media | `image.generate`, `sound.play` | Only if a capable provider exists |
+| flow | `minigame.start`, `choice.offer`, `check.roll`, `game.end` | Allowed in play |
+| agents | `agent.ask`, `agent.say` | Delegation (§10) |
+| players | `player.whisper`, `player.list`, `narrate.to(player, text)` | Multiplayer and private views |
+| mcp | `mcp.<server>.<tool>` | Approved servers only (§16) |
+| script | anything from `tc.tool` | Same rules |
+
+Models without native tool calling get a JSON-in-text fallback with strict parsing and a
+retry.
 
 ## 14. Context, made explicit
 
@@ -505,76 +604,93 @@ Each agent's context is built from **named layers**, in order. You can view and 
 each one in context mode:
 
 1. `system`: engine rules and tool instructions (core-owned; read-only unless in debug)
-2. `instructions`: `kind: instructions` docs for this agent, plus the agent doc itself
-3. `scenario`: always-loaded docs addressed to this agent (on-demand docs are listed by title only)
-4. `mechanics`: each mechanic's context snippet (live state summary, scoped to what this agent may know)
-5. `memory`: this agent's long-term journal (`memory.add`, editable by the user)
-6. `summary`: a rolling summary of older turns (auto-generated, editable)
-7. `recent`: the last N turns, verbatim, filtered by visibility
-8. `turn`: the current input(s) plus command results
+2. `instructions`: `kind: instructions` and `rules` docs for this agent, plus its agent doc
+3. `scenario`: always-loaded docs (on-demand docs are listed by title)
+4. `lore`: `load: keys` docs whose keys appear in recent turns, plus keyed canon facts
+5. `mechanics`: each mechanic's live state summary, scoped to what this agent may know
+6. `memory`: this agent's long-term journal (`memory.add`, user-editable)
+7. `summary`: a rolling summary of older turns (auto-generated, editable)
+8. `recent`: the last N turns, verbatim, filtered by visibility
+9. `steer`: the current `/steer` note and director notes (near the end, so they weigh most)
+10. `turn`: the current input(s), with their input modes, plus command results
 
-A token budget per layer keeps the total under the model's limit. `/context [agent]`
-shows exactly what will be sent. No hidden prompts.
+Each layer has a token budget. `/context [agent]` shows exactly what will be sent, with
+token counts per layer. No hidden prompts.
 
 ## 15. Providers
 
-**Text:**
-- Local: Ollama, llama.cpp server, KoboldCpp, LM Studio, and anything with an
-  OpenAI-compatible endpoint.
-- API: Anthropic, OpenAI, OpenRouter, Google, and any OpenAI-compatible service.
+**Text:** local (Ollama, llama.cpp server, KoboldCpp, LM Studio, any OpenAI-compatible
+endpoint) or API (Anthropic, OpenAI, OpenRouter, Google, any OpenAI-compatible service).
 
-**Image (optional):**
-- Local: ComfyUI, AUTOMATIC1111/Forge, stable-diffusion.cpp
-- API: OpenAI images, Replicate, fal, and others behind the same interface
-- Through MCP: any image-generation MCP server
-- Perchance has no official API. Support is only an **optional community adapter**, off
-  by default, and it must respect Perchance's terms of service.
+**Image (optional):** local (ComfyUI, AUTOMATIC1111/Forge, stable-diffusion.cpp), API
+(OpenAI images, Replicate, fal...), or any image-generation MCP server. Perchance has no
+official API, so support is only an optional community adapter, off by default and
+respecting its terms of service.
 
-**Config:** `~/.config/talecraft/config.toml` holds provider profiles (named, e.g.
-`local-small`, `claude`) and MCP servers. Keys come from environment variables
-(`ANTHROPIC_API_KEY`...) or the OS keyring. Keys are never stored in scenarios, saves or
-logs, and are never sent to other players. The core probes **capabilities** (tool
-calling, streaming, context size, images) and adapts.
+**Config:** `~/.config/talecraft/config.toml` holds named provider profiles and MCP
+servers. Keys come from environment variables or the OS keyring. They are never stored
+in scenarios, saves or logs, and never sent to other players. The core probes
+capabilities (tool calling, streaming, context size, images) and adapts.
 
-## 16. Saves, undo, determinism
+## 16. MCP support
 
-- Every action is an **event** in an append-only log (input, command, tool call, agent
-  call, narration), tagged with player and agent.
-- A save file is a snapshot plus the log, plus generated assets. Undo means rewinding to
-  the previous snapshot (host-only in multiplayer).
-- Mechanics, scripts and commands are deterministic given a seed, so scenario tests can
-  replay logs with a **mock provider** (`cargo test` plus `talecraft test`).
+**As a client:** MCP servers come from user config (stdio or HTTP). Scenarios can only
+*request* servers by name (`[mcp] wants`), and the user approves each one per scenario.
+MCP tools appear as `mcp.<server>.<tool>` under the usual mode and agent allowlists. MCP
+resources can be read like docs.
 
-## 17. Interface goals: good and simple
+**As a server (`talecraft mcp`):** an external agent can play, run or author a session:
+- **Tools:** `submit_input`, `get_state`, `list_docs`, `read_doc`, `edit_doc`,
+  `edit_script`, `run_walkthroughs`...
+- **Resources:** docs, assets, the transcript, state.
 
-**TUI:** one screen. A transcript on the left, panels on the right (mechanics, party,
-journal), the canvas above the transcript when in use, and an input line at the bottom.
-Keyboard-first: `Tab` cycles focus, `Ctrl+K` opens the command palette, `F2` toggles
-context mode. Speaker names are coloured per agent and player. It works in an 80×24
-terminal and gets better with more space.
+It is localhost-only (stdio by default). Author edits are still diffs a human approves,
+unless the host opts out.
 
-**Godot:** the same layout, adapted for the screen. A large canvas or image area, a
-transcript, collapsible panels, an input box, choice buttons, and a lobby screen for
-host and join. A theme per scenario is optional. GDScript only lays out nodes and
-forwards input; all logic stays in the Rust core.
+## 17. Modes
 
-**Shared rule:** if a feature cannot be expressed in the protocol, it does not exist.
-That keeps both frontends equal.
+| Mode | Players can | Agents can | Purpose |
+|---|---|---|---|
+| **play** (default) | Play, use story control, steer | Narrate; gameplay tools only | Normal game |
+| **context** | View and edit context layers | Same as play | Steer the story by hand |
+| **author** | Everything above, plus edit docs, scripts, assets | Scenario and context tools; every change is a diff | Build the world with the AI |
+| **debug** | Inspect state, the event log, mixin chains, raw prompts per agent | Same as the base mode | Development |
 
-## 18. Non-goals (for now)
+Switch with `/mode <name>` or the UI toggle. In multiplayer, only the host or GM can.
+Scenarios can lock modes.
+
+## 18. Saves, branches, determinism
+
+- Every action is an **event** in an append-only log, tagged with player, agent and
+  branch. The log is a **tree**: retry, edit and rewind create forks, and nothing is lost.
+- **Autosave** after every turn (crash-safe: write to a temp file, then rename). Manual
+  save slots carry a name, a timestamp, a thumbnail (the last image or canvas) and the
+  recap.
+- Mechanics, scripts and commands are deterministic given a seed, so walkthroughs and
+  replays are reproducible with a **mock provider**.
+
+## 19. Interface
+
+Every screen, layout, flow and keybinding is defined in [`UI.md`](UI.md). The rules:
+- **Good and simple:** one main screen while playing; everything else is a short menu
+  or an overlay.
+- **Same structure in both frontends:** the same screens, the same names, the same
+  shortcuts where possible.
+- **Protocol-only:** if a feature cannot be expressed in the protocol, it does not exist.
+
+## 20. Non-goals (for now)
 
 - Voice, mobile builds.
-- A hosted relay or matchmaking service for multiplayer.
-- Native (Rust) plugins loaded at runtime. Scripts and mixins cover extension.
-- A visual scenario editor. Author mode plus plain files covers this at first.
+- A hosted relay or matchmaking service.
+- Native (Rust) plugins loaded at runtime.
+- A visual scenario editor beyond the Create screen (UI.md §4.8).
 
-## 19. Open questions
+## 21. Open questions
 
-- Lua (`mlua`) or Rhai for scripts? The current answer is Lua: better known, fast, and
-  sandboxable. Rhai is the fallback if cross-compiling Lua becomes painful.
-- Provider HTTP layer: a thin in-house trait over `reqwest`, or an existing crate
-  (`genai`, `async-openai`)? Start in-house and thin.
-- In `free` turn style, should NPC agents be allowed to act unprompted between player
-  inputs (a "living world" tick)? It is off by default until we see the costs.
-- Should the `referee` validate every state change, or only flagged ones? The first
-  answer is flagged ones only, for latency.
+- Lua (`mlua`) or Rhai? Current answer: Lua. Rhai is the fallback.
+- Provider HTTP layer: in-house over `reqwest`, or `genai`/`async-openai`? Start
+  in-house and thin.
+- Private view cost: one narrator call per affected player per turn. Should a cheap
+  model handle "what does each player perceive" splitting? Measure first.
+- Living-world ticks (NPCs acting between inputs)? Off until we see the costs.
+- Referee on every change or flagged ones? Flagged ones first.
