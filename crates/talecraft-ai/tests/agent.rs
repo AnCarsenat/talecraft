@@ -494,3 +494,185 @@ async fn scenario_tools_are_offered_to_the_narrator_and_undo_with_the_turn() {
         "a tool's changes undo with the story turn"
     );
 }
+
+fn agent_setup(replies: Vec<ChatResponse>, speaks: &str) -> (Game, Narrator, MockProvider) {
+    let docs = vec![
+        Doc::parse("map.md", MAP).unwrap_or_else(|e| panic!("{e}")).0,
+        Doc::parse(
+            "agents/vex.md",
+            &format!("---\nkind: agent\nname: vex\ndescription: Plays Vex whenever she speaks. Use it for every Vex line.\nspeaks: {speaks}\nsees: [characters/vex.md]\n---\nYou are Vex. Short, clipped sentences. You don't know the vault code.\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}")).0,
+        Doc::parse("characters/vex.md", "# Vex\nA smuggler with a scar.\n").unwrap_or_else(|e| panic!("{e}")).0,
+        Doc::parse("vault.md", "# The vault\nThe code is 7-4-1.\n").unwrap_or_else(|e| panic!("{e}")).0,
+    ];
+    let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut game = Game::new(state);
+    game.join("ana").unwrap_or_else(|e| panic!("{e}"));
+    let mock = MockProvider::new(replies);
+    let narrator = Narrator::new(Provider::Mock(mock.clone()), "Heist", &docs);
+    (game, narrator, mock)
+}
+
+#[tokio::test]
+async fn agent_docs_become_sub_agents_the_main_agent_can_run() {
+    let (mut game, mut narrator, mock) = agent_setup(
+        vec![
+            ChatResponse::tool_call(
+                "c1",
+                "agent_run",
+                json!({ "name": "vex", "task": "Ana asks Vex for the vault code. Answer as Vex." }),
+            ),
+            ChatResponse::text("\"Don't know it. Wouldn't tell you.\""),
+            ChatResponse::text("Vex shrugs and looks away."),
+        ],
+        "via_main",
+    );
+    let turn = narrator
+        .turn(&mut game, "ana", &story("\"What's the vault code, Vex?\""))
+        .await
+        .unwrap();
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "main, sub-agent, main");
+    let agent_tool = requests[0]
+        .tools
+        .iter()
+        .find(|t| t.name == "agent_run")
+        .expect("agent_run offered");
+    assert!(
+        agent_tool
+            .description
+            .contains("vex: Plays Vex whenever she speaks"),
+        "{}",
+        agent_tool.description
+    );
+
+    let sub = &requests[1];
+    assert!(
+        sub.messages[0].content.contains("You are Vex"),
+        "the agent doc is its instructions"
+    );
+    assert!(
+        sub.messages
+            .iter()
+            .any(|m| m.content.contains("A smuggler with a scar.")),
+        "it sees its docs"
+    );
+    assert!(
+        sub.messages
+            .iter()
+            .any(|m| m.content.contains("Ana asks Vex for the vault code")),
+        "and the task"
+    );
+    let everything: String = sub.messages.iter().map(|m| m.content.clone()).collect();
+    assert!(
+        !everything.contains("7-4-1"),
+        "isolation: it can't see docs not in `sees`"
+    );
+    assert!(
+        !everything.contains("narrator and game master"),
+        "isolation: not the main instructions"
+    );
+    assert!(
+        sub.tools
+            .iter()
+            .all(|t| t.name != "run_command" && t.name != "agent_run"),
+        "sub-agents can't change the world"
+    );
+
+    let result = requests[2]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Tool)
+        .unwrap();
+    assert!(
+        result.content.contains("Wouldn't tell you"),
+        "the result goes back to the main agent"
+    );
+    assert_eq!(turn.narration, "Vex shrugs and looks away.");
+    assert!(
+        turn.voices.is_empty(),
+        "via_main agents don't speak in the transcript"
+    );
+}
+
+#[tokio::test]
+async fn direct_agents_speak_in_the_transcript_under_their_name() {
+    let (mut game, mut narrator, _) = agent_setup(
+        vec![
+            ChatResponse::tool_call(
+                "c1",
+                "agent_run",
+                json!({ "name": "vex", "task": "Greet Ana." }),
+            ),
+            ChatResponse::text("\"You're late.\""),
+            ChatResponse::text("The docks creak."),
+        ],
+        "direct",
+    );
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I find Vex"))
+        .await
+        .unwrap();
+    assert_eq!(
+        turn.voices,
+        vec![("vex".to_owned(), "\"You're late.\"".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn unknown_agents_and_the_per_turn_budget() {
+    let mut replies = vec![ChatResponse::tool_call(
+        "c0",
+        "agent_run",
+        json!({ "name": "nobody", "task": "x" }),
+    )];
+    for i in 1..=4 {
+        replies.push(ChatResponse::tool_call(
+            format!("c{i}"),
+            "agent_run",
+            json!({ "name": "vex", "task": "x" }),
+        ));
+        if i <= 3 {
+            replies.push(ChatResponse::text("Mm."));
+        }
+    }
+    replies.push(ChatResponse::text("Done."));
+    let (mut game, mut narrator, mock) = agent_setup(replies, "via_main");
+    narrator
+        .turn(&mut game, "ana", &story("I talk and talk"))
+        .await
+        .unwrap();
+
+    let results: Vec<String> = mock
+        .requests()
+        .last()
+        .unwrap()
+        .messages
+        .iter()
+        .filter(|m| m.role == Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        results[0].contains("no sub-agent `nobody`") && results[0].contains("vex"),
+        "{results:?}"
+    );
+    assert!(
+        results[4].contains("budget"),
+        "the 4th run in a turn is refused: {results:?}"
+    );
+}
+
+#[tokio::test]
+async fn without_agent_docs_there_is_no_agent_run_tool() {
+    let (mut game, mut narrator, mock) = setup(vec![ChatResponse::text("ok")]);
+    narrator.turn(&mut game, "ana", &story("hi")).await.unwrap();
+    assert!(
+        mock.requests()[0]
+            .tools
+            .iter()
+            .all(|t| t.name != "agent_run")
+    );
+}
