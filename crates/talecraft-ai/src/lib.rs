@@ -2,6 +2,7 @@
 //! builder and tool registry. See `docs/SPEC.md` §10, §14, §15.
 
 pub mod agent;
+mod anthropic;
 pub mod chat;
 pub mod config;
 pub mod mock;
