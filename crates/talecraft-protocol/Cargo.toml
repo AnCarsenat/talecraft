@@ -1,0 +1,11 @@
+[package]
+name = "talecraft-protocol"
+description = "Talecraft Protocol: message types and transports shared by the core and every frontend."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
