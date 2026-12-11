@@ -7,6 +7,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] chore: Cargo workspace skeleton (`crates/talecraft-{core,protocol,ai,script,tui,godot,cli}`), `rust-toolchain.toml`, `rustfmt.toml`, clippy lints in `[workspace.lints]`
 - [x] chore: `cargo-deny` config (licenses, advisories, bans, sources)
 - [x] chore: `scripts/gauntlet.sh` + CI workflow running it on every PR
+- [x] chore: nightly builds (test + build on Linux, macOS, Windows; rolling `nightly` pre-release with SHA256SUMS)
+- [ ] chore: lint workflow files (`actionlint`) in the gauntlet
 - [ ] chore: branch protection on `main`, PR template, issue templates
 - [x] docs: ADR folder (`docs/adr/`) + ADR-0001 "Rust workspace, embedded core, serde protocol"
 
