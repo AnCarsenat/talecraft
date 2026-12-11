@@ -73,6 +73,18 @@ impl CommandSpec {
     }
 }
 
+/// A tool a mechanic offers the narrator (SPEC §13): name, description for the model,
+/// and the JSON Schema of its arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolDef {
+    /// The tool's name, e.g. `raise_alarm`.
+    pub name: String,
+    /// What it does, for the model.
+    pub description: String,
+    /// JSON Schema of its arguments.
+    pub parameters: Value,
+}
+
 /// A bundle of state, rules and commands (SPEC §6). Built-in mechanics implement it
 /// in Rust; scenario scripts implement it through Lua (`talecraft-script`).
 pub trait Mechanic {
@@ -82,6 +94,15 @@ pub trait Mechanic {
     fn commands(&self) -> Vec<CommandSpec>;
     /// Runs one of its commands (by canonical name).
     fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult;
+    /// Tools it offers the narrator. None by default.
+    fn tools(&self) -> Vec<ToolDef> {
+        Vec::new()
+    }
+    /// Runs one of its tools with JSON arguments.
+    fn call_tool(&self, ctx: &mut Ctx<'_>, name: &str, args: &Value) -> CommandResult {
+        let _ = (ctx, name, args);
+        CommandResult::Unknown
+    }
 }
 
 /// Mixins on commands (SPEC §6.3): code that runs around every command.
@@ -167,6 +188,33 @@ impl Mechanics {
             .iter()
             .flat_map(|m| m.commands().into_iter().map(move |c| (m.name(), c)))
             .collect()
+    }
+
+    /// Every tool the mechanics offer the narrator.
+    pub fn tools(&self) -> Vec<ToolDef> {
+        self.list.iter().flat_map(|m| m.tools()).collect()
+    }
+
+    /// Runs a mechanic's tool for a player, recording its changes.
+    pub fn call_tool(
+        &self,
+        state: &mut State,
+        player: &str,
+        name: &str,
+        args: &Value,
+    ) -> CommandResult {
+        for mechanic in &self.list {
+            if mechanic.tools().iter().any(|t| t.name == name) {
+                let mut ctx = Ctx {
+                    state,
+                    player,
+                    changes: Vec::new(),
+                    subject: None,
+                };
+                return mechanic.call_tool(&mut ctx, name, args);
+            }
+        }
+        CommandResult::Unknown
     }
 
     /// The spec of a command, by name or alias.

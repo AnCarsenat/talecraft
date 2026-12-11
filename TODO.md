@@ -114,7 +114,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M7 — Scripts, mixins & minigames
 - [x] feat: Lua runtime (`mlua`, Lua 5.4 vendored): sandbox (no io/os/load, 32 MiB, ~1M instructions per call), error isolation (a failing file is disabled, the game goes on)
 - [x] feat: script API, first part: `tc.command`; `ctx.player/get/set/location/has/fail`
-- [ ] feat: script API: `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on(hook)`, `tc.alias`; `ctx.emit`, `ctx.roll`
+- [x] feat: `tc.tool`: scenario tools for the narrator (JSON Schema from `params`; changes undo with the story turn)
+- [ ] feat: script API: `tc.mechanic`, `tc.minigame`, `tc.on(hook)`, `tc.alias`; `ctx.emit`, `ctx.roll`
 - [x] feat: mixins on `command:` targets (`before`, `replace`, `after`), in load order
 - [ ] feat: mixins on `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`; `append`, overrides, `priority`
 - [ ] feat: mixin-only scenarios as mods via `extends`
