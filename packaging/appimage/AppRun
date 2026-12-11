@@ -46,7 +46,7 @@ integrate() {
         echo "Name=Talecraft"
         echo "GenericName=Text adventure"
         echo "Comment=AI-narrated text adventures where the story is free and the rules are real"
-        echo "$exec_line"
+        printf '%s\n' "$exec_line"   # not echo: dash's echo rewrites backslashes
         echo "Icon=talecraft"
         echo "Terminal=false"
         echo "Categories=Game;AdventureGame;"
