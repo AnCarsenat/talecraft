@@ -1,0 +1,247 @@
+//! The game engine: input routing, the event log, undo and branches, meta commands,
+//! disambiguation answers and pronouns.
+
+use serde_json::json;
+use talecraft_core::doc::Doc;
+use talecraft_core::game::{Game, Reply};
+use talecraft_core::input::Input;
+use talecraft_core::state::State;
+
+const MAP: &str = r#"---
+data:
+  start: mouth
+  rooms:
+    mouth: { name: Cave mouth, exits: { n: hall }, items: [lamp, brass_key, iron_key] }
+    hall: { name: The hall, exits: { s: mouth } }
+  items:
+    lamp: { name: brass lamp, light: true }
+    brass_key: { name: brass key }
+    iron_key: { name: iron key }
+---
+"#;
+
+fn game() -> Game {
+    let doc = Doc::parse("map.md", MAP)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0;
+    let state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut game = Game::new(state);
+    game.join("ana").unwrap_or_else(|e| panic!("{e}"));
+    game
+}
+
+fn say(game: &mut Game, line: &str) -> String {
+    match game.submit("ana", line) {
+        Reply::Text(text) | Reply::Ask(text) => text,
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn joining_describes_the_start_room() {
+    let doc = Doc::parse("map.md", MAP).unwrap().0;
+    let mut game = Game::new(State::seed(&[doc]).unwrap());
+    let intro = game.join("ana").unwrap();
+    assert!(intro.starts_with("Cave mouth"), "{intro}");
+}
+
+#[test]
+fn commands_run_and_other_prefixes_go_to_the_agents() {
+    let mut g = game();
+    assert_eq!(say(&mut g, "/take lamp"), "Taken: brass lamp.");
+    assert_eq!(
+        g.submit("ana", "I hum to keep my nerve"),
+        Reply::NeedsAgent(Input::InStory {
+            text: "I hum to keep my nerve".into()
+        })
+    );
+    assert!(matches!(
+        g.submit("ana", "? what now"),
+        Reply::NeedsAgent(Input::Ask { .. })
+    ));
+    assert!(matches!(
+        g.submit("ana", "@ make it rain"),
+        Reply::NeedsAgent(Input::Direct { .. })
+    ));
+    assert!(matches!(
+        g.submit("ana", "~ Thunder."),
+        Reply::NeedsAgent(Input::Narrate { .. })
+    ));
+    assert_eq!(g.submit("ana", "# brb"), Reply::Chat("brb".into()));
+    assert_eq!(g.submit("ana", "   "), Reply::Empty);
+    assert_eq!(g.submit("ana", "/quit"), Reply::Quit);
+}
+
+#[test]
+fn unknown_commands_say_so_and_suggest_help() {
+    let mut g = game();
+    assert_eq!(
+        say(&mut g, "/dance"),
+        "There is no /dance command here. Type /help to see the commands."
+    );
+    assert_eq!(say(&mut g, "/"), "Type /help to see the commands.");
+}
+
+#[test]
+fn undo_restores_the_state_exactly() {
+    let mut g = game();
+    let before = g.state().to_json();
+    say(&mut g, "/take lamp");
+    say(&mut g, "/n");
+    assert_eq!(say(&mut g, "/undo"), "Undone: /n");
+    assert_eq!(say(&mut g, "/undo"), "Undone: /take lamp");
+    assert_eq!(g.state().to_json(), before);
+    assert_eq!(say(&mut g, "/undo"), "Nothing to undo.");
+}
+
+#[test]
+fn input_after_an_undo_starts_a_branch_and_keeps_the_old_one() {
+    let mut g = game();
+    say(&mut g, "/take lamp");
+    say(&mut g, "/undo");
+    say(&mut g, "/take brass key");
+
+    let lines: Vec<&str> = g
+        .log()
+        .current_branch()
+        .iter()
+        .map(|t| t.input.as_str())
+        .collect();
+    assert_eq!(lines, vec!["/take brass key"]);
+    assert_eq!(
+        g.log().len(),
+        2,
+        "the undone turn is kept as another branch"
+    );
+    assert_eq!(
+        g.state().get("/players/ana/inventory"),
+        Some(&json!(["brass_key"]))
+    );
+}
+
+#[test]
+fn rewind_goes_back_several_turns() {
+    let mut g = game();
+    let before = g.state().to_json();
+    say(&mut g, "/take lamp");
+    say(&mut g, "/n");
+    say(&mut g, "/s");
+    assert_eq!(say(&mut g, "/rewind 3"), "Rewound 3 turns.");
+    assert_eq!(g.state().to_json(), before);
+    assert_eq!(
+        say(&mut g, "/rewind 5"),
+        "Rewound 0 turns: there is nothing earlier."
+    );
+    assert_eq!(
+        say(&mut g, "/rewind lots"),
+        "Usage: /rewind <number of turns>"
+    );
+}
+
+#[test]
+fn a_disambiguation_question_is_answered_with_a_word() {
+    let mut g = game();
+    assert_eq!(
+        say(&mut g, "/take key"),
+        "Which do you mean, the brass key or the iron key?"
+    );
+    assert_eq!(say(&mut g, "brass"), "Taken: brass key.");
+    assert_eq!(
+        g.state().get("/players/ana/inventory"),
+        Some(&json!(["brass_key"]))
+    );
+}
+
+#[test]
+fn an_answer_that_matches_nothing_drops_the_question_and_goes_to_the_story() {
+    let mut g = game();
+    say(&mut g, "/take key");
+    assert!(matches!(
+        g.submit("ana", "never mind, I look around"),
+        Reply::NeedsAgent(_)
+    ));
+    assert_eq!(
+        say(&mut g, "brass"),
+        "NeedsAgent(InStory { text: \"brass\" })"
+    );
+}
+
+#[test]
+fn it_refers_to_the_last_item() {
+    let mut g = game();
+    say(&mut g, "/take iron key");
+    assert_eq!(say(&mut g, "/drop it"), "Dropped: iron key.");
+    assert_eq!(
+        say(&mut g, "/x it"),
+        "You see nothing special about the iron key."
+    );
+}
+
+#[test]
+fn again_repeats_the_last_command() {
+    let mut g = game();
+    say(&mut g, "/n");
+    assert_eq!(
+        say(&mut g, "/s"),
+        "Cave mouth\nExits: north.\nYou see: brass key, brass lamp, iron key."
+    );
+    say(&mut g, "/n");
+    assert_eq!(
+        say(&mut g, "/g"),
+        "You can't go that way.",
+        "/g repeats /n, from the hall"
+    );
+}
+
+#[test]
+fn help_lists_the_commands() {
+    let mut g = game();
+    let help = say(&mut g, "/help");
+    for expected in [
+        "/look",
+        "/take <item>",
+        "/undo",
+        "/rewind <n>",
+        "/help",
+        "/quit",
+    ] {
+        assert!(help.contains(expected), "missing {expected} in:\n{help}");
+    }
+}
+
+#[test]
+fn every_turn_is_logged_with_its_output() {
+    let mut g = game();
+    say(&mut g, "/take lamp");
+    let turn = &g.log().current_branch()[0];
+    assert_eq!(turn.player, "ana");
+    assert_eq!(turn.input, "/take lamp");
+    assert_eq!(turn.output, "Taken: brass lamp.");
+    assert!(!turn.changes.is_empty());
+}
+
+#[test]
+fn switching_branches_replays_the_other_branch() {
+    let mut g = game();
+    say(&mut g, "/take lamp"); // turn 0
+    say(&mut g, "/undo");
+    say(&mut g, "/take brass key"); // turn 1, a second branch
+    assert_eq!(
+        g.log().children(None).len(),
+        2,
+        "two first turns: two branches"
+    );
+
+    g.switch_to(Some(0)).unwrap();
+    assert_eq!(
+        g.state().get("/players/ana/inventory"),
+        Some(&json!(["lamp"]))
+    );
+    g.switch_to(Some(1)).unwrap();
+    assert_eq!(
+        g.state().get("/players/ana/inventory"),
+        Some(&json!(["brass_key"]))
+    );
+    g.switch_to(None).unwrap();
+    assert_eq!(g.state().get("/players/ana/inventory"), Some(&json!([])));
+}

@@ -14,7 +14,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 
 ## M1 — Core engine (no AI)
 - [x] feat: state store (JSON tree, JSON Pointer paths, reversible changes, snapshot via serde)
-- [ ] feat: append-only event log as a branch tree + undo/rewind
+- [x] feat: append-only event log as a branch tree + undo/rewind + branch switching (`Game`)
 - [ ] feat: crash-safe autosave every turn; save slots with name, thumbnail, recap
 - [x] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
 - [x] feat: `talecraft check <scenario>`: report docs, scripts, assets and errors (first usable command)
@@ -27,13 +27,15 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: mechanic interface, first cut (Rust `Mechanic` trait: commands; tools, hooks, panels and context snippets come with their milestones)
 - [x] feat: built-in mechanics: `rooms`, `inventory`, `flags` (rooms/items in `/world`, inventory per player)
 - [x] feat: world commands with synonyms and noun matching: look, go + directions, take, drop, inventory, examine, light, extinguish
-- [ ] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, `all`/`except`, pronouns, disambiguation questions, `oops`
+- [x] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, pronouns, disambiguation answers
+- [ ] feat: IF conveniences: `all`/`except`, `oops`
 - [x] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
 - [x] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
 - [ ] feat: built-in commands per SPEC §8.1 (`/travel` with route finding over known rooms)
 - [ ] feat: `input.complete`: Tab completion for commands, arguments, agent and player names
 - [ ] feat: walkthrough tests (`*.walk`) + `talecraft test`
-- [ ] feat: meta commands: `/help`, `/save`, `/load`, `/undo`, `/mode`, `/context`
+- [x] feat: meta commands: `/help`, `/undo`, `/rewind`, `/again`, `/quit`
+- [ ] feat: meta commands: `/save`, `/load`, `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
 
 ## M2 — Protocol
