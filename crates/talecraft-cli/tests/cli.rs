@@ -151,3 +151,91 @@ fn check_fails_when_two_docs_clash_over_the_world() {
         "{stdout}"
     );
 }
+
+fn lamp_scenario(dir: &std::path::Path, walk: &str) {
+    // A helper, not a #[test]: panic with context instead of unwrapping.
+    let write = |path: std::path::PathBuf, text: &str| {
+        if let Some(parent) = path.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            panic!("{}: {e}", parent.display());
+        }
+        if let Err(e) = fs::write(&path, text) {
+            panic!("{}: {e}", path.display());
+        }
+    };
+    write(
+        dir.join("map.md"),
+        "---\ndata:\n  start: mouth\n  rooms:\n    mouth: { exits: { n: hall }, items: [lamp] }\n    hall: { exits: { s: mouth } }\n---\n# Map\n",
+    );
+    write(dir.join("tests/main.walk"), walk);
+}
+
+#[test]
+fn test_runs_walkthroughs_and_exits_zero_when_they_pass() {
+    let tmp = TempDir::new().unwrap();
+    lamp_scenario(
+        &tmp.path().join("lamp"),
+        "> /take lamp\nexpect inventory has lamp\n",
+    );
+
+    let out = talecraft().arg("test").arg(tmp.path()).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("lamp/tests/main.walk: ok (1 steps, 1 checks)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("ok: 1 walkthrough"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn test_fails_with_the_failing_line() {
+    let tmp = TempDir::new().unwrap();
+    lamp_scenario(tmp.path(), "> /n\nexpect inventory has lamp\n");
+
+    let out = talecraft().arg("test").arg(tmp.path()).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("main.walk:2: "), "{stdout}");
+}
+
+#[test]
+fn play_reads_lines_and_prints_replies() {
+    use std::io::Write;
+    let tmp = TempDir::new().unwrap();
+    lamp_scenario(tmp.path(), "");
+
+    let mut child = talecraft()
+        .arg("play")
+        .arg(tmp.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/take lamp\nI hum\n/quit\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("Exits: north."),
+        "the intro describes the start room: {stdout}"
+    );
+    assert!(stdout.contains("Taken: lamp."), "{stdout}");
+    assert!(stdout.contains("No narrator yet"), "{stdout}");
+}
