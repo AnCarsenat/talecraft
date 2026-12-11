@@ -277,3 +277,48 @@ fn play_with_a_narrator_profile_narrates_plain_text() {
     assert!(stdout.contains("(narrator: mock)"), "{stdout}");
     assert!(stdout.contains("(mock narrator)"), "{stdout}");
 }
+
+#[test]
+fn scenarios_are_played_by_name_from_any_folder() {
+    use std::io::Write;
+    let home = TempDir::new().unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let mut child = talecraft()
+        .args(["play", "--plain", "lamp-and-key"])
+        .current_dir(elsewhere.path())
+        .env("HOME", home.path())
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/take lamp\n/quit\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("The Lamp and the Key"), "{stdout}");
+    assert!(stdout.contains("Taken: brass lamp."), "{stdout}");
+}
+
+#[test]
+fn list_shows_the_library() {
+    let home = TempDir::new().unwrap();
+    let out = talecraft()
+        .arg("list")
+        .env("HOME", home.path())
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("lamp-and-key"), "{stdout}");
+    assert!(stdout.contains("The Lamp and the Key"), "{stdout}");
+    assert!(stdout.contains("example"), "{stdout}");
+}
