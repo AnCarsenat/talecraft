@@ -245,3 +245,24 @@ fn switching_branches_replays_the_other_branch() {
     g.switch_to(None).unwrap();
     assert_eq!(g.state().get("/players/ana/inventory"), Some(&json!([])));
 }
+
+#[test]
+fn panels_show_the_location_and_the_inventory() {
+    let mut g = game();
+    say(&mut g, "/take lamp");
+    let panels = g.panels("ana");
+    assert_eq!(panels.len(), 2);
+    assert_eq!(panels[0].title, "Location");
+    assert_eq!(panels[0].lines, vec!["Cave mouth", "Exits: north"]);
+    assert_eq!(panels[1].title, "Inventory");
+    assert_eq!(panels[1].lines, vec!["brass lamp"]);
+}
+
+#[test]
+fn panels_without_a_map_show_only_the_inventory() {
+    let mut g = Game::new(State::new());
+    g.join("ana").unwrap();
+    let panels = g.panels("ana");
+    assert_eq!(panels.len(), 1);
+    assert_eq!(panels[0].lines, vec!["(empty-handed)"]);
+}
