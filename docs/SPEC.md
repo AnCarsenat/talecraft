@@ -899,9 +899,15 @@ Scenarios can lock modes.
 - **Undo** reverts the head turn's changes. **New input after an undo starts a branch**
   next to the old one. **Switching branches** reverts back to the common ancestor, then
   re-applies the other branch's changes.
-- **Autosave** after every turn (crash-safe: write to a temp file, then rename). Manual
-  save slots carry a name, a timestamp, a thumbnail (the last image or canvas) and the
-  recap.
+- **Autosave** after every turn that changes something (crash-safe: written to a temp
+  file, then renamed). `/save [name]` makes a named slot; `/load` lists them, and
+  `/load <name>` loads one. A save holds the scenario, state, the **whole log with every
+  branch** (so undo keeps working), a timestamp and a recap (the last thing shown). Saves
+  live in `<data>/saves/<scenario>/<name>.json`. Thumbnails come with images (M11).
+- `Game::submit` returns `Reply::Save` / `Reply::Load`: the core decides what the
+  command means, and the frontend does the file input/output with the core's `save`
+  module.
+- After a load, the narrator's memory of recent turns is rebuilt from the log.
 - Mechanics, scripts and commands are deterministic given a seed, so walkthroughs and
   replays are reproducible with a **mock provider**.
 

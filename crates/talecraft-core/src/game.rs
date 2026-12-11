@@ -26,6 +26,10 @@ pub enum Reply {
     NeedsAgent(Input),
     /// The player asked to quit.
     Quit,
+    /// `/save [name]`: the frontend writes the save (the core has no file paths).
+    Save(Option<String>),
+    /// `/load [name]`: the frontend loads it, or lists the saves without a name.
+    Load(Option<String>),
 }
 
 /// One autocompletion suggestion for the input line.
@@ -40,7 +44,17 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 6] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 8] = [
+    (
+        "save",
+        "save [name]",
+        "Save the game (also saved automatically every turn).",
+    ),
+    (
+        "load",
+        "load [name]",
+        "Load a saved game; without a name, list them.",
+    ),
     ("undo", "undo", "Take back the last turn."),
     ("rewind", "rewind <n>", "Take back the last n turns."),
     ("again", "again", "Repeat the last command."),
@@ -73,7 +87,15 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 6] = [
+const GAME_COMMANDS: [(&str, &str); 8] = [
+    (
+        "/save [name]",
+        "Save the game (also saved automatically every turn).",
+    ),
+    (
+        "/load [name]",
+        "Load a saved game; without a name, list them.",
+    ),
     ("/undo", "Take back the last turn."),
     ("/rewind <n>", "Take back the last n turns."),
     ("/again (/g)", "Repeat the last command."),
@@ -91,6 +113,14 @@ pub struct Game {
 }
 
 impl Game {
+    /// A game resumed from a saved state and log (see [`crate::save`]).
+    pub fn from_parts(state: State, log: Log) -> Self {
+        Game {
+            log,
+            ..Game::new(state)
+        }
+    }
+
     /// A game over a starting state, with the built-in mechanics.
     pub fn new(state: State) -> Self {
         Game {
@@ -168,6 +198,8 @@ impl Game {
         match name {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
             "quit" | "menu" => Reply::Quit,
+            "save" => Reply::Save((!args.trim().is_empty()).then(|| args.trim().to_owned())),
+            "load" => Reply::Load((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "help" => Reply::Text(self.help()),
             "undo" => Reply::Text(match self.log.undo(&mut self.state) {
                 Ok(Some(input)) => format!("Undone: {input}"),

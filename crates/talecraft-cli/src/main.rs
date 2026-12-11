@@ -13,6 +13,7 @@ use talecraft_ai::config::Config;
 use talecraft_ai::provider::Provider;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::library::{Library, Source, data_dir, short_name};
+use talecraft_core::save::{self, AUTOSAVE, SaveFile, SaveInfo, saves_root};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run as run_walkthrough};
@@ -193,8 +194,22 @@ struct PlayOptions {
 }
 
 /// A loaded game, ready to play.
+/// Where a game's saves go.
+#[derive(Debug, Clone)]
+struct SaveTarget {
+    /// `<data>/saves/<scenario>`.
+    dir: PathBuf,
+    /// The scenario's library name.
+    scenario: String,
+    /// The scenario folder.
+    path: PathBuf,
+    /// The scenario's title.
+    title: String,
+}
+
 struct Prepared {
     title: String,
+    saves: Option<SaveTarget>,
     game: Game,
     narrator: Option<Narrator>,
     /// The narrator's label, or why there is none.
@@ -217,8 +232,23 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
     };
     let mut game = Game::new(state);
     let intro = game.join(PLAYER).map_err(|e| vec![e])?;
+    let folder = scenario
+        .root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let saves = data_dir().map(|data| {
+        let name = short_name(&folder).to_owned();
+        SaveTarget {
+            dir: saves_root(&data).join(&name),
+            scenario: name,
+            path: scenario.root.clone(),
+            title: scenario.title(),
+        }
+    });
     Ok(Prepared {
         title: scenario.title(),
+        saves,
         game,
         narrator,
         narrator_note,
@@ -264,6 +294,8 @@ fn play_in_tui(
         narrator: prepared.narrator.as_mut(),
         runtime,
         show_tools,
+        saves: prepared.saves.as_ref(),
+        last_output: prepared.intro.clone(),
     };
     tui.game(&mut app, &mut session)
 }
@@ -386,6 +418,8 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         narrator: prepared.narrator.as_mut(),
         runtime: &runtime,
         show_tools: options.show_tools,
+        saves: prepared.saves.as_ref(),
+        last_output: prepared.intro.clone(),
     };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -409,6 +443,17 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// "just now", "14 min ago", "3 h ago", "2 days ago".
+fn ago(saved_at: u64) -> String {
+    let seconds = save::now().saturating_sub(saved_at);
+    match seconds {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86400),
+    }
+}
+
 /// The label for the menu's status: the default profile's model, or why there is none.
 fn profile_label(options: &PlayOptions) -> String {
     let config = options
@@ -428,6 +473,52 @@ fn profile_label(options: &PlayOptions) -> String {
     .unwrap_or_else(|_| "narrator not ready (see /help)".to_owned())
 }
 
+/// Prepares a game from a save: its scenario (by library name, or the saved folder),
+/// then the saved state and log, with the narrator's memory rebuilt.
+fn prepare_from_save(
+    library: &Library,
+    path: &Path,
+    options: &PlayOptions,
+) -> Result<Prepared, Vec<String>> {
+    let saved = save::read(path).map_err(|e| vec![e])?;
+    let scenario_path = match library.find(&saved.scenario) {
+        Ok(entry) => entry.path,
+        Err(_) if saved.scenario_path.is_dir() => saved.scenario_path.clone(),
+        Err(_) => {
+            return Err(vec![format!(
+                "the scenario `{}` of this save is no longer in the library",
+                saved.scenario
+            )]);
+        }
+    };
+    let mut prepared = prepare(&scenario_path, options)?;
+    prepared.game = saved.restore();
+    prepared.game.join(PLAYER).map_err(|e| vec![e])?;
+    if let Some(narrator) = prepared.narrator.as_mut() {
+        narrator.restore_history(&prepared.game, PLAYER);
+    }
+    prepared.intro = if saved.recap.is_empty() {
+        format!("Loaded (turn {}).", saved.turns)
+    } else {
+        format!("Previously: {}", saved.recap)
+    };
+    Ok(prepared)
+}
+
+/// Saves as the list screen shows them. The item name is the file, to load it by.
+fn save_items(saves: &[SaveInfo]) -> Vec<LibraryItem> {
+    saves
+        .iter()
+        .map(|info| LibraryItem {
+            name: info.path.to_string_lossy().into_owned(),
+            title: format!("{} · {}", info.title, info.name),
+            summary: (!info.recap.is_empty()).then(|| info.recap.clone()),
+            facts: format!("turn {} · {}", info.turns, ago(info.saved_at)),
+            problem: None,
+        })
+        .collect()
+}
+
 /// `talecraft` with no command: the main menu (UI.md §4.2).
 fn main_menu(options: PlayOptions) -> ExitCode {
     if !is_terminal() {
@@ -436,20 +527,35 @@ fn main_menu(options: PlayOptions) -> ExitCode {
         println!("`talecraft list` shows the scenarios; `talecraft --help` shows everything.");
         return ExitCode::SUCCESS;
     }
-    let (library, runtime) = match open_library().and_then(|l| runtime().map(|r| (l, r))) {
-        Ok(both) => both,
+    let (library, runtime, data) = match open_library().and_then(|l| {
+        let data = data_dir().ok_or("no data folder (HOME is not set)")?;
+        runtime().map(|r| (l, r, data))
+    }) {
+        Ok(all) => all,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let names = library_items(&library)
+    let saves_dir = saves_root(&data);
+    let names: Vec<String> = library_items(&library)
         .into_iter()
         .map(|i| i.name)
         .collect();
+    let status = profile_label(&options);
     let mut tui = Tui::start();
-    let mut menu = MainMenu::new(env!("CARGO_PKG_VERSION"), &profile_label(&options), names);
+    let mut message: Option<String> = None;
     loop {
+        // Rebuilt every time, so Continue follows the latest autosave.
+        let saves = save::list(&saves_dir);
+        let latest = saves.iter().find(|s| s.name == AUTOSAVE).cloned();
+        let mut menu = MainMenu::new(env!("CARGO_PKG_VERSION"), &status, names.clone());
+        if let Some(latest) = &latest {
+            menu = menu.with_continue(&format!("{} · {}", latest.title, ago(latest.saved_at)));
+        }
+        if let Some(text) = message.take() {
+            menu.set_message(&text);
+        }
         let choice = match tui.menu(&mut menu) {
             Ok(choice) => choice,
             Err(e) => {
@@ -458,13 +564,24 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let query = match choice {
+        let prepared = match choice {
             MenuChoice::Quit => return ExitCode::SUCCESS,
-            MenuChoice::NewGame(Some(query)) => query,
-            MenuChoice::NewGame(None) => {
-                let mut screen = LibraryScreen::new(library_items(&library));
+            MenuChoice::Continue => match &latest {
+                Some(latest) => prepare_from_save(&library, &latest.path, &options),
+                None => continue,
+            },
+            MenuChoice::Load(Some(name)) => match saves.iter().find(|s| s.name == name) {
+                Some(info) => prepare_from_save(&library, &info.path, &options),
+                None => Err(vec![format!("There is no save called {name}.")]),
+            },
+            MenuChoice::Load(None) => {
+                if saves.is_empty() {
+                    message = Some("No saves yet: start a new game, it saves itself.".to_owned());
+                    continue;
+                }
+                let mut screen = LibraryScreen::titled("Load game", "load", save_items(&saves));
                 match tui.library(&mut screen) {
-                    Ok(Some(name)) => name,
+                    Ok(Some(file)) => prepare_from_save(&library, Path::new(&file), &options),
                     Ok(None) => continue,
                     Err(e) => {
                         drop(tui);
@@ -473,15 +590,32 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                     }
                 }
             }
+            MenuChoice::NewGame(query) => {
+                let query = match query {
+                    Some(query) => query,
+                    None => {
+                        let mut screen = LibraryScreen::new(library_items(&library));
+                        match tui.library(&mut screen) {
+                            Ok(Some(name)) => name,
+                            Ok(None) => continue,
+                            Err(e) => {
+                                drop(tui);
+                                eprintln!("error: the terminal UI failed: {e}");
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    }
+                };
+                library
+                    .find(&query)
+                    .map_err(|e| vec![e])
+                    .and_then(|entry| prepare(&entry.path, &options))
+            }
         };
-        let prepared = library
-            .find(&query)
-            .map_err(|e| vec![e])
-            .and_then(|entry| prepare(&entry.path, &options));
         let mut prepared = match prepared {
             Ok(prepared) => prepared,
             Err(errors) => {
-                menu.set_message(&errors.join("; "));
+                message = Some(errors.join("; "));
                 continue;
             }
         };
@@ -521,12 +655,104 @@ struct Session<'a> {
     narrator: Option<&'a mut Narrator>,
     runtime: &'a tokio::runtime::Runtime,
     show_tools: bool,
+    saves: Option<&'a SaveTarget>,
+    /// The last thing shown, kept as the recap of saves.
+    last_output: String,
 }
 
 impl Session<'_> {
     /// Handles one typed line. `None` means quit; otherwise the entries to show.
+    /// Turns that change the game are autosaved.
     fn handle(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
+        let turns_before = self.game.log().len();
+        let entries = self.reply(line)?;
+        if let Some((_, text)) = entries.last() {
+            self.last_output = text.clone();
+        }
+        if self.game.log().len() != turns_before {
+            self.autosave();
+        }
+        Some(entries)
+    }
+
+    fn capture(&self) -> Option<(SaveFile, &SaveTarget)> {
+        let target = self.saves?;
+        let save = SaveFile::capture(
+            self.game,
+            &target.scenario,
+            &target.path,
+            &target.title,
+            PLAYER,
+            &self.last_output,
+        );
+        Some((save, target))
+    }
+
+    fn autosave(&self) {
+        if let Some((save, target)) = self.capture() {
+            // A failed autosave must not interrupt the game; /save reports errors.
+            let _ = save::write(&target.dir, AUTOSAVE, &save);
+        }
+    }
+
+    fn save(&self, name: Option<String>) -> String {
+        let name = name.unwrap_or_else(|| "quicksave".to_owned());
+        match self.capture() {
+            None => "Saving is not available (no data folder: HOME is not set).".to_owned(),
+            Some((save, target)) => match save::write(&target.dir, &name, &save) {
+                Ok(_) => format!("Saved: {name}. Load it later with /load {name}."),
+                Err(e) => format!("Could not save: {e}"),
+            },
+        }
+    }
+
+    fn load(&mut self, name: Option<String>) -> String {
+        let Some(target) = self.saves else {
+            return "Loading is not available (no data folder: HOME is not set).".to_owned();
+        };
+        let Some(name) = name else {
+            let saves = save::list(&target.dir);
+            if saves.is_empty() {
+                return "No saves for this scenario yet. /save <name> makes one.".to_owned();
+            }
+            let mut lines = vec!["Saves (newest first):".to_owned()];
+            for info in saves {
+                lines.push(format!(
+                    "  {:<20} turn {:<4} {}",
+                    info.name,
+                    info.turns,
+                    ago(info.saved_at)
+                ));
+            }
+            lines.push("Load one with /load <name>.".to_owned());
+            return lines.join("\n");
+        };
+        let path = target.dir.join(format!("{name}.json"));
+        let loaded = match save::read(&path) {
+            Ok(loaded) => loaded,
+            Err(_) if !path.exists() => {
+                return format!("There is no save called {name}. /load lists them.");
+            }
+            Err(e) => return format!("Could not load: {e}"),
+        };
+        *self.game = loaded.restore();
+        if let Err(e) = self.game.join(PLAYER) {
+            return format!("Could not load: {e}");
+        }
+        if let Some(narrator) = self.narrator.as_deref_mut() {
+            narrator.restore_history(self.game, PLAYER);
+        }
+        let mut text = format!("Loaded: {name} (turn {}).", loaded.turns);
+        if !loaded.recap.is_empty() {
+            text.push_str(&format!("\n\nPreviously: {}", loaded.recap));
+        }
+        text
+    }
+
+    fn reply(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
         Some(match self.game.submit(PLAYER, line) {
+            Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
+            Reply::Load(name) => vec![(EntryKind::System, self.load(name))],
             Reply::Empty => Vec::new(),
             Reply::Quit => return None,
             Reply::Text(text) | Reply::Ask(text) => vec![(EntryKind::System, text)],
