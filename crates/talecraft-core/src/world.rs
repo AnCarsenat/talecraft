@@ -125,6 +125,15 @@ impl Mechanics {
             .flat_map(|m| m.commands().iter().map(move |c| (m.name(), c)))
     }
 
+    /// The spec of a command, by name or alias.
+    pub fn spec(&self, command: &str) -> Option<&'static CommandSpec> {
+        self.list.iter().find_map(|m| {
+            m.commands()
+                .iter()
+                .find(|c| c.name == command || c.aliases.contains(&command))
+        })
+    }
+
     /// Runs a command for a player. Direction shortcuts (`n`, `north`...) mean `go`.
     pub fn run(&self, state: &mut State, player: &str, command: &str, args: &str) -> CommandResult {
         let (command, args) = match canonical_direction(command) {
@@ -246,6 +255,45 @@ fn inventory(state: &State, player: &str) -> Vec<String> {
 
 fn item<'s>(state: &'s State, id: &str) -> Option<&'s Value> {
     state.get(&format!("/world/items/{id}"))
+}
+
+/// What could follow a world command, for autocompletion: `(name, where)` pairs, e.g.
+/// `("brass lamp", "here")` for `take`. Only what the player can see or carries.
+pub fn argument_candidates(
+    state: &State,
+    player: &str,
+    command: &str,
+) -> Vec<(String, &'static str)> {
+    let here = location(state, player);
+    let seen_here = || -> Vec<String> {
+        match &here {
+            Some(room) if can_see(state, player) => room_items(state, room),
+            _ => Vec::new(),
+        }
+    };
+    let named = |ids: Vec<String>, place: &'static str| -> Vec<(String, &'static str)> {
+        ids.iter().map(|id| (item_name(state, id), place)).collect()
+    };
+    let mut out = match command {
+        "take" => named(seen_here(), "here"),
+        "drop" => named(inventory(state, player), "carried"),
+        "examine" | "light" | "extinguish" => {
+            let mut all = named(inventory(state, player), "carried");
+            all.extend(named(seen_here(), "here"));
+            all
+        }
+        "go" => here
+            .as_deref()
+            .and_then(|r| room(state, r))
+            .and_then(|r| r.get("exits"))
+            .and_then(Value::as_object)
+            .map(|exits| exits.keys().map(|k| (direction_name(k), "exit")).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
 }
 
 /// The full name of a direction (`n` gives `north`); other exit names unchanged.

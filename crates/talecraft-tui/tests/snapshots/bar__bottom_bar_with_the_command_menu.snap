@@ -1,0 +1,28 @@
+---
+source: crates/talecraft-tui/tests/bar.rs
+expression: screen
+---
+"─ The Lamp and the Key ─────────────────────────────────────────────────── play "
+" Cave mouth                                                                     "
+" A cold wind blows from the dark.                                               "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"╭──────────────────────────────────────────────────────────────────────────────╮"
+"│ > /                                                                          │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+"  /examine <item>      Look closely at something.                               "
+"  /extinguish <item>   Put a light out.                                         "
+"  /go <direction>      Move.                                                    "
+"  /help                Show the commands.                                       "
+"  /inventory           List what you carry.                                     "
+"  /light <item>        Light a lamp, torch or candle.                           "
+"  /look                Describe where you are.                                  "
+"  /quit                Leave the game.                                          "

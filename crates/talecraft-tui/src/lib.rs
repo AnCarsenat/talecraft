@@ -1,12 +1,16 @@
 //! Talecraft's terminal frontend (ratatui). It draws what the core gives it and sends
 //! typed lines back: no game logic lives here (SPEC §19, UI.md §5.1).
 //!
+//! The bottom of the screen works like Claude Code's:
+//!
 //! ```text
-//! ┌ header: title ─────────────────────────────────────── play ┐
-//! │ transcript (scrolls)                         │ panels      │
-//! ├──────────────────────────────────────────────┴─────────────┤
-//! │ > input line                                  prefix hint  │
-//! └ status: model · key hints ─────────────────────────────────┘
+//! ─ The Lamp and the Key ───────────────────────────── play
+//!  transcript (scrolls)                          │ panels │
+//! ╭──────────────────────────────────────────────────────╮
+//! │ > /ta                                                │
+//! ╰──────────────────────────────────────────────────────╯
+//!   /take <item>      Pick something up.       ← autocompletion menu, or
+//!   what Enter will do                 model · F1 help   ← the footer line
 //! ```
 
 use std::io;
@@ -16,14 +20,18 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Padding, Paragraph};
-use talecraft_core::game::Panel;
+use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
+use talecraft_core::game::{Completion, Panel};
 use talecraft_core::input::{Input, hint, parse};
 
 /// Below this width the panel column is hidden (UI.md §5.1).
 const PANELS_MIN_WIDTH: u16 = 80;
 const PANEL_WIDTH: u16 = 30;
 const SCROLL_STEP: usize = 10;
+/// Rows of the autocompletion menu; longer lists scroll with the selection.
+const MENU_ROWS: usize = 8;
+/// The input box grows with wrapped text up to this many lines.
+const INPUT_MAX_LINES: usize = 5;
 
 /// What a transcript entry is, which decides its style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +66,14 @@ pub enum Action {
     Quit,
 }
 
+/// What the screen needs from the game: handle a line, and suggest completions.
+pub trait Driver {
+    /// Handles one submitted line, adding its results to `app`. Returns `false` to quit.
+    fn submit(&mut self, app: &mut App, line: String) -> bool;
+    /// Suggestions for the text typed so far.
+    fn complete(&mut self, input: &str) -> Vec<Completion>;
+}
+
 /// The screen's state.
 #[derive(Debug, Clone)]
 pub struct App {
@@ -72,10 +88,13 @@ pub struct App {
     history_pos: Option<usize>,
     draft: String,
     scroll_back: usize,
+    completions: Vec<Completion>,
+    selected: usize,
+    dismissed: bool,
 }
 
 impl App {
-    /// A screen for a scenario. `status` is shown in the status bar (e.g. the model).
+    /// A screen for a scenario. `status` is shown in the footer (e.g. the model).
     pub fn new(title: &str, status: &str) -> Self {
         App {
             title: title.to_owned(),
@@ -89,6 +108,9 @@ impl App {
             history_pos: None,
             draft: String::new(),
             scroll_back: 0,
+            completions: Vec::new(),
+            selected: 0,
+            dismissed: false,
         }
     }
 
@@ -106,9 +128,27 @@ impl App {
         self.panels = panels;
     }
 
-    /// Shows (or clears) a busy message in the status bar.
+    /// Shows (or clears) a busy message in the footer.
     pub fn set_busy(&mut self, busy: Option<&str>) {
         self.busy = busy.map(str::to_owned);
+    }
+
+    /// Replaces the autocompletion suggestions. A different list starts at the top.
+    pub fn set_completions(&mut self, completions: Vec<Completion>) {
+        if completions != self.completions {
+            self.selected = 0;
+        }
+        self.completions = completions;
+    }
+
+    /// Whether the autocompletion menu is showing.
+    pub fn menu_visible(&self) -> bool {
+        !self.dismissed && !self.completions.is_empty()
+    }
+
+    /// The highlighted suggestion.
+    pub fn selected(&self) -> usize {
+        self.selected
     }
 
     /// The text on the input line.
@@ -119,6 +159,7 @@ impl App {
     fn set_input(&mut self, text: &str) {
         self.input = text.chars().collect();
         self.cursor = self.input.len();
+        self.dismissed = false;
     }
 
     /// Handles one key press. Shortcuts submit the typed command they stand for.
@@ -128,16 +169,27 @@ impl App {
             KeyCode::Char('c' | 'd') if ctrl => return Action::Quit,
             KeyCode::Char('z') if ctrl => return Action::Submit("/undo".to_owned()),
             KeyCode::F(1) => return Action::Submit("/help".to_owned()),
+            _ => {}
+        }
+        if self.menu_visible()
+            && let Some(action) = self.menu_key(key.code)
+        {
+            return action;
+        }
+        match key.code {
             KeyCode::Char(c) if !ctrl => {
                 self.input.insert(self.cursor, c);
                 self.cursor += 1;
+                self.dismissed = false;
             }
             KeyCode::Backspace if self.cursor > 0 => {
                 self.cursor -= 1;
                 self.input.remove(self.cursor);
+                self.dismissed = false;
             }
             KeyCode::Delete if self.cursor < self.input.len() => {
                 self.input.remove(self.cursor);
+                self.dismissed = false;
             }
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.input.len()),
@@ -148,19 +200,49 @@ impl App {
             KeyCode::Down => self.history_step(1),
             KeyCode::PageUp => self.scroll_back += SCROLL_STEP,
             KeyCode::PageDown => self.scroll_back = self.scroll_back.saturating_sub(SCROLL_STEP),
-            KeyCode::Enter => {
-                let line = self.input().trim().to_owned();
-                if line.is_empty() {
-                    return Action::None;
-                }
-                self.history.push(line.clone());
-                self.history_pos = None;
-                self.set_input("");
-                return Action::Submit(line);
-            }
+            KeyCode::Enter => return self.submit(),
             _ => {}
         }
         Action::None
+    }
+
+    /// Keys that act on the open menu. `None` lets the key through.
+    fn menu_key(&mut self, code: KeyCode) -> Option<Action> {
+        let last = self.completions.len().saturating_sub(1);
+        match code {
+            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down => self.selected = (self.selected + 1).min(last),
+            KeyCode::Esc => self.dismissed = true,
+            KeyCode::Tab => {
+                let choice = self.completions[self.selected].text.clone();
+                self.set_input(&choice);
+            }
+            KeyCode::Enter => {
+                let choice = self.completions[self.selected].text.clone();
+                if choice.trim_end() == self.input().trim() {
+                    return None; // already typed: submit it as it is
+                }
+                self.set_input(&choice);
+                if choice.ends_with(' ') {
+                    return Some(Action::None); // it still needs an argument
+                }
+                return Some(self.submit());
+            }
+            _ => return None,
+        }
+        Some(Action::None)
+    }
+
+    fn submit(&mut self) -> Action {
+        let line = self.input().trim().to_owned();
+        if line.is_empty() {
+            return Action::None;
+        }
+        self.history.push(line.clone());
+        self.history_pos = None;
+        self.set_input("");
+        self.completions.clear();
+        Action::Submit(line)
     }
 
     fn history_step(&mut self, direction: isize) {
@@ -189,13 +271,23 @@ impl App {
 
 /// Draws the game screen.
 pub fn render(frame: &mut Frame, app: &App) {
-    let [header, body, input, status] = Layout::vertical([
+    let area = frame.area();
+    let box_inner_width = area.width.saturating_sub(4).max(1) as usize;
+    let input_lines = input_rows(app, box_inner_width)
+        .len()
+        .clamp(1, INPUT_MAX_LINES);
+    let below = if app.menu_visible() {
+        app.completions.len().min(MENU_ROWS)
+    } else {
+        1
+    };
+    let [header, body, input, bottom] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
-        Constraint::Length(2),
-        Constraint::Length(1),
+        Constraint::Length(input_lines as u16 + 2),
+        Constraint::Length(below as u16),
     ])
-    .areas(frame.area());
+    .areas(area);
 
     render_header(frame, header, app);
     let transcript_area = if body.width >= PANELS_MIN_WIDTH && !app.panels.is_empty() {
@@ -208,7 +300,11 @@ pub fn render(frame: &mut Frame, app: &App) {
     };
     render_transcript(frame, transcript_area, app);
     render_input(frame, input, app);
-    render_status(frame, status, app);
+    if app.menu_visible() {
+        render_menu(frame, bottom, app);
+    } else {
+        render_footer(frame, bottom, app);
+    }
 }
 
 fn dim() -> Style {
@@ -285,61 +381,115 @@ fn render_panels(frame: &mut Frame, area: Rect, panels: &[Panel]) {
     }
 }
 
+/// The input as rows of at most `width` characters, starting with the `> ` prompt.
+fn input_rows(app: &App, width: usize) -> Vec<String> {
+    let text: Vec<char> = "> ".chars().chain(app.input.iter().copied()).collect();
+    text.chunks(width.max(1))
+        .map(|c| c.iter().collect())
+        .collect()
+}
+
 fn render_input(frame: &mut Frame, area: Rect, app: &App) {
-    let block = Block::default().borders(Borders::TOP).border_style(dim());
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(dim())
+        .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let text = app.input();
-    let hint = hint(&text);
-    let typed_width = text.chars().count() + 2;
-    let room = (inner.width as usize).saturating_sub(typed_width + 1);
-    let mut spans = vec![
-        Span::styled("> ", Style::default().fg(Color::Cyan)),
-        Span::raw(text),
-    ];
-    if hint.chars().count() < room {
-        let pad = room - hint.chars().count();
-        spans.push(Span::raw(" ".repeat(pad)));
-        spans.push(Span::styled(hint, dim()));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), inner);
-    let cursor_x = inner.x + 2 + app.cursor as u16;
-    frame.set_cursor_position(Position::new(
-        cursor_x.min(inner.right().saturating_sub(1)),
-        inner.y,
-    ));
+    let width = inner.width.max(1) as usize;
+    let rows = input_rows(app, width);
+    // Keep the cursor's row visible when the text is longer than the box.
+    let cursor_index = app.cursor + 2;
+    let cursor_row = cursor_index / width;
+    let first = cursor_row.saturating_sub(inner.height.saturating_sub(1) as usize);
+    let lines: Vec<Line> = rows
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(inner.height as usize)
+        .map(|(i, row)| {
+            if i == 0 {
+                let rest: String = row.chars().skip(2).collect();
+                Line::from(vec![
+                    Span::styled("> ", Style::default().fg(Color::Cyan)),
+                    Span::raw(rest),
+                ])
+            } else {
+                Line::raw(row.clone())
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+    let x = inner.x + (cursor_index % width) as u16;
+    let y = inner.y + (cursor_row - first) as u16;
+    frame.set_cursor_position(Position::new(x.min(inner.right().saturating_sub(1)), y));
 }
 
-fn render_status(frame: &mut Frame, area: Rect, app: &App) {
+fn render_menu(frame: &mut Frame, area: Rect, app: &App) {
+    let rows = area.height as usize;
+    let first = app.selected.saturating_sub(rows.saturating_sub(1));
+    let label_width = app
+        .completions
+        .iter()
+        .map(|c| c.label.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(28);
+    let lines: Vec<Line> = app
+        .completions
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(rows)
+        .map(|(i, c)| {
+            let (label_style, detail_style) = if i == app.selected {
+                let s = Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD);
+                (s, Style::default().fg(Color::Cyan))
+            } else {
+                (Style::default(), dim())
+            };
+            Line::from(vec![
+                Span::raw("  "),
+                Span::styled(format!("{:<label_width$}", c.label), label_style),
+                Span::raw("   "),
+                Span::styled(c.detail.clone(), detail_style),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let (left, style) = match &app.busy {
-        Some(busy) => (format!(" {busy}"), Style::default().fg(Color::Yellow)),
-        None => (format!(" {}", app.status), dim()),
+        Some(busy) => (format!("  {busy}"), Style::default().fg(Color::Yellow)),
+        None => (format!("  {}", hint(&app.input())), dim()),
     };
     let width = area.width as usize;
     let used = left.chars().count() + 1;
-    // Longest key hints that still leave a gap after the left part; none if nothing fits.
     // Count characters, not bytes: `·` is two bytes in UTF-8.
-    let keys = [
-        "^Z undo · F1 help · PgUp scroll · ^C quit ",
-        "F1 help · ^C quit ",
-        "",
+    let right = [
+        format!("{} · F1 help ", app.status),
+        format!("{} ", app.status),
+        String::new(),
     ]
     .into_iter()
-    .find(|k| used + k.chars().count() <= width)
-    .unwrap_or("");
-    let fill = width.saturating_sub(left.chars().count() + keys.chars().count());
+    .find(|r| used + r.chars().count() <= width)
+    .unwrap_or_default();
+    let fill = width.saturating_sub(left.chars().count() + right.chars().count());
     let line = Line::from(vec![
         Span::styled(left, style),
         Span::raw(" ".repeat(fill)),
-        Span::styled(keys, dim()),
+        Span::styled(right, dim()),
     ]);
     frame.render_widget(Paragraph::new(line), area);
 }
 
-/// Runs the screen until the player quits. `on_submit` handles each typed line (it may
-/// block while the narrator writes) and returns `false` to quit.
-pub fn run(mut app: App, mut on_submit: impl FnMut(&mut App, String) -> bool) -> io::Result<()> {
+/// Runs the screen until the player quits.
+pub fn run(mut app: App, driver: &mut impl Driver) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let result = (|| -> io::Result<()> {
         loop {
@@ -358,13 +508,15 @@ pub fn run(mut app: App, mut on_submit: impl FnMut(&mut App, String) -> bool) ->
                         app.set_busy(Some("the narrator is writing…"));
                         terminal.draw(|frame| render(frame, &app))?;
                     }
-                    let keep_going = on_submit(&mut app, line);
+                    let keep_going = driver.submit(&mut app, line);
                     app.set_busy(None);
                     if !keep_going {
                         return Ok(());
                     }
                 }
             }
+            let suggestions = driver.complete(&app.input());
+            app.set_completions(suggestions);
         }
     })();
     ratatui::restore();

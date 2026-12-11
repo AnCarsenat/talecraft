@@ -1,0 +1,18 @@
+---
+source: crates/talecraft-tui/tests/bar.rs
+expression: "draw(&app, 60, 14)"
+---
+"─ The Lamp and the Key ─────────────────────────────── play "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"╭──────────────────────────────────────────────────────────╮"
+"│ > I walk slowly towards the far end of the hall, holding │"
+"│  the lamp high, and listen for the dripping water        │"
+"╰──────────────────────────────────────────────────────────╯"
+"  say/do                       ollama · qwen3:14b · F1 help "
