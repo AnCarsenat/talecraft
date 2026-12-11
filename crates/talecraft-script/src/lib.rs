@@ -18,6 +18,12 @@
 //! })
 //! ```
 //!
+//! tc.tool {                            -- a tool the narrator can call
+//!   name = "raise_alarm", description = "Raise the alarm when the player is caught.",
+//!   params = { reason = "string" },    -- string | number | integer | boolean
+//!   run = function(ctx, p) ctx.set("/world/flags/alarm", p.reason); return "Bells ring." end,
+//! }
+//!
 //! `ctx` gives `ctx.player`, `ctx.get(path)`, `ctx.set(path, value)` (JSON Pointer paths
 //! under `/world` and `/players`; every write is undoable), `ctx.location()`,
 //! `ctx.has(item)` and `ctx.fail(message)`.
@@ -32,7 +38,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
-use talecraft_core::world::{CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics};
+use talecraft_core::world::{
+    CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics, ToolDef,
+};
 
 /// Memory a scenario's scripts may use.
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
@@ -47,6 +55,15 @@ struct ScriptCommand {
     run: Function,
 }
 
+struct ScriptTool {
+    file: String,
+    def: ToolDef,
+    run: Function,
+}
+
+/// Tool names the narrator already has: scripts can't take them.
+const RESERVED_TOOLS: [&str; 4] = ["run_command", "get_state", "doc_search", "doc_read"];
+
 struct ScriptMixin {
     file: String,
     target: String,
@@ -59,6 +76,7 @@ struct ScriptMixin {
 #[derive(Default)]
 struct Registry {
     commands: Vec<ScriptCommand>,
+    tools: Vec<ScriptTool>,
     mixins: Vec<ScriptMixin>,
     errors: Vec<String>,
 }
@@ -66,6 +84,7 @@ struct Registry {
 struct Inner {
     lua: Lua,
     commands: Vec<ScriptCommand>,
+    tools: Vec<ScriptTool>,
     mixins: Vec<ScriptMixin>,
     disabled: RefCell<HashSet<String>>,
     budget: Rc<Cell<u32>>,
@@ -88,6 +107,7 @@ impl Scripts {
                     inner: Rc::new(Inner {
                         lua: Lua::new(),
                         commands: Vec::new(),
+                        tools: Vec::new(),
                         mixins: Vec::new(),
                         disabled: RefCell::new(HashSet::new()),
                         budget: Rc::new(Cell::new(0)),
@@ -110,6 +130,7 @@ impl Scripts {
                 inner: Rc::new(Inner {
                     lua,
                     commands: Vec::new(),
+                    tools: Vec::new(),
                     mixins: Vec::new(),
                     disabled: RefCell::new(HashSet::new()),
                     budget,
@@ -129,6 +150,7 @@ impl Scripts {
                 let total = reg.commands.len() + reg.mixins.len();
                 if total > before {
                     reg.commands.retain(|c| c.file != path);
+                    reg.tools.retain(|t| t.file != path);
                     reg.mixins.retain(|m| m.file != path);
                 }
             }
@@ -155,6 +177,22 @@ impl Scripts {
                 commands.push(command);
             }
         }
+        let mut tools: Vec<ScriptTool> = Vec::new();
+        for tool in reg.tools {
+            if RESERVED_TOOLS.contains(&tool.def.name.as_str()) {
+                errors.push(format!(
+                    "{}: `{}` is one of the narrator's own tools; pick another name",
+                    tool.file, tool.def.name
+                ));
+            } else if tools.iter().any(|t| t.def.name == tool.def.name) {
+                errors.push(format!(
+                    "{}: the tool `{}` is already defined by another script",
+                    tool.file, tool.def.name
+                ));
+            } else {
+                tools.push(tool);
+            }
+        }
         let mut mixins = Vec::new();
         for mut mixin in reg.mixins {
             let canonical = builtin.spec(&mixin.target).map(|s| s.name).or_else(|| {
@@ -179,6 +217,7 @@ impl Scripts {
             inner: Rc::new(Inner {
                 lua,
                 commands,
+                tools,
                 mixins,
                 disabled: RefCell::new(HashSet::new()),
                 budget,
@@ -275,6 +314,46 @@ fn install_api(
 
     let (reg, file) = (registry.clone(), current.clone());
     tc.set(
+        "tool",
+        lua.create_function(move |_, def: Table| {
+            let name: String = def.get("name")?;
+            let description: String = def.get::<Option<String>>("description")?.unwrap_or_default();
+            let run: Function = def.get("run")?;
+            // params = { reason = "string", loud = "boolean" } becomes a JSON Schema.
+            let mut properties = serde_json::Map::new();
+            let mut required = Vec::new();
+            if let Some(params) = def.get::<Option<Table>>("params")? {
+                for pair in params.pairs::<String, String>() {
+                    let (key, kind) = pair?;
+                    if !matches!(kind.as_str(), "string" | "number" | "integer" | "boolean") {
+                        return Err(mlua::Error::RuntimeError(format!(
+                            "tc.tool `{name}`: parameter `{key}` has type `{kind}`; use string, number, integer or boolean"
+                        )));
+                    }
+                    properties.insert(key.clone(), serde_json::json!({ "type": kind }));
+                    required.push(key);
+                }
+            }
+            required.sort();
+            reg.borrow_mut().tools.push(ScriptTool {
+                file: file.borrow().clone(),
+                def: ToolDef {
+                    name,
+                    description,
+                    parameters: serde_json::json!({
+                        "type": "object",
+                        "properties": properties,
+                        "required": required,
+                    }),
+                },
+                run,
+            });
+            Ok(())
+        })?,
+    )?;
+
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
         "mixin",
         lua.create_function(move |_, (target, def): (String, Table)| {
             let file = file.borrow().clone();
@@ -322,6 +401,16 @@ fn short_error(e: &mlua::Error) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
+/// How a script function is called, after `ctx`.
+enum CallArgs<'a> {
+    /// A command or `before`/`replace`: `(ctx, args)`.
+    Command(&'a str),
+    /// An `after` mixin: `(ctx, args, text)`.
+    After(&'a str, &'a str),
+    /// A tool: `(ctx, params)`, the JSON arguments as a table.
+    Tool(&'a serde_json::Value),
+}
+
 /// What a script function returned.
 enum Outcome {
     /// Nothing (nil, or `true` from a `before`).
@@ -338,8 +427,7 @@ impl Inner {
         &self,
         ctx: &mut Ctx<'_>,
         function: &Function,
-        args: &str,
-        text: Option<&str>,
+        args: CallArgs<'_>,
     ) -> mlua::Result<Outcome> {
         self.budget.set(0);
         let player = ctx.player.to_owned();
@@ -382,9 +470,10 @@ impl Inner {
                     Ok(marker)
                 })?,
             )?;
-            let (first, second): (Value, Value) = match text {
-                Some(text) => function.call((api, args, text))?,
-                None => function.call((api, args))?,
+            let (first, second): (Value, Value) = match args {
+                CallArgs::Command(args) => function.call((api, args))?,
+                CallArgs::After(args, text) => function.call((api, args, text))?,
+                CallArgs::Tool(params) => function.call((api, lua.to_value(params)?))?,
             };
             Ok(match (first, second) {
                 (Value::String(s), _) => Outcome::Text(s.to_str()?.to_owned()),
@@ -423,6 +512,27 @@ impl Mechanic for ScriptCommands {
         "scripts"
     }
 
+    fn tools(&self) -> Vec<ToolDef> {
+        self.0
+            .tools
+            .iter()
+            .filter(|t| !self.0.is_disabled(&t.file))
+            .map(|t| t.def.clone())
+            .collect()
+    }
+
+    fn call_tool(&self, ctx: &mut Ctx<'_>, name: &str, args: &serde_json::Value) -> CommandResult {
+        let Some(tool) = self.0.tools.iter().find(|t| t.def.name == name) else {
+            return CommandResult::Unknown;
+        };
+        match self.0.call(ctx, &tool.run, CallArgs::Tool(args)) {
+            Ok(Outcome::Text(text)) => ctx.done(text),
+            Ok(Outcome::Nothing) => ctx.done("Done."),
+            Ok(Outcome::Fail(message)) => ctx.fail(message),
+            Err(e) => self.0.failed(ctx, &tool.file, &e),
+        }
+    }
+
     fn commands(&self) -> Vec<CommandSpec> {
         self.0.commands.iter().map(|c| c.spec.clone()).collect()
     }
@@ -437,7 +547,7 @@ impl Mechanic for ScriptCommands {
                 script.file
             ));
         }
-        match self.0.call(ctx, &script.run, args, None) {
+        match self.0.call(ctx, &script.run, CallArgs::Command(args)) {
             Ok(Outcome::Text(text)) => ctx.done(text),
             Ok(Outcome::Nothing) => ctx.done("Done."),
             Ok(Outcome::Fail(message)) => ctx.fail(message),
@@ -456,7 +566,7 @@ impl CommandHooks for ScriptHooks {
                 continue;
             }
             for function in [&mixin.before, &mixin.replace].into_iter().flatten() {
-                match self.0.call(ctx, function, args, None) {
+                match self.0.call(ctx, function, CallArgs::Command(args)) {
                     Ok(Outcome::Nothing) => {}
                     Ok(Outcome::Text(text)) => return Some(ctx.done(text)),
                     Ok(Outcome::Fail(message)) => return Some(ctx.fail(message)),
@@ -475,7 +585,7 @@ impl CommandHooks for ScriptHooks {
             if self.0.is_disabled(&mixin.file) {
                 continue;
             }
-            match self.0.call(ctx, function, args, Some(&text)) {
+            match self.0.call(ctx, function, CallArgs::After(args, &text)) {
                 Ok(Outcome::Text(new)) => text = new,
                 Ok(_) => {}
                 Err(e) => {

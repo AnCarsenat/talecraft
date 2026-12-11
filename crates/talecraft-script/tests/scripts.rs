@@ -200,3 +200,50 @@ fn load_errors_name_the_file_and_the_rest_still_loads() {
     );
     assert_eq!(say(&mut g, "/hum"), "Hm.");
 }
+
+#[test]
+fn scripts_give_the_narrator_tools() {
+    let (mut g, errors) = game(&[(
+        "scripts/alarm.lua",
+        r#"
+        tc.tool {
+          name = "raise_alarm",
+          description = "Raise the vault alarm when the player is caught.",
+          params = { reason = "string", loud = "boolean" },
+          run = function(ctx, p)
+            ctx.set("/world/flags/alarm", p.reason)
+            if p.loud then return "Bells ring all over the tower." end
+            return "A quiet alarm goes off."
+          end,
+        }
+        tc.tool { name = "run_command", description = "clash", run = function() end }
+        "#,
+    )]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("run_command"), "{errors:?}");
+
+    let tools = g.tools();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "raise_alarm");
+    assert_eq!(
+        tools[0].parameters["properties"]["reason"]["type"],
+        "string"
+    );
+    assert_eq!(tools[0].parameters["properties"]["loud"]["type"], "boolean");
+
+    let (text, changes) = g
+        .tool_call(
+            "ana",
+            "raise_alarm",
+            &json!({ "reason": "seen", "loud": true }),
+        )
+        .unwrap();
+    assert_eq!(text, "Bells ring all over the tower.");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(g.state().get("/world/flags/alarm"), Some(&json!("seen")));
+    assert!(
+        g.tool_call("ana", "fly", &json!({}))
+            .unwrap_err()
+            .contains("unknown tool")
+    );
+}
