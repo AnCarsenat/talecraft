@@ -1,0 +1,9 @@
+# Common mistakes are handled gracefully.
+> /take boulder
+expect output contains "won't budge"
+> /n
+> /take key
+expect output contains "too dark"
+expect inventory lacks iron_key
+> /undo
+expect room is cave_mouth

@@ -1,0 +1,15 @@
+# The intended solution.
+> /take lamp
+expect inventory has lamp
+> /n
+expect room is hall
+expect output contains "pitch black"
+> /light lamp
+expect output contains "now lit"
+> /e
+expect room is alcove
+> /take key
+expect inventory has iron_key
+> /w
+> /s
+expect room is cave_mouth

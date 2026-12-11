@@ -196,9 +196,10 @@ On first launch, Talecraft detects local servers and walks you through it. 🚧
 ## Play
 
 ```sh
+talecraft play scenarios/01-lamp-and-key    # play in this terminal (commands only until the narrator lands)
 talecraft check path/to/scenario            # validate a scenario: docs, scripts, assets
+talecraft test scenarios                    # run the walkthrough tests of every example
 talecraft                                   # 🚧 open the main menu (TUI)
-talecraft play scenarios/01-lamp-and-key    # 🚧 jump straight into a scenario
 ```
 
 In the game:
@@ -306,7 +307,8 @@ Keys are never stored in scenarios, saves or logs.
 |---|---|
 | Design (spec, UI, inspiration) | ✅ done |
 | M0 Foundations: workspace, gauntlet, CI | ✅ done |
-| M1 Core engine: scenario loading, state, parser | 🚧 in progress |
+| M1 Core engine: scenarios, state, world commands, undo and branches, walkthroughs | 🚧 nearly done: `talecraft play` works with `/commands` |
+| M5 Godot client (first screen) and AppImage | 🚧 started |
 | M2–M12: protocol, AI, TUI, Godot, scripts, agents, MCP, multiplayer, media, examples | ⏳ planned |
 
 Details in [`TODO.md`](TODO.md).
