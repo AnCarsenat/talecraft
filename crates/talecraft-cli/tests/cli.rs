@@ -365,3 +365,64 @@ fn save_and_load_across_runs_and_autosave() {
     assert!(second.contains("Loaded: before-the-hall"), "{second}");
     assert!(second.contains("You are carrying: brass lamp."), "{second}");
 }
+
+fn play_named(home: &std::path::Path, name: &str, lines: &str) -> String {
+    use std::io::Write;
+    let mut child = talecraft()
+        .args(["play", "--plain", name])
+        .env("HOME", home)
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(lines.as_bytes())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn scenario_scripts_run_and_survive_a_load() {
+    let home = TempDir::new().unwrap();
+    let first = play_named(
+        home.path(),
+        "locked-tower",
+        "/e\n/pull rope\n/save got-key\n/quit\n",
+    );
+    assert!(
+        first.contains("The bucket comes up with an iron key"),
+        "{first}"
+    );
+
+    let second = play_named(
+        home.path(),
+        "locked-tower",
+        "/load got-key\n/w\n/n\n/unlock door\n/u\n/quit\n",
+    );
+    assert!(
+        second.contains("The iron key turns"),
+        "the script's command still works after /load: {second}"
+    );
+    assert!(
+        second.contains("You have won"),
+        "and its mixin too: {second}"
+    );
+}
+
+#[test]
+fn check_reports_broken_scripts() {
+    let tmp = TempDir::new().unwrap();
+    fs::create_dir_all(tmp.path().join("scripts")).unwrap();
+    fs::write(tmp.path().join("story.md"), "# Story").unwrap();
+    fs::write(tmp.path().join("scripts/bad.lua"), "tc.command { name = ").unwrap();
+
+    let out = talecraft().arg("check").arg(tmp.path()).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("error: scripts/bad.lua:"), "{stdout}");
+}

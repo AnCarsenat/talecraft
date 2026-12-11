@@ -408,10 +408,32 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
   overrides it. `/debug mixins <target>` shows the effective chain.
 - A scenario made only of mixins is a **mod**, added to others via `extends`.
 
+### 6.3.1 As built
+
+- **Built so far:** `tc.command{ name, aliases, syntax, help, run = function(ctx, args) }`
+  and `tc.mixin("command:<name>", { before, replace, after })`. Aliases reach a mixin
+  through their command. A script command can't reuse a built-in name; the error says
+  to use `replace` instead.
+- **Return values:**
+  - `run` returns the reply text, or `ctx.fail(message)` to refuse. A refusal rolls
+    back the changes the script made.
+  - `before` returns nothing to continue, `false, message` to block the command, or a
+    string to replace its reply. `replace` is the same, as its own field.
+  - `after(ctx, args, text)` returns new reply text, or nothing to keep it.
+- **`ctx`:** `ctx.player`, `ctx.get(path)` / `ctx.set(path, value)` (JSON Pointer paths;
+  Lua tables convert to and from JSON; every write is undoable), `ctx.location()`,
+  `ctx.has(item_id)`, `ctx.fail(message)`.
+- **Not yet:** `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on`, `tc.alias`, and
+  mixins on `tool:`, `context:`, `panel:` and `agent:` targets.
+- Scripts load in path order. A load problem is reported by `talecraft check` (and
+  `talecraft test`), naming the file; the other scripts still load.
+
 ### 6.4 Sandbox
 
-Lua runs with no `io`, `os`, network or `require` outside the `talecraft` API, and with
-memory and instruction limits per call. Scripts cannot read API keys or files outside
+Lua 5.4 runs with only the `table`, `string`, `math` and `utf8` libraries: no `io`,
+`os`, `debug` or `package`, and no `load`, `loadfile`, `dofile` or `string.dump`.
+`require` only returns `"talecraft"`. Scripts get 32 MiB of memory, and each call about a
+million instructions. Scripts cannot read API keys or files outside
 their scenario. A script that errors is disabled with a clear message, and the game
 keeps running.
 

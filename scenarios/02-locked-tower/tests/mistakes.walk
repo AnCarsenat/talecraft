@@ -1,0 +1,8 @@
+# Script commands refuse gracefully.
+> /pull rope
+expect output contains "nothing to pull"
+> /n
+> /unlock door
+expect output contains "no key"
+> /undo
+expect room is courtyard
