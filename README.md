@@ -136,12 +136,27 @@ the **[`nightly` pre-release](https://github.com/AnCarsenat/talecraft/releases/t
 
 | Platform | Download |
 |---|---|
+| **Linux: Godot client (AppImage)** | `Talecraft-nightly-x86_64.AppImage` |
 | Linux x86_64 | `talecraft-nightly-x86_64-unknown-linux-gnu.tar.gz` |
 | macOS (Apple Silicon) | `talecraft-nightly-aarch64-apple-darwin.tar.gz` |
 | Windows x86_64 | `talecraft-nightly-x86_64-pc-windows-msvc.zip` |
 
-Check your download against `SHA256SUMS.txt` on the same page. Nightlies are pre-alpha
-and can break at any time.
+The archives contain the `talecraft` command-line tool. Check your download against
+`SHA256SUMS.txt` on the same page. Nightlies are pre-alpha and can break at any time.
+
+**The AppImage** is the Godot client in one file:
+
+```sh
+chmod +x Talecraft-nightly-x86_64.AppImage
+./Talecraft-nightly-x86_64.AppImage
+```
+
+The first run adds **Talecraft** to your start menu, with its icon. Move the file and run
+it again, and the menu entry follows. To remove the entry, run it with
+`--remove-desktop-integration`. To run it without touching the menu, set
+`TALECRAFT_NO_INTEGRATION=1`. Build it yourself with `scripts/build-appimage.sh` (needs
+Godot 4.7+ with export templates). For now, the client only shows its first screen: the
+game is not playable yet.
 
 ### Stable releases 🚧
 

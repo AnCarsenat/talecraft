@@ -77,8 +77,12 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] test: `insta` snapshot tests (ratatui `TestBackend`) at 80×24 and 160×48
 
 ## M5 — Godot client
-- [ ] feat: `talecraft-godot` GDExtension (gdext) exposing a `TalecraftSession` node that embeds the core
-- [ ] feat: Godot 4 project in `godot/` loading the extension; optional WebSocket mode for a remote core
+- [x] feat: `talecraft-godot` GDExtension (gdext) linking the core (`TalecraftCore`: version, input placeholder)
+- [ ] feat: `TalecraftSession` node speaking the protocol to an embedded core
+- [x] feat: Godot 4 project in `godot/` loading the extension, first screen, headless tests in the gauntlet
+- [x] chore: AppImage for the Godot client; adds itself to the start menu on run (`scripts/build-appimage.sh`, nightly)
+- [ ] feat: optional WebSocket mode for a remote core
+- [ ] chore: Windows and macOS Godot client builds
 - [ ] feat: all screens from docs/UI.md §4 (menu, library, setup, lobby, join, load, create, settings)
 - [ ] feat: game screen: canvas or image area, transcript, panels, input, choice buttons, retry/alternatives buttons, portraits
 - [ ] feat: dice roll animation, reduce-motion, UI scale, gamepad navigation

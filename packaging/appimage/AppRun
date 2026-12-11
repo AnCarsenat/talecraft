@@ -1,0 +1,74 @@
+#!/bin/sh
+# AppRun for the Talecraft Godot client.
+#
+# Every launch from an AppImage adds (or refreshes) a start menu entry for this exact
+# AppImage file, so moving the file and running it again fixes the entry. Nothing is
+# written when the client runs outside an AppImage.
+#
+#   Talecraft.AppImage                               run the game (and integrate)
+#   Talecraft.AppImage --remove-desktop-integration  remove the start menu entry
+#   TALECRAFT_NO_INTEGRATION=1 Talecraft.AppImage    run without touching the menu
+set -eu
+
+HERE=$(dirname "$(readlink -f "$0")")
+DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+DESKTOP_FILE="$DATA_HOME/applications/talecraft.desktop"
+ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/talecraft.svg"
+
+# Quote a path for a desktop entry Exec key: wrap in double quotes and escape the
+# characters the spec reserves inside them (backslash, double quote, backtick, dollar).
+desktop_quote() {
+    printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/"/\\\\"/g' -e 's/`/\\\\`/g' -e 's/\$/\\\\$/g')"
+}
+
+refresh_menu() {
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true
+    fi
+}
+
+integrate() {
+    [ -n "${APPIMAGE:-}" ] || return 0
+    [ "${TALECRAFT_NO_INTEGRATION:-0}" = "1" ] && return 0
+
+    exec_line="Exec=$(desktop_quote "$APPIMAGE")"
+    if [ -f "$DESKTOP_FILE" ] && grep -qxF "$exec_line" "$DESKTOP_FILE" && [ -f "$ICON_FILE" ]; then
+        return 0   # already points at this AppImage
+    fi
+
+    # `set -e` does not apply inside a function called from `||`: guard each step.
+    mkdir -p "$(dirname "$DESKTOP_FILE")" "$(dirname "$ICON_FILE")" || return 1
+    cp "$HERE/talecraft.svg" "$ICON_FILE" || return 1
+    tmp="$DESKTOP_FILE.tmp.$$"
+    {
+        echo "[Desktop Entry]"
+        echo "Type=Application"
+        echo "Name=Talecraft"
+        echo "GenericName=Text adventure"
+        echo "Comment=AI-narrated text adventures where the story is free and the rules are real"
+        printf '%s\n' "$exec_line"   # not echo: dash's echo rewrites backslashes
+        echo "Icon=talecraft"
+        echo "Terminal=false"
+        echo "Categories=Game;AdventureGame;"
+        echo "Keywords=interactive fiction;IF;AI;story;Zork;"
+        echo "X-AppImage-Integrated=true"
+    } > "$tmp" || return 1
+    mv "$tmp" "$DESKTOP_FILE" || return 1
+    refresh_menu
+}
+
+remove_integration() {
+    rm -f "$DESKTOP_FILE" "$ICON_FILE"
+    refresh_menu
+    echo "Removed the Talecraft start menu entry."
+}
+
+if [ "${1:-}" = "--remove-desktop-integration" ]; then
+    remove_integration
+    exit 0
+fi
+
+# The game must start even if the menu entry cannot be written (read-only home...).
+integrate || echo "talecraft: could not add the start menu entry" >&2
+
+exec "$HERE/usr/lib/talecraft/talecraft.x86_64" "$@"
