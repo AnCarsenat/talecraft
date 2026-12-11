@@ -192,7 +192,9 @@ Talecraft works with whatever you have:
 | Another API key | `export OPENAI_API_KEY=...` or `OPENROUTER_API_KEY=...` |
 | Nothing yet | 🚧 Play the demo without AI: the parser and scripts still run |
 
-On first launch, Talecraft detects local servers and walks you through it. 🚧
+On first launch, `talecraft` looks for model servers on this computer (Ollama, LM Studio,
+llama.cpp, KoboldCpp) and lets you pick a model. **Settings** in the main menu brings this
+back any time.
 
 ## Play
 

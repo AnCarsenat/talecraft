@@ -72,7 +72,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 
 ## M4 — TUI (ratatui), per docs/UI.md
 - [ ] feat: app shell, screen router, theme system (`dusk`, `parchment`, `terminal`, `high-contrast`)
-- [ ] feat: first-run screen (detect local providers, test connection, demo without AI)
+- [x] feat: first-run screen and Settings → narrator: detect local servers and their models, write the profile, stand-in narrator, API help
+- [ ] feat: test the connection with one short prompt before saving
 - [x] feat: main menu (UI.md §4.2) and library (§4.3) with the shared input line; `talecraft` opens the menu, `/menu` returns to it
 - [ ] feat: new game setup, load game, settings screens
 - [x] feat: game screen: transcript (wrapped, scrollable), Location/Inventory panels from the core, input line with live prefix hint, status bar; `talecraft play` opens it in a terminal (`--plain` for line mode)

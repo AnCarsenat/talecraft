@@ -9,7 +9,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use talecraft_ai::agent::Narrator;
-use talecraft_ai::config::Config;
+use talecraft_ai::config::{Config, Kind, ProfileSpec};
+use talecraft_ai::detect::{detect, local_candidates};
 use talecraft_ai::provider::Provider;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::library::{Library, Source, data_dir, short_name};
@@ -545,6 +546,141 @@ fn save_items(saves: &[SaveInfo]) -> Vec<LibraryItem> {
         .collect()
 }
 
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Ollama => "Ollama",
+        Kind::Lmstudio => "LM Studio",
+        Kind::Llamacpp => "llama.cpp",
+        Kind::Koboldcpp => "KoboldCpp",
+        Kind::Openai => "OpenAI",
+        Kind::Openrouter => "OpenRouter",
+        Kind::OpenaiCompat => "OpenAI-compatible",
+        Kind::Anthropic => "Anthropic",
+        Kind::Mock => "Stand-in",
+    }
+}
+
+const API_HELP: &str = "To use a hosted model, put its key in an environment variable \
+(ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY; keys never go in the config \
+file), then add a profile to ~/.config/talecraft/config.toml, for example: \
+[text.claude] provider = \"anthropic\", model = \"claude-opus-5-5\". See the README.";
+
+/// The narrator setup screen (UI.md §4.1): local servers found on this computer, the
+/// stand-in narrator, and help for hosted APIs. Returns a message for the menu.
+fn setup_narrator(
+    tui: &mut Tui,
+    runtime: &tokio::runtime::Runtime,
+    options: &PlayOptions,
+) -> io::Result<Option<String>> {
+    let Some(path) = options.config.clone().or_else(Config::default_path) else {
+        return Ok(Some("No config folder (HOME is not set).".to_owned()));
+    };
+    let found = runtime.block_on(detect(&local_candidates()));
+    let mut items = Vec::new();
+    for server in &found {
+        if server.models.is_empty() {
+            items.push(LibraryItem {
+                name: String::new(),
+                title: format!("{} (no models yet)", kind_name(server.kind)),
+                summary: Some("It's running, but has no models.".to_owned()),
+                facts: "local".to_owned(),
+                problem: Some("pull a model first, e.g. `ollama pull qwen3:14b`".to_owned()),
+            });
+        }
+        for model in server.models.iter().take(8) {
+            items.push(LibraryItem {
+                name: format!("{}|{model}|{}", kind_name(server.kind), server.base_url),
+                title: format!("{} · {model}", kind_name(server.kind)),
+                summary: Some("Runs on this computer: nothing you type leaves it.".to_owned()),
+                facts: format!("local · free · {}", server.base_url),
+                problem: None,
+            });
+        }
+    }
+    if found.is_empty() {
+        items.push(LibraryItem {
+            name: "install".to_owned(),
+            title: "Install a local model".to_owned(),
+            summary: Some(
+                "No local model server is running. Install Ollama (ollama.com), run \
+                 `ollama pull qwen3:14b`, then open Settings again."
+                    .to_owned(),
+            ),
+            facts: "free · private".to_owned(),
+            problem: None,
+        });
+    }
+    items.push(LibraryItem {
+        name: "api".to_owned(),
+        title: "Use a hosted API (Claude, OpenAI, OpenRouter)".to_owned(),
+        summary: Some(API_HELP.to_owned()),
+        facts: "needs a key".to_owned(),
+        problem: None,
+    });
+    items.push(LibraryItem {
+        name: "mock".to_owned(),
+        title: "Stand-in narrator (no AI)".to_owned(),
+        summary: Some(
+            "Try Talecraft without a model: commands work, story replies are a placeholder."
+                .to_owned(),
+        ),
+        facts: "for testing".to_owned(),
+        problem: None,
+    });
+    let mut screen = LibraryScreen::titled("Set up the narrator", "choose", items);
+    let Some(choice) = tui.library(&mut screen)? else {
+        return Ok(None);
+    };
+    let (name, spec_kind, model, base_url) = match choice.as_str() {
+        "install" | "api" => {
+            return Ok(Some(if choice == "api" {
+                API_HELP.to_owned()
+            } else {
+                "Install Ollama (ollama.com), run `ollama pull qwen3:14b`, then open Settings again.".to_owned()
+            }));
+        }
+        "mock" => ("demo", Kind::Mock, "stand-in".to_owned(), None),
+        other => {
+            let mut parts = other.splitn(3, '|');
+            let (label, model, base) = (
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+            );
+            let Some(server) = found
+                .iter()
+                .find(|f| kind_name(f.kind) == label && f.base_url == base)
+            else {
+                return Ok(Some("That server is gone; open Settings again.".to_owned()));
+            };
+            let preset = server.kind.default_base_url().unwrap_or_default();
+            let base_url = (base != preset).then(|| base.to_owned());
+            ("local", server.kind, model.to_owned(), base_url)
+        }
+    };
+    let spec = ProfileSpec {
+        provider: spec_kind,
+        model: model.clone(),
+        base_url,
+        api_key_env: None,
+        temperature: None,
+        max_tokens: None,
+        timeout_secs: None,
+        effort: None,
+        fallbacks: None,
+    };
+    Ok(Some(
+        match Config::write_profile(&path, name, &spec, true) {
+            Ok(()) => format!(
+                "Narrator set: {} · {model} (saved as profile `{name}` in {}).",
+                kind_name(spec_kind),
+                path.display()
+            ),
+            Err(e) => format!("Could not save the setting: {e}"),
+        },
+    ))
+}
+
 /// `talecraft` with no command: the main menu (UI.md §4.2).
 fn main_menu(options: PlayOptions) -> ExitCode {
     if !is_terminal() {
@@ -568,10 +704,32 @@ fn main_menu(options: PlayOptions) -> ExitCode {
         .into_iter()
         .map(|i| i.name)
         .collect();
-    let status = profile_label(&options);
     let mut tui = Tui::start();
     let mut message: Option<String> = None;
+    // First run (UI.md §4.1): no config file and no profile yet, so offer setup now.
+    let first_run = options
+        .config
+        .clone()
+        .or_else(Config::default_path)
+        .is_some_and(|path| !path.exists());
+    if first_run && profile_label(&options) == "no narrator configured" {
+        match setup_narrator(&mut tui, &runtime, &options) {
+            Ok(note) => message = note,
+            Err(e) => {
+                drop(tui);
+                eprintln!("error: the terminal UI failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     loop {
+        let status = profile_label(&options);
+        if message.is_none() && status == "no narrator configured" {
+            message = Some(
+                "No narrator yet: choose Settings to set one up (commands work without it)."
+                    .to_owned(),
+            );
+        }
         // Rebuilt every time, so Continue follows the latest autosave.
         let saves = save::list(&saves_dir);
         let latest = saves.iter().find(|s| s.name == AUTOSAVE).cloned();
@@ -592,6 +750,17 @@ fn main_menu(options: PlayOptions) -> ExitCode {
         };
         let prepared = match choice {
             MenuChoice::Quit => return ExitCode::SUCCESS,
+            MenuChoice::Settings => {
+                match setup_narrator(&mut tui, &runtime, &options) {
+                    Ok(note) => message = note,
+                    Err(e) => {
+                        drop(tui);
+                        eprintln!("error: the terminal UI failed: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                continue;
+            }
             MenuChoice::Continue => match &latest {
                 Some(latest) => prepare_from_save(&library, &latest.path, &options),
                 None => continue,
