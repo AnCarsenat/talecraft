@@ -25,6 +25,8 @@ pub enum CommandResult {
         text: String,
         /// The state changes, in order.
         changes: Vec<Change>,
+        /// The item the command was about, if any (what "it" means next).
+        subject: Option<String>,
     },
     /// It could not happen. Nothing changed.
     Refused {
@@ -73,6 +75,7 @@ pub struct Ctx<'a> {
     /// The player running the command.
     pub player: &'a str,
     changes: Vec<Change>,
+    subject: Option<String>,
 }
 
 impl Ctx<'_> {
@@ -88,6 +91,7 @@ impl Ctx<'_> {
         CommandResult::Done {
             text: text.into(),
             changes: std::mem::take(&mut self.changes),
+            subject: self.subject.take(),
         }
     }
 
@@ -137,6 +141,7 @@ impl Mechanics {
                     state,
                     player,
                     changes: Vec::new(),
+                    subject: None,
                 };
                 return mechanic.run(&mut ctx, spec.name, args.trim());
             }
@@ -333,6 +338,15 @@ fn noun_phrase(phrase: &str) -> String {
     noun_words(phrase).join(" ")
 }
 
+/// The one item among `candidates` that `phrase` names, if exactly one does. Used to
+/// answer "Which do you mean...?" with a word.
+pub fn match_item(state: &State, candidates: &[String], phrase: &str) -> Option<String> {
+    match resolve(state, candidates, phrase) {
+        Match::One(id) => Some(id),
+        _ => None,
+    }
+}
+
 enum Match {
     None,
     One(String),
@@ -341,7 +355,16 @@ enum Match {
 
 /// Finds the items among `candidates` that `phrase` names. An item matches when every
 /// word of the phrase is in its name, aliases or id; an exact full-name match wins.
+///
+/// `=id` names an item by its exact id (used for disambiguation answers and pronouns).
 fn resolve(state: &State, candidates: &[String], phrase: &str) -> Match {
+    if let Some(id) = phrase.trim().strip_prefix('=') {
+        return if candidates.iter().any(|c| c == id) {
+            Match::One(id.to_owned())
+        } else {
+            Match::None
+        };
+    }
     let words = noun_words(phrase);
     if words.is_empty() {
         return Match::None;
@@ -602,7 +625,8 @@ fn take(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
     }
     items.retain(|i| *i != id);
     let mut carried = inventory(ctx.state, ctx.player);
-    carried.push(id);
+    carried.push(id.clone());
+    ctx.subject = Some(id);
     let room_path = format!("/world/rooms/{here}/items");
     let inventory_path = format!("/players/{}/inventory", ctx.player);
     if let Err(e) = write_list(ctx, &room_path, &items)
@@ -631,7 +655,8 @@ fn drop_item(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
     let name = item_name(ctx.state, &id);
     carried.retain(|i| *i != id);
     let mut items = room_items(ctx.state, &here);
-    items.push(id);
+    items.push(id.clone());
+    ctx.subject = Some(id);
     let inventory_path = format!("/players/{}/inventory", ctx.player);
     let room_path = format!("/world/rooms/{here}/items");
     if let Err(e) = write_list(ctx, &inventory_path, &carried)
@@ -650,6 +675,7 @@ fn examine(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
     match resolve(ctx.state, &seen, args) {
         Match::One(id) => {
             let name = item_name(ctx.state, &id);
+            ctx.subject = Some(id.clone());
             let text = item(ctx.state, &id)
                 .and_then(|i| i.get("desc"))
                 .and_then(Value::as_str)
@@ -684,6 +710,7 @@ fn set_lit(ctx: &mut Ctx<'_>, args: &str, lit: bool) -> CommandResult {
     if let Err(e) = ctx.set(&format!("/world/items/{id}/lit"), json!(lit)) {
         return ctx.fail(e.to_string());
     }
+    ctx.subject = Some(id);
     let now = if lit { "now lit" } else { "now dark" };
     ctx.done(format!("The {name} is {now}."))
 }
