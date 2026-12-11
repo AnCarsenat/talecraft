@@ -8,3 +8,4 @@ pub mod doc;
 pub mod input;
 pub mod scenario;
 pub mod state;
+pub mod world;

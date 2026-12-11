@@ -24,9 +24,9 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: doc index for on-demand docs (`doc.list`, `doc.read`, `doc.search`; BM25 first, embeddings later)
 - [ ] feat: asset registry (path, mime, hash, alt text from docs)
 - [ ] feat: `extends` (scenario inheritance, later wins)
-- [ ] feat: mechanic interface (state schema, commands, tools, hooks, panels, context snippet)
-- [ ] feat: built-in mechanics: `rooms`, `inventory`, `flags`, with scopes (`player`, `shared`, `world`)
-- [ ] feat: command parser with verbs, synonyms, objects (`take`, `get`, `drop`, `go`, `look`)
+- [x] feat: mechanic interface, first cut (Rust `Mechanic` trait: commands; tools, hooks, panels and context snippets come with their milestones)
+- [x] feat: built-in mechanics: `rooms`, `inventory`, `flags` (rooms/items in `/world`, inventory per player)
+- [x] feat: world commands with synonyms and noun matching: look, go + directions, take, drop, inventory, examine, light, extinguish
 - [ ] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, `all`/`except`, pronouns, disambiguation questions, `oops`
 - [x] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
 - [x] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call

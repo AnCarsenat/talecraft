@@ -360,6 +360,23 @@ checks, §11.5), `journal`, `relationships`, `party`, `score`, `achievements`, `
 (§11.2). Each has a **scope**: `player` (one per character), `shared` (the party's) or
 `world`.
 
+The world mechanics read and write these paths, so a scenario's `data:` sets them up:
+
+| Path | Shape |
+|---|---|
+| `/world/start` | The room players start in (optional when there is only one room) |
+| `/world/rooms/<id>` | `{ name?, desc?, exits?: { <direction>: <room id> }, items?: [<item id>], dark? }` |
+| `/world/items/<id>` | `{ name?, aliases?: [...], desc?, portable? (default true), light?, lit? }` |
+| `/players/<id>` | `{ location: <room id>, inventory: [<item id>] }` |
+| `/world/flags/<name>` | Any value |
+
+- Exits can use full or short direction names (`north` or `n`). Other exit names
+  (`portal`) work too, with `/go portal`.
+- A `dark` room hides its items until a lit light (`light: true, lit: true`) is carried
+  or lying there.
+- Nouns match when every word typed is in the item's name, aliases or id. Articles are
+  ignored. Two matches ask "Which do you mean, the brass key or the iron key?".
+
 ### 6.3 Mixins: changing what already exists
 
 ```lua
