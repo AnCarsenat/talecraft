@@ -13,14 +13,14 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] docs: ADR folder (`docs/adr/`) + ADR-0001 "Rust workspace, embedded core, serde protocol"
 
 ## M1 — Core engine (no AI)
-- [ ] feat: state store (typed, serde) with snapshot + restore
+- [x] feat: state store (JSON tree, JSON Pointer paths, reversible changes, snapshot via serde)
 - [ ] feat: append-only event log as a branch tree + undo/rewind
 - [ ] feat: crash-safe autosave every turn; save slots with name, thumbnail, recap
 - [x] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
 - [x] feat: `talecraft check <scenario>`: report docs, scripts, assets and errors (first usable command)
 - [x] feat: optional `scenario.toml` manifest with defaults; validation errors that point to file:line (`[scenario]` parsed; other sections kept raw until their milestones)
 - [x] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `keys`, `when`, `for`, `priority`, `data`), kind guessing from path
-- [ ] feat: seed state from doc `data:` blocks (rooms, items, NPCs)
+- [x] feat: seed state from doc `data:` blocks (deep merge into `/world`, clashes reported with both docs)
 - [ ] feat: doc index for on-demand docs (`doc.list`, `doc.read`, `doc.search`; BM25 first, embeddings later)
 - [ ] feat: asset registry (path, mime, hash, alt text from docs)
 - [ ] feat: `extends` (scenario inheritance, later wins)
