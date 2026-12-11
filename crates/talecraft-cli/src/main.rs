@@ -805,6 +805,14 @@ impl Session<'_> {
                             entries
                                 .extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
                         }
+                        for (name, text) in turn.voices {
+                            let mut chars = name.chars();
+                            let name: String = chars
+                                .next()
+                                .map(|c| c.to_uppercase().chain(chars).collect())
+                                .unwrap_or_default();
+                            entries.push((EntryKind::Narration, format!("{name}: {text}")));
+                        }
                         entries.push((EntryKind::Narration, turn.narration));
                         entries
                     }

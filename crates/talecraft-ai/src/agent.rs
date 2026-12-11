@@ -55,6 +55,26 @@ pub struct TurnResult {
     pub say_do: Option<SayDo>,
     /// Tokens used by all calls this turn.
     pub usage: Usage,
+    /// Lines spoken by `speaks: direct` sub-agents, as `(agent name, text)`, in order.
+    pub voices: Vec<(String, String)>,
+}
+
+/// Sub-agent runs allowed per turn (SPEC §10.6).
+pub const MAX_AGENT_RUNS: usize = 3;
+/// Model calls a sub-agent may make for one task.
+const AGENT_MAX_CALLS: usize = 4;
+/// Earlier task/answer messages a sub-agent remembers.
+const AGENT_MEMORY: usize = 6;
+
+/// A sub-agent from a `kind: agent` doc (SPEC §10.4–10.5).
+struct SubAgent {
+    name: String,
+    description: String,
+    instructions: String,
+    sees: Vec<String>,
+    tools: Vec<String>,
+    speaks_direct: bool,
+    memory: Vec<Message>,
 }
 
 /// The main agent.
@@ -64,6 +84,10 @@ pub struct Narrator {
     scenario: String,
     /// Docs the narrator may read (`doc_read`, `doc_search`, keyed lore).
     docs: Vec<Doc>,
+    /// Sub-agents, which run only because a doc specifies them.
+    agents: Vec<SubAgent>,
+    /// Every doc, so sub-agents can see the ones in their `sees`.
+    all_docs: Vec<Doc>,
     history: Vec<Message>,
     max_calls: usize,
 }
@@ -76,6 +100,8 @@ impl Narrator {
             title: title.to_owned(),
             scenario: scenario_text(docs),
             docs: docs.iter().filter(|d| readable(d)).cloned().collect(),
+            agents: docs.iter().filter_map(sub_agent).collect(),
+            all_docs: docs.to_vec(),
             history: Vec::new(),
             max_calls: DEFAULT_MAX_CALLS,
         }
@@ -134,7 +160,12 @@ impl Narrator {
         let mut tools = tools(read_only);
         if !read_only {
             tools.extend(scenario_tools(game));
+            if let Some(spec) = self.agent_run_spec() {
+                tools.push(spec);
+            }
         }
+        let mut agent_runs = 0;
+        let mut voices = Vec::new();
 
         let mut changes: Vec<Change> = Vec::new();
         let mut tool_lines = Vec::new();
@@ -173,6 +204,17 @@ impl Narrator {
             // E. Run the tools, report results back.
             messages.push(Message::from_response(&response));
             for call in &response.tool_calls {
+                if call.name == "agent_run" && !read_only && !self.agents.is_empty() {
+                    let result = self
+                        .agent_run(game, call, &mut agent_runs, &mut voices, &mut tool_lines)
+                        .await;
+                    messages.push(if result.starts_with("error:") {
+                        Message::tool_error(call.id.clone(), result)
+                    } else {
+                        Message::tool_result(call.id.clone(), result)
+                    });
+                    continue;
+                }
                 let result = run_tool(
                     game,
                     &self.docs,
@@ -212,7 +254,151 @@ impl Narrator {
             tool_lines,
             say_do,
             usage,
+            voices,
         })
+    }
+
+    /// The `agent_run` tool, listing each sub-agent's description (like Claude Code's
+    /// subagents). `None` when the scenario specifies no sub-agents.
+    fn agent_run_spec(&self) -> Option<ToolSpec> {
+        if self.agents.is_empty() {
+            return None;
+        }
+        let list: Vec<String> = self
+            .agents
+            .iter()
+            .map(|a| format!("- {}: {}", a.name, a.description))
+            .collect();
+        Some(ToolSpec {
+            name: "agent_run".to_owned(),
+            description: format!(
+                "Run a sub-agent on a task and get its answer back. It works in isolation: \
+                 give it everything it needs in the task. Sub-agents:\n{}",
+                list.join("\n")
+            ),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "task": { "type": "string" },
+                },
+                "required": ["name", "task"],
+            }),
+        })
+    }
+
+    /// Runs one sub-agent task (SPEC §10.4): its own instructions, the docs in its
+    /// `sees`, its memory, the task, and read-only tools. Returns the text for the main
+    /// agent (an `error:` text on failure).
+    async fn agent_run(
+        &mut self,
+        game: &mut Game,
+        call: &ToolCall,
+        runs: &mut usize,
+        voices: &mut Vec<(String, String)>,
+        lines: &mut Vec<String>,
+    ) -> String {
+        let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+        let (Some(name), Some(task)) = (
+            args.get("name").and_then(Value::as_str),
+            args.get("task").and_then(Value::as_str),
+        ) else {
+            return "error: invalid arguments, expected {\"name\": \"vex\", \"task\": \"...\"}"
+                .to_owned();
+        };
+        let Some(index) = self.agents.iter().position(|a| a.name == name) else {
+            let names: Vec<&str> = self.agents.iter().map(|a| a.name.as_str()).collect();
+            return format!(
+                "error: no sub-agent `{name}` (there are: {})",
+                names.join(", ")
+            );
+        };
+        if *runs >= MAX_AGENT_RUNS {
+            return format!(
+                "error: the sub-agent budget for this turn is spent ({MAX_AGENT_RUNS} runs); narrate without it"
+            );
+        }
+        *runs += 1;
+
+        let agent = &self.agents[index];
+        let seen: Vec<Doc> = self
+            .all_docs
+            .iter()
+            .filter(|d| agent.sees.contains(&d.path))
+            .cloned()
+            .collect();
+        let mut notes = String::new();
+        for doc in &seen {
+            notes.push_str(&format!("## {}\n{}\n\n", doc.path, doc.body.trim()));
+        }
+        let mut messages = vec![Message::system(format!(
+            "{}\n\n(You are the sub-agent `{}` in the text adventure \"{}\". The narrator \
+             gives you a task. Reply with your answer only.)",
+            agent.instructions.trim(),
+            agent.name,
+            self.title
+        ))];
+        messages.extend(agent.memory.iter().cloned());
+        let notes = if notes.is_empty() {
+            String::new()
+        } else {
+            format!("[Notes]\n{notes}")
+        };
+        messages.push(Message::user(format!("{notes}[Task]\n{task}")));
+        let allowed: Vec<ToolSpec> = tools(true)
+            .into_iter()
+            .filter(|t| agent.tools.contains(&t.name))
+            .collect();
+        let speaks_direct = agent.speaks_direct;
+
+        let mut answer = String::new();
+        let mut unused = Vec::new();
+        let mut scratch = Vec::new();
+        for calls in 0..AGENT_MAX_CALLS {
+            let request = ChatRequest {
+                messages: messages.clone(),
+                tools: if calls + 1 < AGENT_MAX_CALLS {
+                    allowed.clone()
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            };
+            let response = match self.provider.chat(&request).await {
+                Ok(response) => response,
+                Err(e) => return format!("error: the sub-agent `{name}` could not answer: {e}"),
+            };
+            if response.tool_calls.is_empty() || request.tools.is_empty() {
+                answer = response.text;
+                break;
+            }
+            messages.push(Message::from_response(&response));
+            for tool_call in &response.tool_calls {
+                let result = if allowed.iter().any(|t| t.name == tool_call.name) {
+                    run_tool(game, &seen, "", tool_call, true, &mut unused, &mut scratch)
+                } else {
+                    format!(
+                        "error: `{}` is not one of this sub-agent's tools",
+                        tool_call.name
+                    )
+                };
+                messages.push(Message::tool_result(tool_call.id.clone(), result));
+            }
+        }
+
+        let agent = &mut self.agents[index];
+        agent.memory.push(Message::user(task.to_owned()));
+        agent.memory.push(Message::assistant(answer.clone()));
+        let excess = agent.memory.len().saturating_sub(AGENT_MEMORY);
+        agent.memory.drain(..excess);
+        lines.push(format!(
+            "⚙ agent_run {name} → {}",
+            answer.lines().next().unwrap_or("")
+        ));
+        if speaks_direct {
+            voices.push((name.to_owned(), answer.clone()));
+        }
+        answer
     }
 
     fn instructions(&self, game: &Game) -> String {
@@ -375,6 +561,29 @@ fn scenario_text(docs: &[Doc]) -> String {
         text.push_str("(No scenario notes: improvise, and stay consistent.)\n");
     }
     text
+}
+
+/// A sub-agent from a `kind: agent` doc: its name defaults to the file name.
+fn sub_agent(doc: &Doc) -> Option<SubAgent> {
+    let fields = doc.agent.as_ref()?;
+    let name = fields.name.clone().unwrap_or_else(|| {
+        std::path::Path::new(&doc.path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    Some(SubAgent {
+        description: fields
+            .description
+            .clone()
+            .unwrap_or_else(|| format!("The sub-agent {name}.")),
+        instructions: doc.body.clone(),
+        sees: fields.sees.clone(),
+        tools: fields.tools.clone(),
+        speaks_direct: fields.speaks.as_deref() == Some("direct"),
+        memory: Vec::new(),
+        name,
+    })
 }
 
 /// Docs the narrator may read: everything but author notes, agent definitions and
