@@ -62,3 +62,9 @@ crate = "godot-macros"
 [[licenses.exceptions]]
 allow = ["MPL-2.0"]
 crate = "gdextension-api"
+
+# The Mozilla CA certificate bundle (used to verify HTTPS to hosted model APIs) is
+# published under CDLA-Permissive-2.0, a permissive data license.
+[[licenses.exceptions]]
+allow = ["CDLA-Permissive-2.0"]
+crate = "webpki-root-certs"
