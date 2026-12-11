@@ -3,8 +3,13 @@
 use std::fs;
 use std::path::Path;
 
+use talecraft_core::doc::DocKind;
 use talecraft_core::scenario::{Rating, Scenario, ScenarioError};
 use tempfile::TempDir;
+
+fn doc_paths(s: &Scenario) -> Vec<&str> {
+    s.docs.iter().map(|d| d.path.as_str()).collect()
+}
 
 // Helpers panic with context instead of unwrapping: clippy's `allow-unwrap-in-tests`
 // only covers `#[test]` functions, not helpers.
@@ -47,7 +52,7 @@ fn classifies_files_by_type() {
 
     let s = Scenario::discover(&dir).unwrap();
 
-    assert_eq!(s.docs, vec!["characters/vex.md", "story.md"]);
+    assert_eq!(doc_paths(&s), vec!["characters/vex.md", "story.md"]);
     assert_eq!(s.scripts, vec!["scripts/lockpick.lua"]);
     assert_eq!(s.walkthroughs, vec!["tests/main.walk"]);
     assert_eq!(s.cover.as_deref(), Some("cover.webp"));
@@ -63,7 +68,7 @@ fn a_single_markdown_file_is_a_scenario() {
 
     let s = Scenario::discover(&dir).unwrap();
 
-    assert_eq!(s.docs, vec!["story.md"]);
+    assert_eq!(doc_paths(&s), vec!["story.md"]);
     assert!(s.manifest.is_none());
     assert_eq!(s.title(), "hello-cave", "title defaults to the folder name");
 }
@@ -94,7 +99,7 @@ fn skips_dot_and_underscore_names_and_talecraftignore() {
 
     let s = Scenario::discover(&dir).unwrap();
 
-    assert_eq!(s.docs, vec!["story.md"]);
+    assert_eq!(doc_paths(&s), vec!["story.md"]);
     assert!(s.scripts.is_empty());
     let assets: Vec<_> = s.assets.iter().map(|a| a.path.as_str()).collect();
     assert_eq!(assets, vec!["assets/keep.png"]);
@@ -222,7 +227,7 @@ fn symlinks_are_never_followed() {
 
     let s = Scenario::discover(&dir).unwrap();
 
-    assert_eq!(s.docs, vec!["story.md"]);
+    assert_eq!(doc_paths(&s), vec!["story.md"]);
     assert!(s.assets.is_empty());
     assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
     assert!(s.warnings.iter().all(|w| w.contains("symlink")));
@@ -233,4 +238,53 @@ fn an_empty_folder_warns_that_there_is_nothing_to_play() {
     let (_tmp, dir) = scenario_dir("empty");
     let s = Scenario::discover(&dir).unwrap();
     assert!(s.warnings.iter().any(|w| w.contains("no markdown docs")));
+}
+
+#[test]
+fn docs_are_parsed_with_their_frontmatter() {
+    let (_tmp, dir) = scenario_dir("s");
+    write(&dir, "map.md", "---\nkind: map\n---\n# The cave\n");
+    write(&dir, "characters/vex.md", "# Vex\n");
+
+    let s = Scenario::discover(&dir).unwrap();
+
+    assert_eq!(s.docs[0].path, "characters/vex.md");
+    assert_eq!(s.docs[0].kind, DocKind::Character);
+    assert_eq!(s.docs[1].title, "The cave");
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+}
+
+#[test]
+fn a_broken_doc_is_an_error_but_the_other_docs_still_load() {
+    let (_tmp, dir) = scenario_dir("s");
+    write(&dir, "story.md", "# Story\n");
+    write(&dir, "map.md", "---\nkindd: map\n---\n");
+    write(&dir, "vex.md", "---\nload: always\nkeys: [vex]\n---\n");
+
+    let s = Scenario::discover(&dir).unwrap();
+
+    assert_eq!(doc_paths(&s), vec!["story.md", "vex.md"]);
+    assert_eq!(s.errors.len(), 1, "{:?}", s.errors);
+    assert!(s.errors[0].starts_with("map.md:2:1: "), "{:?}", s.errors);
+    assert!(
+        s.warnings.iter().any(|w| w.starts_with("vex.md:3: ")),
+        "doc warnings are collected: {:?}",
+        s.warnings
+    );
+}
+
+#[test]
+fn a_doc_that_is_not_utf8_is_an_error() {
+    let (_tmp, dir) = scenario_dir("s");
+    write(&dir, "story.md", "ok");
+    fs::write(dir.join("bad.md"), [0xff, 0xfe, 0x00]).unwrap();
+
+    let s = Scenario::discover(&dir).unwrap();
+
+    assert_eq!(s.errors.len(), 1, "{:?}", s.errors);
+    assert!(
+        s.errors[0].contains("bad.md") && s.errors[0].contains("UTF-8"),
+        "{:?}",
+        s.errors
+    );
 }

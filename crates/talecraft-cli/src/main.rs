@@ -42,7 +42,11 @@ fn check(path: PathBuf) -> ExitCode {
     match Scenario::discover(&path) {
         Ok(scenario) => {
             print!("{}", report(&scenario));
-            ExitCode::SUCCESS
+            if scenario.errors.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         Err(e) => {
             eprintln!("error: {e}");
@@ -80,7 +84,26 @@ fn report(s: &Scenario) -> String {
             let _ = writeln!(out, "    {item}");
         }
     };
-    section("docs", s.docs.clone());
+    section(
+        "docs",
+        s.docs
+            .iter()
+            .map(|d| {
+                let guessed = if d.kind_guessed { " (guessed)" } else { "" };
+                let mut line = format!("{}  {}{guessed}  \"{}\"", d.path, d.kind, d.title);
+                if d.load != talecraft_core::doc::Load::Auto {
+                    let _ = write!(line, "  load: {}", d.load);
+                }
+                if !d.keys.is_empty() {
+                    let _ = write!(line, "  keys: {}", d.keys.join(", "));
+                }
+                if d.data.is_some() {
+                    line.push_str("  +data");
+                }
+                line
+            })
+            .collect(),
+    );
     section("scripts", s.scripts.clone());
     section("walkthroughs", s.walkthroughs.clone());
     section(
@@ -93,6 +116,18 @@ fn report(s: &Scenario) -> String {
 
     for warning in &s.warnings {
         let _ = writeln!(out, "warning: {warning}");
+    }
+    for error in &s.errors {
+        let _ = writeln!(out, "error: {error}");
+    }
+    if !s.errors.is_empty() {
+        let n = s.errors.len();
+        let _ = writeln!(
+            out,
+            "FAILED: {n} error{}, the scenario is not playable until fixed",
+            if n == 1 { "" } else { "s" }
+        );
+        return out;
     }
     let _ = writeln!(
         out,
