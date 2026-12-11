@@ -109,8 +109,9 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
   diff.
 
 **Many minds, many players**
-- **Multiple agents**: a narrator, NPCs with their own memory and secrets, a referee, a
-  director that paces the plot, and an artist.
+- **One agent, like Claude Code**: a main agent runs the game with tools and plays every
+  NPC itself. Specify sub-agents only when you want them: an NPC with real secrets, a
+  different model for one character, a director that paces the plot, an artist.
 - **Play with friends** from the TUI or Godot. Either everyone shares one table, or each
   player lives their own story in a shared world.
 - Safety tools from tabletop play: **lines & veils** and the **X-card**.
