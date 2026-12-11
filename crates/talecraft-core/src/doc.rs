@@ -118,14 +118,18 @@ impl fmt::Display for Load {
     }
 }
 
-/// Extra frontmatter fields allowed in `kind: agent` docs (SPEC §10.2).
+/// Extra frontmatter fields allowed in `kind: agent` docs (SPEC §10.5). Same shape as
+/// a Claude Code subagent file.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentFields {
     /// Agent name (defaults to the file stem later, in the agents milestone).
     pub name: Option<String>,
+    /// When the main agent should use this sub-agent.
+    pub description: Option<String>,
     /// Provider profile from the user's config.
     pub profile: Option<String>,
-    /// How the agent speaks: `dialogue`, `narration`, `aside` or `silent`.
+    /// `via_main` (results go back to the main agent; the default) or `direct` (its
+    /// lines appear in the transcript under its name).
     pub speaks: Option<String>,
     /// Tool allowlist.
     pub tools: Vec<String>,
@@ -194,13 +198,14 @@ struct RawFrontmatter {
     data: Option<serde_json::Value>,
     // Agent-only fields; rejected on other kinds after parsing.
     name: Option<String>,
+    description: Option<String>,
     profile: Option<String>,
     speaks: Option<String>,
     tools: Option<Vec<String>>,
     sees: Option<Vec<String>>,
 }
 
-const AGENT_ONLY_FIELDS: [&str; 5] = ["name", "profile", "speaks", "tools", "sees"];
+const AGENT_ONLY_FIELDS: [&str; 6] = ["name", "description", "profile", "speaks", "tools", "sees"];
 
 impl Doc {
     /// Parses a doc. `path` is relative to the scenario root and is used for kind
@@ -255,6 +260,7 @@ impl Doc {
         if kind != DocKind::Agent {
             let present = [
                 raw.name.is_some(),
+                raw.description.is_some(),
                 raw.profile.is_some(),
                 raw.speaks.is_some(),
                 raw.tools.is_some(),
@@ -314,6 +320,7 @@ impl Doc {
 
         let agent = (kind == DocKind::Agent).then(|| AgentFields {
             name: raw.name,
+            description: raw.description,
             profile: raw.profile,
             speaks: raw.speaks,
             tools: raw.tools.unwrap_or_default(),
