@@ -18,6 +18,12 @@ talecraft-mcp = { path = "crates/talecraft-mcp", version = "0.0.1" }
 talecraft-tui = { path = "crates/talecraft-tui", version = "0.0.1" }
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
+ignore = "0.4"
+mime_guess = "2"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+toml = "1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

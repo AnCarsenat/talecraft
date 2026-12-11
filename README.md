@@ -136,7 +136,7 @@ client will ship as a separate download.
 
 ### From source
 
-The CLI builds today, but it doesn't do much yet: see [Status](#status).
+The CLI builds today. So far it can validate scenarios (`talecraft check`): see [Status](#status).
 
 You need [Rust](https://rustup.rs) (stable) and a C compiler.
 
@@ -168,7 +168,7 @@ On first launch, Talecraft detects local servers and walks you through it. 🚧
 ## Play
 
 ```sh
-talecraft check scenarios/01-lamp-and-key   # 🚧 validate a scenario: docs, scripts, assets
+talecraft check path/to/scenario            # validate a scenario: docs, scripts, assets
 talecraft                                   # 🚧 open the main menu (TUI)
 talecraft play scenarios/01-lamp-and-key    # 🚧 jump straight into a scenario
 ```
