@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 ignore.workspace = true
+include_dir.workspace = true
 mime_guess.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true

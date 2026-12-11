@@ -12,6 +12,7 @@ use talecraft_ai::agent::Narrator;
 use talecraft_ai::config::Config;
 use talecraft_ai::provider::Provider;
 use talecraft_core::game::{Game, Reply};
+use talecraft_core::library::{Library, Source, data_dir, short_name};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run as run_walkthrough};
@@ -30,13 +31,13 @@ enum Command {
     /// Check a scenario folder: list its docs, scripts, walkthroughs and assets, and
     /// report problems. Exits 1 if the scenario cannot be loaded.
     Check {
-        /// The scenario folder.
+        /// A scenario name from `talecraft list`, or a folder.
         path: PathBuf,
     },
     /// Play a scenario in this terminal. The narrator uses the text profile from the
     /// config (see the README); without one, only `/commands` work.
     Play {
-        /// The scenario folder.
+        /// A scenario name from `talecraft list` (e.g. `lamp-and-key`), or a folder.
         path: PathBuf,
         /// The text profile to use (default: the config's default profile).
         #[arg(long)]
@@ -52,6 +53,9 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
+    /// List the scenarios in the library: the bundled examples and your own
+    /// (in ~/.local/share/talecraft/scenarios).
+    List,
     /// Run the walkthrough tests (`*.walk`) of a scenario, or of every scenario in a
     /// folder. Exits 1 if any fails.
     Test {
@@ -72,6 +76,7 @@ fn main() -> ExitCode {
             plain,
         }) => play(path, profile, config, show_tools, plain),
         Some(Command::Test { path }) => test(path),
+        Some(Command::List) => list(),
         None => {
             println!("talecraft {}", env!("CARGO_PKG_VERSION"));
             println!("Try `talecraft play <scenario>`, `talecraft check <scenario>`,");
@@ -81,9 +86,67 @@ fn main() -> ExitCode {
     }
 }
 
+/// Turns a command-line scenario argument into a folder: an existing path as given,
+/// otherwise a name looked up in the library (so it works from any folder).
+fn resolve(arg: &Path) -> Result<PathBuf, String> {
+    // Anything that looks like a path is one: names never contain a separator.
+    let text = arg.to_string_lossy();
+    if arg.exists()
+        || text.contains(std::path::MAIN_SEPARATOR)
+        || text.contains('/')
+        || text.starts_with('.')
+    {
+        return Ok(arg.to_path_buf());
+    }
+    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
+    let library = Library::open(&data)?;
+    library.find(&arg.to_string_lossy()).map(|entry| entry.path)
+}
+
+fn list() -> ExitCode {
+    let Some(data) = data_dir() else {
+        eprintln!("error: no data folder (HOME is not set)");
+        return ExitCode::FAILURE;
+    };
+    let library = match Library::open(&data) {
+        Ok(library) => library,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for entry in library.entries() {
+        let source = match entry.source {
+            Source::Mine => "yours",
+            Source::Example => "example",
+        };
+        let mut line = format!(
+            "{:<22} {:<30} {source}",
+            short_name(&entry.name),
+            entry.title
+        );
+        if let Some(length) = &entry.length {
+            line.push_str(&format!(" · {length}"));
+        }
+        if let Some(problem) = &entry.problem {
+            line.push_str(&format!("  (problem: {problem})"));
+        }
+        println!("{line}");
+        if let Some(summary) = &entry.summary {
+            println!("{:<22} {summary}", "");
+        }
+    }
+    println!(
+        "\nPlay one with `talecraft play <name>`. Your own scenarios go in {}",
+        data.join("scenarios").display()
+    );
+    ExitCode::SUCCESS
+}
+
 /// Loads a scenario and its starting state, or explains why it can't be played.
 fn load(path: &Path) -> Result<(Scenario, State), Vec<String>> {
-    let scenario = Scenario::discover(path).map_err(|e| vec![e.to_string()])?;
+    let path = resolve(path).map_err(|e| vec![e])?;
+    let scenario = Scenario::discover(&path).map_err(|e| vec![e.to_string()])?;
     if !scenario.errors.is_empty() {
         return Err(scenario.errors.clone());
     }
@@ -351,6 +414,13 @@ fn test(path: PathBuf) -> ExitCode {
 }
 
 fn check(path: PathBuf) -> ExitCode {
+    let path = match resolve(&path) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     match Scenario::discover(&path) {
         Ok(scenario) => {
             let mut errors = scenario.errors.clone();
