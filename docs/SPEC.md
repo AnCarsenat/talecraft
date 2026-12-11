@@ -239,6 +239,16 @@ Rules:
   players, except in `context` or `debug` mode.
 - **`data:`** gives the engine structured facts. This is how a doc-only scenario still
   gets a real map and inventory.
+- **`keys:` alone implies `load: keys`**, and **`when:` alone implies `load: when`**.
+  `load: keys` without keys, or `load: when` without a condition, is an error. Keys or a
+  condition next to a different explicit `load` produce a warning.
+- **Frontmatter is strict:** an unknown field is an error that names the file, line and
+  column, so typos never pass silently. The agent fields (`name`, `profile`, `speaks`,
+  `tools`, `sees`) are only allowed in agent docs.
+- **The title** is the doc's first `# heading`, or else its file name.
+- A doc with an error is reported, and the rest of the scenario still loads, so
+  `talecraft check` shows every problem at once. A scenario with errors is not
+  playable.
 
 ### 5.2 Scripts
 
