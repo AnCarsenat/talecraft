@@ -1,7 +1,9 @@
 //! Text providers. Every supported server speaks the OpenAI chat format, so one client
 //! covers local servers and hosted APIs alike; the mock is for tests.
 
+use crate::anthropic::AnthropicClient;
 use crate::chat::{ChatRequest, ChatResponse};
+use crate::config::Kind;
 use crate::config::{Config, Profile};
 use crate::mock::MockProvider;
 use crate::openai::OpenAiCompat;
@@ -12,6 +14,8 @@ pub enum Provider {
     /// An OpenAI-compatible server (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI,
     /// OpenRouter, ...).
     OpenAi(OpenAiCompat),
+    /// Anthropic's Messages API.
+    Anthropic(AnthropicClient),
     /// Scripted replies, for tests.
     Mock(MockProvider),
 }
@@ -38,6 +42,14 @@ pub enum ProviderError {
         body: String,
         /// A hint, e.g. which variable holds the key.
         hint: String,
+    },
+    /// The model declined to continue (a safety classifier stopped it).
+    #[error(
+        "the model declined to continue this scene ({category}). Try steering the story elsewhere with @, or /undo."
+    )]
+    Refused {
+        /// The refusal category reported by the API, or `unspecified`.
+        category: String,
     },
     /// The reply was not in the expected format.
     #[error("unexpected reply from {url}: {detail}")]
@@ -76,6 +88,9 @@ impl Provider {
                 profile.spec.provider.as_str()
             ));
         }
+        if profile.spec.provider == Kind::Anthropic {
+            return AnthropicClient::new(profile, &env).map(Provider::Anthropic);
+        }
         let key = match profile.api_key_env() {
             None => None,
             Some(var) => match env(var) {
@@ -96,6 +111,7 @@ impl Provider {
     pub async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
         match self {
             Provider::OpenAi(client) => client.chat(request).await,
+            Provider::Anthropic(client) => client.chat(request).await,
             Provider::Mock(mock) => Ok(mock.chat(request)),
         }
     }
@@ -104,6 +120,7 @@ impl Provider {
     pub fn label(&self) -> String {
         match self {
             Provider::OpenAi(client) => client.label(),
+            Provider::Anthropic(client) => client.label(),
             Provider::Mock(_) => "mock".to_owned(),
         }
     }

@@ -188,7 +188,8 @@ Talecraft works with whatever you have:
 | You have | Do this |
 |---|---|
 | A decent GPU, want free and offline | Install [Ollama](https://ollama.com), then `ollama pull qwen3:14b` (or any model that fits your hardware) |
-| An API key | `export ANTHROPIC_API_KEY=...` (or `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) |
+| A Claude account | `ant auth login`, then `export ANTHROPIC_AUTH_TOKEN=$(ant auth print-credentials --access-token)`; or an API key: `export ANTHROPIC_API_KEY=...` |
+| Another API key | `export OPENAI_API_KEY=...` or `OPENROUTER_API_KEY=...` |
 | Nothing yet | 🚧 Play the demo without AI: the parser and scripts still run |
 
 On first launch, Talecraft detects local servers and walks you through it. 🚧
@@ -294,10 +295,15 @@ model = "qwen3:14b"
 provider = "openrouter"         # also: openai, or openai_compat with base_url = "..."
 model = "some/model"            # key from OPENROUTER_API_KEY (api_key_env to change it)
 
+[text.claude]
+provider = "anthropic"          # Anthropic's native Messages API
+model = "claude-opus-5-5"
+effort = "medium"               # low | medium | high | xhigh | max
+# Credentials: ANTHROPIC_API_KEY (from the Claude Console), or
+# ANTHROPIC_AUTH_TOKEN, e.g. from `ant auth print-credentials --access-token`.
+
 [text.demo]
 provider = "mock"               # no model: a stand-in narrator, to try things out
-
-# 🚧 provider = "anthropic" (native API) is next
 
 [image.default]
 provider = "comfyui"            # optional
