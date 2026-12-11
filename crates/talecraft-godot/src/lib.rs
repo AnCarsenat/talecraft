@@ -1,4 +1,57 @@
-//! Talecraft Godot 4 frontend as a GDExtension (gdext). Renders protocol state only.
-//!
-//! See `docs/SPEC.md` for the design. This crate is a placeholder until its
-//! milestone in `TODO.md`.
+//! Talecraft Godot 4 frontend as a GDExtension (gdext). It links the Rust core into
+//! Godot; GDScript only lays out nodes and forwards input (SPEC §19).
+
+use godot::prelude::*;
+
+/// The extension entry point. The `allow` is scoped to this module: gdext requires an
+/// `unsafe impl` here, and the workspace otherwise denies unsafe code.
+#[allow(unsafe_code)]
+mod entry {
+    use godot::prelude::*;
+
+    /// Registers the extension's classes with Godot.
+    struct TalecraftExtension;
+
+    // SAFETY: gdext requires this `unsafe impl` as the GDExtension entry point. It only
+    // registers the classes of this crate; it does not touch raw pointers itself.
+    #[gdextension]
+    unsafe impl ExtensionLibrary for TalecraftExtension {}
+}
+
+/// The Rust core, as seen from GDScript: `TalecraftCore.new()`.
+#[derive(GodotClass)]
+#[class(init, base = RefCounted)]
+pub struct TalecraftCore {
+    base: Base<RefCounted>,
+}
+
+#[godot_api]
+impl TalecraftCore {
+    /// The core engine's version.
+    #[func]
+    fn version(&self) -> GString {
+        talecraft_core::VERSION.into()
+    }
+
+    /// Handles one line from the input line and returns the reply to show. An empty
+    /// reply to `/quit` tells the client to quit.
+    ///
+    /// Placeholder until the core's input handling lands (TODO M1/M2): everything goes
+    /// through the core, so the client never interprets input itself.
+    #[func]
+    fn submit(&self, text: GString) -> GString {
+        let text = text.to_string();
+        match text.trim() {
+            "/quit" => GString::new(),
+            "" => GString::new(),
+            _ => GString::from(
+                format!(
+                    "Talecraft {}: the game is not playable yet. This build shows the Godot \
+                     client running the Rust core. Type /quit to exit.",
+                    talecraft_core::VERSION
+                )
+                .as_str(),
+            ),
+        }
+    }
+}

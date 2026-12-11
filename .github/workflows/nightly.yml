@@ -1,11 +1,12 @@
 name: nightly
 
-# Builds main every night on Linux, macOS and Windows, runs the tests on each, and
-# publishes the binaries as a rolling `nightly` pre-release:
+# Builds main every night on Linux, macOS and Windows, runs the tests on each, builds
+# the Godot client as an AppImage, and publishes everything as a rolling `nightly`
+# pre-release:
 #   https://github.com/AnCarsenat/talecraft/releases/tag/nightly
 #
-# Pull requests that change this file run the build matrix too (without publishing),
-# so the workflow is tested before it lands on main.
+# Pull requests that change this file or the packaging run the builds too (without
+# publishing), so they are tested before they land on main.
 
 on:
   schedule:
@@ -14,6 +15,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/nightly.yml
+      - packaging/**
+      - scripts/build-appimage.sh
+      - godot/**
 
 permissions:
   contents: read
@@ -96,8 +100,59 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  appimage:
+    name: build (AppImage, Godot client)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: "4.7.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: appimage
+
+      - name: Cache Godot export templates
+        id: templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates
+          key: godot-export-templates-${{ env.GODOT_VERSION }}
+
+      - name: Install Godot (and its export templates on a cache miss)
+        env:
+          TEMPLATES_CACHED: ${{ steps.templates.outputs.cache-hit }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq desktop-file-utils
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          curl -sSfL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          if [[ "$TEMPLATES_CACHED" != "true" ]]; then
+            curl -sSfL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+            unzip -q /tmp/templates.tpz -d /tmp/templates
+            dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+            mkdir -p "$dir" && mv /tmp/templates/templates/* "$dir/"
+          fi
+
+      - name: Build the AppImage
+        run: scripts/build-appimage.sh --fetch-appimagetool
+
+      - name: Name it for the nightly
+        run: mv dist/Talecraft-*-x86_64.AppImage dist/Talecraft-nightly-x86_64.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/Talecraft-nightly-x86_64.AppImage
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, appimage]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -123,7 +178,8 @@ jobs:
           notes="Automated build of \`main\` at ${GITHUB_SHA::7} on $today.
 
           **Pre-alpha:** expect breakage. Check downloads against \`SHA256SUMS.txt\`.
-          Linux x86_64 and Windows x86_64 builds are \`talecraft-nightly-<target>\` archives; macOS builds are for Apple Silicon."
+          - \`Talecraft-nightly-x86_64.AppImage\`: the Godot client for Linux. Make it executable and run it; it adds itself to your start menu (\`--remove-desktop-integration\` undoes that).
+          - \`talecraft-nightly-<target>\` archives: the \`talecraft\` command-line tool for Linux x86_64, macOS (Apple Silicon) and Windows x86_64."
           git tag -f nightly "$GITHUB_SHA"
           git push -f origin refs/tags/nightly
           if gh release view nightly > /dev/null 2>&1; then

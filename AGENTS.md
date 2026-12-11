@@ -71,14 +71,14 @@ Run in order. Stop at the first failure.
 
 | # | Stage | Command (planned) | Catches |
 |---|---|---|---|
-| 1 | Format | `cargo fmt --all --check` · `gdformat --check godot/` | Style drift |
-| 2 | Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` · `gdlint godot/` | Bugs, smells |
+| 1 | Format | `cargo fmt --all --check` | Style drift |
+| 2 | Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` | Bugs, smells |
 | 3 | Build | `cargo build --workspace --all-targets --locked` | Compile errors, GDExtension build |
-| 4 | Tests | `cargo test --workspace --locked` (unit, integration, doc and snapshot tests, with `INSTA_UPDATE=no`) | Logic bugs |
+| 4 | Tests | `cargo test --workspace --locked` (unit, integration, doc and snapshot tests, with `INSTA_UPDATE=no`) · `packaging/appimage/test-apprun.sh` | Logic bugs, broken start menu integration |
 | 5 | Protocol | `talecraft schema --check protocol/schema.json` (the generated schema is up to date) | Frontend/core drift |
 | 6 | Scenario walkthroughs | `talecraft test scenarios` (`*.walk` files, mock provider) | Puzzles and mechanics regress |
 | 7 | TUI snapshots | No unreviewed `*.snap.new` / `*.pending-snap` files (the tests run in stage 4) | Blindly accepted layout changes |
-| 8 | Godot headless | `godot --headless --path godot -s tests/run.gd` | Godot client breakage |
+| 8 | Godot headless | Every `*.gd` through `godot --check-only` (parse and type errors), then `godot --headless --path godot -s tests/run.gd` | Godot client breakage |
 | 9 | Supply chain | `cargo deny check` | Bad licenses, vulnerable crates |
 | 10 | Secrets scan | `gitleaks git` (history) + `gitleaks dir` (working tree, minus ignored files) | Leaked keys |
 
@@ -88,7 +88,8 @@ required before you mark a PR ready. `--list` lists the stages.
 A stage is **n/a** only when what it checks does not exist yet (no `godot/` project, no
 `*.walk` files). A **missing tool is a failure**, with an install hint. Tools needed
 locally: Rust stable (with rustfmt and clippy), `cargo-deny`, `gitleaks`, and, once
-`godot/` exists, Godot 4 and `gdtoolkit`. CI (`.github/workflows/gauntlet.yml`) runs the
+`godot/` exists, Godot 4.7+ and `desktop-file-validate` (desktop-file-utils). GDScript
+is checked with Godot's own parser, so no extra Python tools are needed. CI (`.github/workflows/gauntlet.yml`) runs the
 same script.
 
 ### 3.2 The loop

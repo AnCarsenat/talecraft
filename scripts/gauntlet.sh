@@ -39,25 +39,16 @@ find_gitleaks() {
   fi
 }
 
-stage_fmt() {
-  cargo fmt --all --check
-  if [[ -f godot/project.godot ]]; then
-    need gdformat "pipx install gdtoolkit==4.*"
-    gdformat --check godot/
-  fi
-}
+stage_fmt() { cargo fmt --all --check; }
 
-stage_clippy() {
-  cargo clippy --workspace --all-targets --locked -- -D warnings
-  if [[ -f godot/project.godot ]]; then
-    need gdlint "pipx install gdtoolkit==4.*"
-    gdlint godot/
-  fi
-}
+stage_clippy() { cargo clippy --workspace --all-targets --locked -- -D warnings; }
 
 stage_build() { cargo build --workspace --all-targets --locked; }
 
-stage_test() { cargo test --workspace --locked; }
+stage_test() {
+  cargo test --workspace --locked
+  packaging/appimage/test-apprun.sh
+}
 
 stage_protocol() {
   [[ -f protocol/schema.json ]] || na "no protocol/schema.json yet (milestone M2)"
@@ -84,7 +75,18 @@ stage_snapshots() {
 
 stage_godot() {
   [[ -f godot/project.godot ]] || na "no godot/ project yet (milestone M5)"
-  need godot "https://godotengine.org/download"
+  need godot "Godot 4.7+, https://godotengine.org/download"
+  # The extension built in stage 3, and the extension list Godot reads at startup
+  # (normally written by the editor; writing it avoids running the editor at all).
+  mkdir -p godot/bin godot/.godot
+  cp target/debug/libtalecraft_godot.so godot/bin/
+  echo "res://talecraft.gdextension" > godot/.godot/extension_list.cfg
+  # GDScript parse and type check with Godot's own parser (no extra tools needed).
+  local script
+  while IFS= read -r script; do
+    godot --headless --path godot --check-only -s "res://${script#godot/}" > /dev/null 2>&1 \
+      || { echo "GDScript errors in $script:"; godot --headless --path godot --check-only -s "res://${script#godot/}" 2>&1 | grep -i error; return 1; }
+  done < <(find godot -name '*.gd' -not -path 'godot/.godot/*' | sort)
   godot --headless --path godot -s tests/run.gd
 }
 

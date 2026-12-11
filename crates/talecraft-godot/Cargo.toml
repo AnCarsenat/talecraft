@@ -7,5 +7,12 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+godot.workspace = true
+talecraft-core.workspace = true
+
 [lints]
 workspace = true
