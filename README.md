@@ -197,14 +197,15 @@ On first launch, Talecraft detects local servers and walks you through it. 🚧
 ## Play
 
 ```sh
+talecraft                                   # the main menu: New game → pick a scenario → play
 talecraft list                              # the scenarios you have: bundled examples and your own
 talecraft play lamp-and-key                 # by name, from any folder; full-screen terminal UI
 talecraft play ./my-world                   # or by folder
+talecraft play                              # no name: pick one in the library
 talecraft play --plain lamp-and-key         # plain line mode (automatic when piped)
 talecraft play --show-tools lamp-and-key   # also show the narrator's ⚙ tool calls
 talecraft check path/to/scenario            # validate a scenario: docs, scripts, assets
 talecraft test scenarios                    # run the walkthrough tests of every example
-talecraft                                   # 🚧 open the main menu (TUI)
 ```
 
 In the game:

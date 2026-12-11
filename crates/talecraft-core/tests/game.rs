@@ -70,6 +70,11 @@ fn commands_run_and_other_prefixes_go_to_the_agents() {
     assert_eq!(g.submit("ana", "# brb"), Reply::Chat("brb".into()));
     assert_eq!(g.submit("ana", "   "), Reply::Empty);
     assert_eq!(g.submit("ana", "/quit"), Reply::Quit);
+    assert_eq!(
+        g.submit("ana", "/menu"),
+        Reply::Quit,
+        "/menu leaves the game too"
+    );
 }
 
 #[test]

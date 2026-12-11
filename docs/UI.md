@@ -124,6 +124,11 @@ Shown only when no text provider is configured.
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
+Status: New game and Quit work. Load game, Join game, Create and Settings are listed
+and answer "coming soon" until their milestones land. Continue appears once saves exist.
+In a game started from the menu, `/menu` (or `/quit`) returns here, and Ctrl+C leaves
+Talecraft.
+
 | Item | Command | Does |
 |---|---|---|
 | **Continue** | `/continue` | Resumes the most recent autosave. Hidden if there is none. Shows the scenario and time. |

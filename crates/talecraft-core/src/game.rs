@@ -40,11 +40,12 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 5] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 6] = [
     ("undo", "undo", "Take back the last turn."),
     ("rewind", "rewind <n>", "Take back the last n turns."),
     ("again", "again", "Repeat the last command."),
     ("help", "help", "Show the commands."),
+    ("menu", "menu", "Leave the game, back to the main menu."),
     ("quit", "quit", "Leave the game."),
 ];
 
@@ -72,11 +73,12 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 5] = [
+const GAME_COMMANDS: [(&str, &str); 6] = [
     ("/undo", "Take back the last turn."),
     ("/rewind <n>", "Take back the last n turns."),
     ("/again (/g)", "Repeat the last command."),
     ("/help", "Show this list."),
+    ("/menu", "Leave the game, back to the main menu."),
     ("/quit", "Leave the game."),
 ];
 
@@ -165,7 +167,7 @@ impl Game {
     fn command(&mut self, player: &str, typed: &str, name: &str, args: &str) -> Reply {
         match name {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
-            "quit" => Reply::Quit,
+            "quit" | "menu" => Reply::Quit,
             "help" => Reply::Text(self.help()),
             "undo" => Reply::Text(match self.log.undo(&mut self.state) {
                 Ok(Some(input)) => format!("Undone: {input}"),
