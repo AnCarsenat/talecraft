@@ -131,7 +131,10 @@ impl Narrator {
             lore_text(&lore),
             turn_prompt(player, kind, &text, cheap, &situation)
         )));
-        let tools = tools(read_only);
+        let mut tools = tools(read_only);
+        if !read_only {
+            tools.extend(scenario_tools(game));
+        }
 
         let mut changes: Vec<Change> = Vec::new();
         let mut tool_lines = Vec::new();
@@ -300,6 +303,9 @@ Scenario:\n{scenario}",
         lines.push(format!(
             "[tools] {}",
             tools(false)
+                .into_iter()
+                .chain(scenario_tools(game))
+                .collect::<Vec<_>>()
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>()
@@ -400,6 +406,18 @@ fn lore_text(lore: &[&Doc]) -> String {
     }
     text.push('\n');
     text
+}
+
+/// The tools the scenario adds (e.g. `tc.tool` in scripts).
+fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
+    game.tools()
+        .into_iter()
+        .map(|t| ToolSpec {
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters,
+        })
+        .collect()
 }
 
 fn tools(read_only: bool) -> Vec<ToolSpec> {
@@ -605,6 +623,20 @@ fn run_tool(
             },
             None => "error: invalid arguments, expected {\"path\": \"history.md\"}".to_owned(),
         },
+        other if !read_only && game.tools().iter().any(|t| t.name == other) => {
+            let args = args.unwrap_or_else(|| json!({}));
+            match game.tool_call(player, other, &args) {
+                Ok((text, made)) => {
+                    changes.extend(made);
+                    lines.push(format!("⚙ {other} → {text}"));
+                    text
+                }
+                Err(e) => {
+                    lines.push(format!("⚙ {other} ✗ {e}"));
+                    format!("error: {e}")
+                }
+            }
+        }
         other => format!("error: unknown tool `{other}`"),
     }
 }
