@@ -234,17 +234,7 @@ fn play(
             app.push(EntryKind::System, &intro);
         }
         app.set_panels(session.game.panels(PLAYER));
-        let result = talecraft_tui::run(app, |app, line| {
-            app.push(EntryKind::Player, &line);
-            let Some(entries) = session.handle(&line) else {
-                return false;
-            };
-            for (kind, text) in entries {
-                app.push(kind, &text);
-            }
-            app.set_panels(session.game.panels(PLAYER));
-            true
-        });
+        let result = talecraft_tui::run(app, &mut session);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
             return ExitCode::FAILURE;
@@ -276,6 +266,24 @@ fn play(
         }
     }
     ExitCode::SUCCESS
+}
+
+impl talecraft_tui::Driver for Session<'_> {
+    fn submit(&mut self, app: &mut App, line: String) -> bool {
+        app.push(EntryKind::Player, &line);
+        let Some(entries) = self.handle(&line) else {
+            return false;
+        };
+        for (kind, text) in entries {
+            app.push(kind, &text);
+        }
+        app.set_panels(self.game.panels(PLAYER));
+        true
+    }
+
+    fn complete(&mut self, input: &str) -> Vec<talecraft_core::game::Completion> {
+        self.game.complete(PLAYER, input)
+    }
 }
 
 /// One player's game, narrator and settings, shared by the TUI and line mode.

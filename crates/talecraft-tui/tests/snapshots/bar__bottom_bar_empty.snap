@@ -1,0 +1,20 @@
+---
+source: crates/talecraft-tui/tests/bar.rs
+expression: "draw(&app, 80, 16)"
+---
+"─ The Lamp and the Key ─────────────────────────────────────────────────── play "
+" Cave mouth                                                                     "
+" A cold wind blows from the dark.                                               "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"╭──────────────────────────────────────────────────────────────────────────────╮"
+"│ >                                                                            │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+"  say or do something · / command · @ narrator · ? ask       ollama · qwen3:14b "
