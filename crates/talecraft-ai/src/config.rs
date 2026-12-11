@@ -70,6 +70,8 @@ pub enum Kind {
     Openrouter,
     /// Any other OpenAI-compatible server (`base_url` required).
     OpenaiCompat,
+    /// No model: a mock narrator that answers `(mock narrator)`. For tests and demos.
+    Mock,
 }
 
 impl Kind {
@@ -83,6 +85,7 @@ impl Kind {
             Kind::Openai => Some("https://api.openai.com/v1"),
             Kind::Openrouter => Some("https://openrouter.ai/api/v1"),
             Kind::OpenaiCompat => None,
+            Kind::Mock => Some("mock://"),
         }
     }
 
@@ -105,6 +108,7 @@ impl Kind {
             Kind::Openai => "openai",
             Kind::Openrouter => "openrouter",
             Kind::OpenaiCompat => "openai_compat",
+            Kind::Mock => "mock",
         }
     }
 }

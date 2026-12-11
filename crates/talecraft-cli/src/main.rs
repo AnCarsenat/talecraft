@@ -8,6 +8,9 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use serde_json::Value;
+use talecraft_ai::agent::Narrator;
+use talecraft_ai::config::Config;
+use talecraft_ai::provider::Provider;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
@@ -29,11 +32,20 @@ enum Command {
         /// The scenario folder.
         path: PathBuf,
     },
-    /// Play a scenario in this terminal. Until the AI narrator lands (milestone M3),
-    /// only `/commands` do something; `/help` lists them.
+    /// Play a scenario in this terminal. The narrator uses the text profile from the
+    /// config (see the README); without one, only `/commands` work.
     Play {
         /// The scenario folder.
         path: PathBuf,
+        /// The text profile to use (default: the config's default profile).
+        #[arg(long)]
+        profile: Option<String>,
+        /// The config file (default: ~/.config/talecraft/config.toml).
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Show the narrator's tool calls (⚙ lines), like Claude Code shows its tool use.
+        #[arg(long)]
+        show_tools: bool,
     },
     /// Run the walkthrough tests (`*.walk`) of a scenario, or of every scenario in a
     /// folder. Exits 1 if any fails.
@@ -47,7 +59,12 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Check { path }) => check(path),
-        Some(Command::Play { path }) => play(path),
+        Some(Command::Play {
+            path,
+            profile,
+            config,
+            show_tools,
+        }) => play(path, profile, config, show_tools),
         Some(Command::Test { path }) => test(path),
         None => {
             println!("talecraft {}", env!("CARGO_PKG_VERSION"));
@@ -69,7 +86,32 @@ fn load(path: &Path) -> Result<(Scenario, State), Vec<String>> {
     Ok((scenario, state))
 }
 
-fn play(path: PathBuf) -> ExitCode {
+/// The narrator for `play`, or why there is none (printed once, then commands only).
+fn narrator_for(
+    scenario: &Scenario,
+    profile: Option<&str>,
+    config: Option<PathBuf>,
+) -> Result<Narrator, String> {
+    let path = config
+        .or_else(Config::default_path)
+        .ok_or("no config location (HOME is not set)")?;
+    let config = Config::load(&path)?;
+    if config.text.is_empty() && profile.is_none() {
+        return Err(format!(
+            "no narrator configured: add a [text.<name>] profile to {} (see the README)",
+            path.display()
+        ));
+    }
+    let provider = Provider::from_config(&config, profile, |var| std::env::var(var).ok())?;
+    Ok(Narrator::new(provider, &scenario.title(), &scenario.docs))
+}
+
+fn play(
+    path: PathBuf,
+    profile: Option<String>,
+    config: Option<PathBuf>,
+    show_tools: bool,
+) -> ExitCode {
     let (scenario, state) = match load(&path) {
         Ok(loaded) => loaded,
         Err(errors) => {
@@ -77,6 +119,23 @@ fn play(path: PathBuf) -> ExitCode {
                 eprintln!("error: {e}");
             }
             eprintln!("Run `talecraft check {}` for details.", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut narrator = match narrator_for(&scenario, profile.as_deref(), config) {
+        Ok(narrator) => {
+            println!("(narrator: {})", narrator.label());
+            Some(narrator)
+        }
+        Err(why) => {
+            println!("({why}. Until then, /commands work; /help lists them.)");
+            None
+        }
+    };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("error: could not start the async runtime: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -109,9 +168,24 @@ fn play(path: PathBuf) -> ExitCode {
             Reply::Empty => continue,
             Reply::Text(text) | Reply::Ask(text) => println!("{text}\n"),
             Reply::Chat(text) => println!("(table chat) {text}\n"),
-            Reply::NeedsAgent(_) => println!(
-                "(No narrator yet: the AI arrives in milestone M3. Use /commands for now; /help lists them.)\n"
-            ),
+            Reply::NeedsAgent(input) => match narrator.as_mut() {
+                None => {
+                    println!("(No narrator configured: only /commands work. /help lists them.)\n")
+                }
+                Some(narrator) => {
+                    match runtime.block_on(narrator.turn(&mut game, PLAYER, &input)) {
+                        Ok(turn) => {
+                            if show_tools {
+                                for line in &turn.tool_lines {
+                                    println!("{line}");
+                                }
+                            }
+                            println!("{}\n", turn.narration);
+                        }
+                        Err(e) => println!("(narrator error: {e})\n"),
+                    }
+                }
+            },
             Reply::Quit => break,
         }
     }

@@ -66,6 +66,9 @@ impl Provider {
         profile: &Profile,
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<Provider, String> {
+        if profile.spec.provider == crate::config::Kind::Mock {
+            return Ok(Provider::Mock(MockProvider::new(Vec::new())));
+        }
         if profile.base_url().is_empty() {
             return Err(format!(
                 "profile `{}`: provider `{}` needs a `base_url`",

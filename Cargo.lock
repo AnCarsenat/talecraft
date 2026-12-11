@@ -1704,6 +1704,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "talecraft-core",
  "thiserror",
  "tokio",
  "toml",
@@ -1717,8 +1718,10 @@ dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "talecraft-ai",
  "talecraft-core",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
