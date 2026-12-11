@@ -1,4 +1,8 @@
-//! Talecraft AI layer: providers, agents, context builder and tool registry.
-//!
-//! See `docs/SPEC.md` for the design. This crate is a placeholder until its
-//! milestone in `TODO.md`.
+//! Talecraft AI layer: providers (local and API), and later the agent loop, context
+//! builder and tool registry. See `docs/SPEC.md` §10, §14, §15.
+
+pub mod chat;
+pub mod config;
+pub mod mock;
+mod openai;
+pub mod provider;
