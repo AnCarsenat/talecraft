@@ -15,6 +15,7 @@ use talecraft_core::game::{Game, Reply};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run as run_walkthrough};
+use talecraft_tui::{App, EntryKind};
 
 /// Talecraft: AI-narrated text adventures where the story is free and the rules are real.
 #[derive(Debug, Parser)]
@@ -46,6 +47,10 @@ enum Command {
         /// Show the narrator's tool calls (⚙ lines), like Claude Code shows its tool use.
         #[arg(long)]
         show_tools: bool,
+        /// Plain line mode instead of the full-screen terminal UI (automatic when input
+        /// or output is not a terminal).
+        #[arg(long)]
+        plain: bool,
     },
     /// Run the walkthrough tests (`*.walk`) of a scenario, or of every scenario in a
     /// folder. Exits 1 if any fails.
@@ -64,7 +69,8 @@ fn main() -> ExitCode {
             profile,
             config,
             show_tools,
-        }) => play(path, profile, config, show_tools),
+            plain,
+        }) => play(path, profile, config, show_tools, plain),
         Some(Command::Test { path }) => test(path),
         None => {
             println!("talecraft {}", env!("CARGO_PKG_VERSION"));
@@ -111,6 +117,7 @@ fn play(
     profile: Option<String>,
     config: Option<PathBuf>,
     show_tools: bool,
+    plain: bool,
 ) -> ExitCode {
     let (scenario, state) = match load(&path) {
         Ok(loaded) => loaded,
@@ -140,17 +147,51 @@ fn play(
         }
     };
     let mut game = Game::new(state);
-    match game.join(PLAYER) {
-        Ok(intro) => {
-            println!("{}\n", scenario.title());
-            if !intro.is_empty() {
-                println!("{intro}\n");
-            }
-        }
+    let intro = match game.join(PLAYER) {
+        Ok(intro) => intro,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
+    };
+    let mut session = Session {
+        game: &mut game,
+        narrator: narrator.as_mut(),
+        runtime: &runtime,
+        show_tools,
+    };
+
+    if !plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        let label = session
+            .narrator
+            .as_ref()
+            .map_or_else(|| "no narrator: /commands only".to_owned(), |n| n.label());
+        let mut app = App::new(&scenario.title(), &label);
+        if !intro.is_empty() {
+            app.push(EntryKind::System, &intro);
+        }
+        app.set_panels(session.game.panels(PLAYER));
+        let result = talecraft_tui::run(app, |app, line| {
+            app.push(EntryKind::Player, &line);
+            let Some(entries) = session.handle(&line) else {
+                return false;
+            };
+            for (kind, text) in entries {
+                app.push(kind, &text);
+            }
+            app.set_panels(session.game.panels(PLAYER));
+            true
+        });
+        if let Err(e) = result {
+            eprintln!("error: the terminal UI failed: {e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    println!("{}\n", scenario.title());
+    if !intro.is_empty() {
+        println!("{intro}\n");
     }
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -164,32 +205,55 @@ fn play(
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        match game.submit(PLAYER, &line) {
-            Reply::Empty => continue,
-            Reply::Text(text) | Reply::Ask(text) => println!("{text}\n"),
-            Reply::Chat(text) => println!("(table chat) {text}\n"),
-            Reply::NeedsAgent(input) => match narrator.as_mut() {
-                None => {
-                    println!("(No narrator configured: only /commands work. /help lists them.)\n")
-                }
-                Some(narrator) => {
-                    match runtime.block_on(narrator.turn(&mut game, PLAYER, &input)) {
-                        Ok(turn) => {
-                            if show_tools {
-                                for line in &turn.tool_lines {
-                                    println!("{line}");
-                                }
-                            }
-                            println!("{}\n", turn.narration);
-                        }
-                        Err(e) => println!("(narrator error: {e})\n"),
-                    }
-                }
-            },
-            Reply::Quit => break,
+        let Some(entries) = session.handle(&line) else {
+            break;
+        };
+        for (_, text) in entries {
+            println!("{text}\n");
         }
     }
     ExitCode::SUCCESS
+}
+
+/// One player's game, narrator and settings, shared by the TUI and line mode.
+struct Session<'a> {
+    game: &'a mut Game,
+    narrator: Option<&'a mut Narrator>,
+    runtime: &'a tokio::runtime::Runtime,
+    show_tools: bool,
+}
+
+impl Session<'_> {
+    /// Handles one typed line. `None` means quit; otherwise the entries to show.
+    fn handle(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
+        Some(match self.game.submit(PLAYER, line) {
+            Reply::Empty => Vec::new(),
+            Reply::Quit => return None,
+            Reply::Text(text) | Reply::Ask(text) => vec![(EntryKind::System, text)],
+            Reply::Chat(text) => vec![(EntryKind::System, format!("(table chat) {text}"))],
+            Reply::NeedsAgent(input) => match self.narrator.as_deref_mut() {
+                None => vec![(
+                    EntryKind::System,
+                    "(No narrator configured: only /commands work. /help lists them.)".to_owned(),
+                )],
+                Some(narrator) => match self
+                    .runtime
+                    .block_on(narrator.turn(self.game, PLAYER, &input))
+                {
+                    Ok(turn) => {
+                        let mut entries = Vec::new();
+                        if self.show_tools {
+                            entries
+                                .extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
+                        }
+                        entries.push((EntryKind::Narration, turn.narration));
+                        entries
+                    }
+                    Err(e) => vec![(EntryKind::System, format!("(narrator error: {e})"))],
+                },
+            },
+        })
+    }
 }
 
 /// A folder is a scenario when it directly holds a doc or a manifest.

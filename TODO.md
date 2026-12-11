@@ -69,7 +69,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: app shell, screen router, theme system (`dusk`, `parchment`, `terminal`, `high-contrast`)
 - [ ] feat: first-run screen (detect local providers, test connection, demo without AI)
 - [ ] feat: main menu, library, new game setup, load game, settings
-- [ ] feat: layout: transcript, panels, input, status bar
+- [x] feat: game screen: transcript (wrapped, scrollable), Location/Inventory panels from the core, input line with live prefix hint, status bar; `talecraft play` opens it in a terminal (`--plain` for line mode)
 - [ ] feat: streaming narration
 - [ ] feat: canvas: text + grid layers
 - [ ] feat: image layer via `ratatui-image` (kitty/sixel, then half-blocks, then alt text)
@@ -78,7 +78,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: responsive layout (tabs below 80 cols, overlays below 60)
 - [ ] feat: screen-reader mode (`--screen-reader`)
 - [ ] feat: context mode editor (`F2`), diff review dialog for author mode
-- [ ] test: `insta` snapshot tests (ratatui `TestBackend`) at 80×24 and 160×48
+- [x] test: `insta` snapshot tests (ratatui `TestBackend`) at 80×24, 160×48 and 60×20
 
 ## M5 — Godot client
 - [x] feat: `talecraft-godot` GDExtension (gdext) linking the core (`TalecraftCore`: version, input placeholder)

@@ -1,0 +1,24 @@
+---
+source: crates/talecraft-tui/tests/app.rs
+expression: screen
+---
+"─ The Lamp and the Key ─────────────────────────────── play "
+" Cave mouth                                                 "
+" A cold wind blows from the dark.                           "
+" Exits: north.                                              "
+"                                                            "
+" > /take lamp                                               "
+"                                                            "
+" Taken: brass lamp.                                         "
+"                                                            "
+" > I hum to keep my nerve                                   "
+"                                                            "
+" ⚙ /look → Cave mouth                                       "
+"                                                            "
+" Your humming echoes back wrong, half a beat late, as if    "
+" someone further in is humming along. The dripping stops.   "
+"                                                            "
+"                                                            "
+"────────────────────────────────────────────────────────────"
+">      say or do something · / command · @ narrator · ? ask "
+" ollama · qwen3:14b                       F1 help · ^C quit "
