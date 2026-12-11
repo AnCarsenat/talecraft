@@ -1,0 +1,73 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_main")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.0784, 0.0706, 0.1216, 1)
+
+[node name="Layout" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 64.0
+offset_top = 40.0
+offset_right = -64.0
+offset_bottom = -32.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Layout"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.878, 0.639, 0.227, 1)
+theme_override_font_sizes/font_size = 44
+text = "T A L E C R A F T"
+horizontal_alignment = 1
+
+[node name="Tagline" type="Label" parent="Layout"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.78, 0.86, 1)
+text = "the story is free, the rules are real"
+horizontal_alignment = 1
+
+[node name="Transcript" type="RichTextLabel" parent="Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_colors/default_color = Color(0.93, 0.9, 0.84, 1)
+theme_override_font_sizes/normal_font_size = 18
+scroll_following = true
+selection_enabled = true
+text = "Welcome. The game is not playable yet: this window shows the Godot client running the Rust core.
+Type anything below and press Enter. Type /quit to exit.
+
+"
+
+[node name="Input" type="LineEdit" parent="Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+placeholder_text = "say or do something · /command · @ narrator · ? ask"
+caret_blink = true
+
+[node name="Version" type="Label" parent="Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5, 0.48, 0.58, 1)
+horizontal_alignment = 2

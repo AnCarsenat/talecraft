@@ -2,6 +2,8 @@
 .env.*
 saves/
 godot/.godot/
-*.import
 target/
 *.pending-snap
+godot/bin/
+build/
+dist/

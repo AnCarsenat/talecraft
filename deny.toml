@@ -27,3 +27,38 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+# godot-rust (gdext) is MPL-2.0: file-level copyleft. Linking it into our MIT code is
+# fine; changes to gdext's own files would have to stay MPL-2.0. Allowed for these
+# crates only, not project-wide.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot-bindings"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot-cell"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot-codegen"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot-core"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot-ffi"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "godot-macros"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "gdextension-api"
