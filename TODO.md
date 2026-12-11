@@ -28,8 +28,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: built-in mechanics: `rooms`, `inventory`, `flags`, with scopes (`player`, `shared`, `world`)
 - [ ] feat: command parser with verbs, synonyms, objects (`take`, `get`, `drop`, `go`, `look`)
 - [ ] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, `all`/`except`, pronouns, disambiguation questions, `oops`
-- [ ] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
-- [ ] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
+- [x] feat: input prefix parser in the core: none (say/do), `/` command, `@` direct agent, `?` ask, `~` narrate, `#` table chat, `\` escape
+- [x] feat: say/do classification: cheap rules (quotes, first-person verbs, reply-to-question), narrator decides the rest in the same call
 - [ ] feat: built-in commands per SPEC §8.1 (`/travel` with route finding over known rooms)
 - [ ] feat: `input.complete`: Tab completion for commands, arguments, agent and player names
 - [ ] feat: walkthrough tests (`*.walk`) + `talecraft test`
