@@ -16,7 +16,8 @@ use talecraft_core::library::{Library, Source, data_dir, short_name};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run as run_walkthrough};
-use talecraft_tui::{App, EntryKind};
+use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
+use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
 /// Talecraft: AI-narrated text adventures where the story is free and the rules are real.
 #[derive(Debug, Parser)]
@@ -38,7 +39,8 @@ enum Command {
     /// config (see the README); without one, only `/commands` work.
     Play {
         /// A scenario name from `talecraft list` (e.g. `lamp-and-key`), or a folder.
-        path: PathBuf,
+        /// Without one, the library opens to pick one.
+        path: Option<PathBuf>,
         /// The text profile to use (default: the config's default profile).
         #[arg(long)]
         profile: Option<String>,
@@ -74,15 +76,22 @@ fn main() -> ExitCode {
             config,
             show_tools,
             plain,
-        }) => play(path, profile, config, show_tools, plain),
+        }) => play(
+            path,
+            PlayOptions {
+                profile,
+                config,
+                show_tools,
+            },
+            plain,
+        ),
         Some(Command::Test { path }) => test(path),
         Some(Command::List) => list(),
-        None => {
-            println!("talecraft {}", env!("CARGO_PKG_VERSION"));
-            println!("Try `talecraft play <scenario>`, `talecraft check <scenario>`,");
-            println!("or `talecraft --help`.");
-            ExitCode::SUCCESS
-        }
+        None => main_menu(PlayOptions {
+            profile: None,
+            config: None,
+            show_tools: false,
+        }),
     }
 }
 
@@ -175,15 +184,172 @@ fn narrator_for(
     Ok(Narrator::new(provider, &scenario.title(), &scenario.docs))
 }
 
-fn play(
-    path: PathBuf,
+/// Settings shared by every way of starting a game.
+#[derive(Debug, Clone)]
+struct PlayOptions {
     profile: Option<String>,
     config: Option<PathBuf>,
     show_tools: bool,
-    plain: bool,
-) -> ExitCode {
-    let (scenario, state) = match load(&path) {
-        Ok(loaded) => loaded,
+}
+
+/// A loaded game, ready to play.
+struct Prepared {
+    title: String,
+    game: Game,
+    narrator: Option<Narrator>,
+    /// The narrator's label, or why there is none.
+    narrator_note: String,
+    intro: String,
+}
+
+fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> {
+    let (scenario, state) = load(path)?;
+    let (narrator, narrator_note) = match narrator_for(
+        &scenario,
+        options.profile.as_deref(),
+        options.config.clone(),
+    ) {
+        Ok(narrator) => {
+            let label = narrator.label();
+            (Some(narrator), label)
+        }
+        Err(why) => (None, why),
+    };
+    let mut game = Game::new(state);
+    let intro = game.join(PLAYER).map_err(|e| vec![e])?;
+    Ok(Prepared {
+        title: scenario.title(),
+        game,
+        narrator,
+        narrator_note,
+        intro,
+    })
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Runtime::new().map_err(|e| format!("could not start the async runtime: {e}"))
+}
+
+fn is_terminal() -> bool {
+    io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
+/// Runs a prepared game on the terminal UI until the player leaves or quits.
+fn play_in_tui(
+    tui: &mut Tui,
+    prepared: &mut Prepared,
+    runtime: &tokio::runtime::Runtime,
+    show_tools: bool,
+) -> io::Result<GameExit> {
+    let label = match &prepared.narrator {
+        Some(narrator) => narrator.label(),
+        None => "no narrator: /commands only".to_owned(),
+    };
+    let mut app = App::new(&prepared.title, &label);
+    if !prepared.intro.is_empty() {
+        app.push(EntryKind::System, &prepared.intro);
+    }
+    if prepared.narrator.is_none() {
+        app.push(
+            EntryKind::System,
+            &format!(
+                "({}. Until then, /commands work; /help lists them.)",
+                prepared.narrator_note
+            ),
+        );
+    }
+    app.set_panels(prepared.game.panels(PLAYER));
+    let mut session = Session {
+        game: &mut prepared.game,
+        narrator: prepared.narrator.as_mut(),
+        runtime,
+        show_tools,
+    };
+    tui.game(&mut app, &mut session)
+}
+
+/// The library as the TUI shows it.
+fn library_items(library: &Library) -> Vec<LibraryItem> {
+    library
+        .entries()
+        .into_iter()
+        .map(|entry| {
+            let mut facts = entry.tags.clone();
+            facts.extend(entry.length.clone());
+            if let Some(rating) = entry.rating {
+                facts.push(format!("{rating:?}").to_lowercase());
+            }
+            facts.push(match entry.source {
+                Source::Mine => "yours".to_owned(),
+                Source::Example => "example".to_owned(),
+            });
+            LibraryItem {
+                name: short_name(&entry.name).to_owned(),
+                title: entry.title,
+                summary: entry.summary,
+                facts: facts.join(" · "),
+                problem: entry.problem,
+            }
+        })
+        .collect()
+}
+
+fn open_library() -> Result<Library, String> {
+    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
+    Library::open(&data)
+}
+
+fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(path) = path else {
+        // No scenario named: pick one in the library.
+        if !is_terminal() {
+            eprintln!("error: name a scenario to play; `talecraft list` shows them");
+            return ExitCode::FAILURE;
+        }
+        let library = match open_library() {
+            Ok(library) => library,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut tui = Tui::start();
+        let mut screen = LibraryScreen::new(library_items(&library));
+        let Ok(Some(name)) = tui.library(&mut screen) else {
+            return ExitCode::SUCCESS;
+        };
+        let prepared = library
+            .find(&name)
+            .map_err(|e| vec![e])
+            .and_then(|entry| prepare(&entry.path, &options));
+        let mut prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(errors) => {
+                drop(tui);
+                for e in errors {
+                    eprintln!("error: {e}");
+                }
+                return ExitCode::FAILURE;
+            }
+        };
+        let result = play_in_tui(&mut tui, &mut prepared, &runtime, options.show_tools);
+        drop(tui);
+        if let Err(e) = result {
+            eprintln!("error: the terminal UI failed: {e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    };
+
+    let mut prepared = match prepare(&path, &options) {
+        Ok(prepared) => prepared,
         Err(errors) => {
             for e in errors {
                 eprintln!("error: {e}");
@@ -192,49 +358,11 @@ fn play(
             return ExitCode::FAILURE;
         }
     };
-    let mut narrator = match narrator_for(&scenario, profile.as_deref(), config) {
-        Ok(narrator) => {
-            println!("(narrator: {})", narrator.label());
-            Some(narrator)
-        }
-        Err(why) => {
-            println!("({why}. Until then, /commands work; /help lists them.)");
-            None
-        }
-    };
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(e) => {
-            eprintln!("error: could not start the async runtime: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let mut game = Game::new(state);
-    let intro = match game.join(PLAYER) {
-        Ok(intro) => intro,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let mut session = Session {
-        game: &mut game,
-        narrator: narrator.as_mut(),
-        runtime: &runtime,
-        show_tools,
-    };
 
-    if !plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
-        let label = session
-            .narrator
-            .as_ref()
-            .map_or_else(|| "no narrator: /commands only".to_owned(), |n| n.label());
-        let mut app = App::new(&scenario.title(), &label);
-        if !intro.is_empty() {
-            app.push(EntryKind::System, &intro);
-        }
-        app.set_panels(session.game.panels(PLAYER));
-        let result = talecraft_tui::run(app, &mut session);
+    if !plain && is_terminal() {
+        let mut tui = Tui::start();
+        let result = play_in_tui(&mut tui, &mut prepared, &runtime, options.show_tools);
+        drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
             return ExitCode::FAILURE;
@@ -242,10 +370,23 @@ fn play(
         return ExitCode::SUCCESS;
     }
 
-    println!("{}\n", scenario.title());
-    if !intro.is_empty() {
-        println!("{intro}\n");
+    match &prepared.narrator {
+        Some(_) => println!("(narrator: {})", prepared.narrator_note),
+        None => println!(
+            "({}. Until then, /commands work; /help lists them.)",
+            prepared.narrator_note
+        ),
     }
+    println!("{}\n", prepared.title);
+    if !prepared.intro.is_empty() {
+        println!("{}\n", prepared.intro);
+    }
+    let mut session = Session {
+        game: &mut prepared.game,
+        narrator: prepared.narrator.as_mut(),
+        runtime: &runtime,
+        show_tools: options.show_tools,
+    };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
     loop {
@@ -266,6 +407,94 @@ fn play(
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The label for the menu's status: the default profile's model, or why there is none.
+fn profile_label(options: &PlayOptions) -> String {
+    let config = options
+        .config
+        .clone()
+        .or_else(Config::default_path)
+        .map(|path| Config::load(&path))
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    if config.text.is_empty() && options.profile.is_none() {
+        return "no narrator configured".to_owned();
+    }
+    Provider::from_config(&config, options.profile.as_deref(), |var| {
+        std::env::var(var).ok()
+    })
+    .map(|p| p.label())
+    .unwrap_or_else(|_| "narrator not ready (see /help)".to_owned())
+}
+
+/// `talecraft` with no command: the main menu (UI.md §4.2).
+fn main_menu(options: PlayOptions) -> ExitCode {
+    if !is_terminal() {
+        println!("talecraft {}", env!("CARGO_PKG_VERSION"));
+        println!("Run `talecraft` in a terminal for the menu, or `talecraft play <name>`.");
+        println!("`talecraft list` shows the scenarios; `talecraft --help` shows everything.");
+        return ExitCode::SUCCESS;
+    }
+    let (library, runtime) = match open_library().and_then(|l| runtime().map(|r| (l, r))) {
+        Ok(both) => both,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let names = library_items(&library)
+        .into_iter()
+        .map(|i| i.name)
+        .collect();
+    let mut tui = Tui::start();
+    let mut menu = MainMenu::new(env!("CARGO_PKG_VERSION"), &profile_label(&options), names);
+    loop {
+        let choice = match tui.menu(&mut menu) {
+            Ok(choice) => choice,
+            Err(e) => {
+                drop(tui);
+                eprintln!("error: the terminal UI failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let query = match choice {
+            MenuChoice::Quit => return ExitCode::SUCCESS,
+            MenuChoice::NewGame(Some(query)) => query,
+            MenuChoice::NewGame(None) => {
+                let mut screen = LibraryScreen::new(library_items(&library));
+                match tui.library(&mut screen) {
+                    Ok(Some(name)) => name,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        drop(tui);
+                        eprintln!("error: the terminal UI failed: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+        };
+        let prepared = library
+            .find(&query)
+            .map_err(|e| vec![e])
+            .and_then(|entry| prepare(&entry.path, &options));
+        let mut prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(errors) => {
+                menu.set_message(&errors.join("; "));
+                continue;
+            }
+        };
+        match play_in_tui(&mut tui, &mut prepared, &runtime, options.show_tools) {
+            Ok(GameExit::Left) => continue,
+            Ok(GameExit::Quit) => return ExitCode::SUCCESS,
+            Err(e) => {
+                drop(tui);
+                eprintln!("error: the terminal UI failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
 }
 
 impl talecraft_tui::Driver for Session<'_> {

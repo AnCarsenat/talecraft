@@ -70,7 +70,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M4 — TUI (ratatui), per docs/UI.md
 - [ ] feat: app shell, screen router, theme system (`dusk`, `parchment`, `terminal`, `high-contrast`)
 - [ ] feat: first-run screen (detect local providers, test connection, demo without AI)
-- [ ] feat: main menu, library, new game setup, load game, settings
+- [x] feat: main menu (UI.md §4.2) and library (§4.3) with the shared input line; `talecraft` opens the menu, `/menu` returns to it
+- [ ] feat: new game setup, load game, settings screens
 - [x] feat: game screen: transcript (wrapped, scrollable), Location/Inventory panels from the core, input line with live prefix hint, status bar; `talecraft play` opens it in a terminal (`--plain` for line mode)
 - [ ] feat: streaming narration
 - [ ] feat: canvas: text + grid layers
