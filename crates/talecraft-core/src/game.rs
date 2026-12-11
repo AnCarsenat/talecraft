@@ -30,6 +30,8 @@ pub enum Reply {
     Save(Option<String>),
     /// `/load [name]`: the frontend loads it, or lists the saves without a name.
     Load(Option<String>),
+    /// `/context`: the frontend shows what the narrator receives (SPEC §14).
+    Context,
 }
 
 /// One autocompletion suggestion for the input line.
@@ -44,7 +46,12 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 9] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 10] = [
+    (
+        "context",
+        "context",
+        "Show exactly what the narrator receives.",
+    ),
     (
         "oops",
         "oops <word>",
@@ -92,7 +99,8 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 9] = [
+const GAME_COMMANDS: [(&str, &str); 10] = [
+    ("/context", "Show exactly what the narrator receives."),
     ("/oops <word>", "Fix the last word of your last command."),
     (
         "/save [name]",
@@ -204,6 +212,7 @@ impl Game {
         match name {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
             "quit" | "menu" => Reply::Quit,
+            "context" => Reply::Context,
             "save" => Reply::Save((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "load" => Reply::Load((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "help" => Reply::Text(self.help()),

@@ -61,7 +61,9 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: JSON-in-text tool fallback for models without native tool calling
 - [ ] feat: context builder with named layers + per-layer token budgets
 - [ ] feat: rolling summary + `memory.add` journal
-- [ ] feat: `lore` layer: keyword-triggered docs (`load: keys`)
+- [x] feat: `lore` layer: keyword-triggered docs (`load: keys`), in the per-turn message
+- [x] feat: `/context` shows what the narrator receives, per layer, with token estimates
+- [x] feat: narrator tools `doc_search` and `doc_read` (word scoring; BM25 or embeddings later)
 - [ ] feat: `steer` layer + `/steer`
 - [ ] feat: story control: retry, alternatives, continue, edit, rewind, branch switch
 - [ ] feat: recap on load (`/recap`), transcript export (`/transcript md|html`)
