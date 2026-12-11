@@ -180,5 +180,6 @@ fn parse_reply(text: &str) -> Result<ChatResponse, String> {
             .to_owned(),
         tool_calls,
         usage,
+        raw: None,
     })
 }

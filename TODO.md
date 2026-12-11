@@ -50,7 +50,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M3 — AI layer
 - [x] feat: provider layer over `reqwest`: chat with tools (streaming and capability probe later)
 - [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter)
-- [ ] feat: provider: Anthropic
+- [x] feat: provider: Anthropic (native Messages API: raw block replay, grouped tool results, effort, refusal fallbacks, caching, retries)
 - [x] feat: mock provider (scripted replies, records requests) for tests
 - [x] feat: config file + profiles + keys from env (never written to disk by us)
 - [ ] feat: keys from the OS keyring

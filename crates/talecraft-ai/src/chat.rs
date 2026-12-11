@@ -26,6 +26,11 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     /// For [`Role::Tool`]: the call this answers.
     pub tool_call_id: Option<String>,
+    /// For [`Role::Tool`]: the call failed.
+    pub is_error: bool,
+    /// For [`Role::Assistant`]: the provider's own content blocks, replayed unchanged
+    /// (some providers require their reasoning blocks back within a tool loop).
+    pub raw: Option<Value>,
 }
 
 impl Message {
@@ -35,6 +40,8 @@ impl Message {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            is_error: false,
+            raw: None,
         }
     }
 
@@ -66,6 +73,23 @@ impl Message {
         Message {
             tool_call_id: Some(call_id.into()),
             ..Self::new(Role::Tool, content)
+        }
+    }
+
+    /// A failed tool call's result.
+    pub fn tool_error(call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Message {
+            is_error: true,
+            ..Self::tool_result(call_id, content)
+        }
+    }
+
+    /// The assistant message for a model reply, keeping its raw blocks for replay.
+    pub fn from_response(response: &ChatResponse) -> Self {
+        Message {
+            tool_calls: response.tool_calls.clone(),
+            raw: response.raw.clone(),
+            ..Self::new(Role::Assistant, response.text.clone())
         }
     }
 }
@@ -123,6 +147,8 @@ pub struct ChatResponse {
     pub tool_calls: Vec<ToolCall>,
     /// Token usage, when the provider reports it.
     pub usage: Usage,
+    /// The provider's own content blocks, to replay unchanged (see [`Message::raw`]).
+    pub raw: Option<Value>,
 }
 
 impl ChatResponse {
