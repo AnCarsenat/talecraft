@@ -263,3 +263,116 @@ fn a_world_without_a_start_room_is_an_error_unless_there_is_one_room() {
     let err = start_player(&mut state, "ana").unwrap_err();
     assert!(err.contains("start"), "{err}");
 }
+
+#[test]
+fn take_all_takes_what_it_can_item_by_item() {
+    let (mut state, m) = world();
+    let out = m.run(&mut state, "ana", "take", "all");
+    assert_eq!(
+        text(&out),
+        "big rock: The big rock won't budge.\nbrass key: Taken.\nbrass lamp: Taken."
+    );
+    assert_eq!(
+        state.get("/players/ana/inventory"),
+        Some(&json!(["brass_key", "lamp"]))
+    );
+    assert_eq!(
+        state.get("/world/rooms/cave_mouth/items"),
+        Some(&json!(["rock"]))
+    );
+}
+
+#[test]
+fn all_except_leaves_things_out_and_drop_all_works() {
+    let (mut state, m) = world();
+    let out = m.run(&mut state, "ana", "take", "all except the lamp and rock");
+    assert_eq!(text(&out), "brass key: Taken.");
+    m.run(&mut state, "ana", "take", "lamp");
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "drop", "all")),
+        "brass key: Dropped.\nbrass lamp: Dropped."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "drop", "all")),
+        "You aren't carrying anything."
+    );
+}
+
+#[test]
+fn take_all_in_an_empty_room() {
+    let (mut state, m) = world();
+    m.run(&mut state, "ana", "e", "");
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "take", "all")),
+        "There is nothing here to take."
+    );
+}
+
+#[test]
+fn travel_walks_a_known_route_to_a_visited_place() {
+    let (mut state, m) = world();
+    m.run(&mut state, "ana", "e", ""); // ledge
+    m.run(&mut state, "ana", "w", ""); // back to the mouth
+    m.run(&mut state, "ana", "take", "lamp");
+    m.run(&mut state, "ana", "light", "lamp");
+    m.run(&mut state, "ana", "n", ""); // hall
+    let out = m.run(&mut state, "ana", "travel", "ledge");
+    assert!(
+        text(&out).starts_with("You go south, then east.\n\nLedge"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(state.get("/players/ana/location"), Some(&json!("ledge")));
+}
+
+#[test]
+fn travel_only_knows_places_you_have_been() {
+    let (mut state, m) = world();
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "travel", "hall")),
+        "You haven't been anywhere called hall."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "travel", "cave mouth")),
+        "You are already there."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "travel", "")),
+        "Travel where? You can go to places you have visited."
+    );
+}
+
+#[test]
+fn a_refusal_in_the_middle_of_take_all_keeps_the_items_before_it() {
+    let (mut state, m) = world();
+    // "brass key" sorts before "zinc anvil", which can't be moved.
+    state
+        .set(
+            "/world/items/anvil",
+            json!({ "name": "zinc anvil", "portable": false }),
+        )
+        .unwrap();
+    state
+        .set(
+            "/world/rooms/cave_mouth/items",
+            json!(["brass_key", "anvil"]),
+        )
+        .unwrap();
+    let before = state.to_json();
+    let out = m.run(&mut state, "ana", "take", "all");
+    assert_eq!(
+        text(&out),
+        "brass key: Taken.\nzinc anvil: The zinc anvil won't budge."
+    );
+    assert_eq!(
+        state.get("/players/ana/inventory"),
+        Some(&json!(["brass_key"]))
+    );
+    let CommandResult::Done { changes, .. } = out else {
+        panic!()
+    };
+    for change in changes.iter().rev() {
+        state.revert(change).unwrap();
+    }
+    assert_eq!(state.to_json(), before, "the whole take-all undoes as one");
+}
