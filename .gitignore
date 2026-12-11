@@ -1,0 +1,7 @@
+.env
+.env.*
+saves/
+godot/.godot/
+*.import
+target/
+*.pending-snap
