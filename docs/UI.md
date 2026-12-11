@@ -96,6 +96,13 @@ Shown only when no text provider is configured.
 ```
 
 - Detection checks the default local ports. Nothing is sent anywhere.
+- **As built:**
+  - The screen lists every model of every server found, the stand-in narrator, and help
+    for hosted APIs (keys go in environment variables, never in the config).
+  - Picking a local model writes it as profile `local` (the stand-in as `demo`) in
+    `~/.config/talecraft/config.toml`, and makes it the default.
+  - The screen opens by itself on the first launch without a config file, and from
+    **Settings** at any time.
 - **"Try the demo without AI"** runs the demo scenario with only the parser and
   scripts (a mock narrator), so anyone can see what Talecraft is in 30 seconds.
 - A **Test** step sends one short prompt and shows the reply and latency, so a broken
