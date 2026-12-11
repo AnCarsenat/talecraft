@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use serde_json::Value;
 use talecraft_core::scenario::Scenario;
+use talecraft_core::state::State;
 
 /// Talecraft: AI-narrated text adventures where the story is free and the rules are real.
 #[derive(Debug, Parser)]
@@ -41,8 +43,16 @@ fn main() -> ExitCode {
 fn check(path: PathBuf) -> ExitCode {
     match Scenario::discover(&path) {
         Ok(scenario) => {
-            print!("{}", report(&scenario));
-            if scenario.errors.is_empty() {
+            let mut errors = scenario.errors.clone();
+            let world = match State::seed(&scenario.docs) {
+                Ok(state) => Some(state),
+                Err(seed_errors) => {
+                    errors.extend(seed_errors.iter().map(ToString::to_string));
+                    None
+                }
+            };
+            print!("{}", report(&scenario, world.as_ref(), &errors));
+            if errors.is_empty() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -55,8 +65,9 @@ fn check(path: PathBuf) -> ExitCode {
     }
 }
 
-/// The human-readable report printed by `talecraft check`.
-fn report(s: &Scenario) -> String {
+/// The human-readable report printed by `talecraft check`. `errors` holds the
+/// scenario's own errors plus any from building the starting world.
+fn report(s: &Scenario, world: Option<&State>, errors: &[String]) -> String {
     let mut out = String::new();
     // Writing to a String cannot fail, so the results of `writeln!` are ignored.
     let _ = writeln!(out, "{}  ({})", s.title(), s.root.display());
@@ -114,14 +125,18 @@ fn report(s: &Scenario) -> String {
             .collect(),
     );
 
+    if let Some(world) = world {
+        let _ = writeln!(out, "  world: {}", world_summary(world));
+    }
+
     for warning in &s.warnings {
         let _ = writeln!(out, "warning: {warning}");
     }
-    for error in &s.errors {
+    for error in errors {
         let _ = writeln!(out, "error: {error}");
     }
-    if !s.errors.is_empty() {
-        let n = s.errors.len();
+    if !errors.is_empty() {
+        let n = errors.len();
         let _ = writeln!(
             out,
             "FAILED: {n} error{}, the scenario is not playable until fixed",
@@ -139,6 +154,26 @@ fn report(s: &Scenario) -> String {
         s.warnings.len()
     );
     out
+}
+
+/// `items (1), rooms (2)`: each top-level world key, with its entry count when it is
+/// a map or a list.
+fn world_summary(state: &State) -> String {
+    let Some(Value::Object(world)) = state.get("/world") else {
+        return "empty".to_owned();
+    };
+    if world.is_empty() {
+        return "empty (no `data:` in any doc)".to_owned();
+    }
+    world
+        .iter()
+        .map(|(key, value)| match value {
+            Value::Object(map) => format!("{key} ({})", map.len()),
+            Value::Array(list) => format!("{key} ({})", list.len()),
+            _ => key.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn human_size(bytes: u64) -> String {
