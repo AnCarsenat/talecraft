@@ -84,11 +84,17 @@ fn take_and_drop_move_items_and_record_changes() {
     let CommandResult::Done {
         text: message,
         changes,
+        subject,
     } = &out
     else {
         panic!("{out:?}")
     };
     assert_eq!(message, "Taken: brass lamp.");
+    assert_eq!(
+        subject.as_deref(),
+        Some("lamp"),
+        "the command reports what it was about"
+    );
     assert!(!changes.is_empty());
     assert_eq!(state.get("/players/ana/inventory"), Some(&json!(["lamp"])));
     assert_eq!(
