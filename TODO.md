@@ -59,7 +59,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: story control: retry, alternatives, continue, edit, rewind, branch switch
 - [ ] feat: recap on load (`/recap`), transcript export (`/transcript md|html`)
 - [ ] feat: input routing (meta, then command, then narrator)
-- [ ] feat: per-agent context (layers filtered by agent: docs `for`, visibility)
+- [ ] feat: main agent context layers (SPEC §14); sub-agent context (agent doc, `sees`, memory, task)
 
 ## M4 — TUI (ratatui), per docs/UI.md
 - [ ] feat: app shell, screen router, theme system (`dusk`, `parchment`, `terminal`, `high-contrast`)
@@ -111,13 +111,15 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: example minigames in Lua: lockpick (keys), riddle (text), dice duel (choice)
 - [ ] feat: world tools: `room.create`, `npc.create`, `item.create` (author mode, or `allow_improvise`)
 
-## M8 — Multiple agents
-- [ ] feat: agent model (profile, layers, memory, tool allowlist); `kind: agent` docs + `[agents]` overrides
-- [ ] feat: orchestrator: narrator leads; `agent.ask`, `agent.say`; per-turn call + token budget
-- [ ] feat: NPC agents with private memory and knowledge filtering
-- [ ] feat: `referee` (validates flagged state changes) and `director` (periodic private notes)
-- [ ] feat: `artist` agent (prefers existing assets, then `image.generate`)
-- [ ] test: knowledge isolation (an NPC agent cannot see docs/memory not addressed to it)
+## M8 — Agent loop & sub-agents (like Claude Code)
+- [ ] feat: main agent turn loop exactly as SPEC §10.2 (steps A–G), with `?`/`@`/`~` variants
+- [ ] feat: per-turn budget (model calls, sub-agent runs, tokens) with a final no-tools narration call
+- [ ] feat: tool activity lines in the transcript (`/tools on|off`)
+- [ ] feat: sub-agents: `kind: agent` docs (`name`, `description`, `profile`, `speaks`, `tools`, `sees`), `agent.run(name, task)`, only when specified
+- [ ] feat: `[agents] enable` / `allow_create`, `/agents enable <name>`, Settings → Agents
+- [ ] feat: built-in sub-agents `referee` and `director` (off until enabled)
+- [ ] feat: built-in `artist` sub-agent (off until enabled; prefers existing assets)
+- [ ] test: knowledge isolation (a sub-agent sees only its doc, `sees`, memory and task)
 
 ## M9 — MCP
 - [ ] feat: MCP client (`rmcp`): stdio + HTTP servers from user config
@@ -150,7 +152,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: `00-hello-cave` (one `story.md`)
 - [ ] feat: `01-lamp-and-key` (docs + `data:` frontmatter, dark-room mixin)
 - [ ] feat: `02-locked-tower` (script commands, win flag)
-- [ ] feat: `03-night-heist` (stealth mechanic, lockpick minigame, NPC agents, images)
+- [ ] feat: `03-night-heist` (stealth mechanic, lockpick minigame, Vex as a specified sub-agent, images)
 - [ ] feat: `04-shared-campaign` (`extends` a base world, MCP dice, 2–4 players, round turns)
 - [ ] test: replay test for each example with the mock provider
 
@@ -160,4 +162,4 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] Scenario sharing format (zip + manifest + signature)
 - [ ] Voice narration via TTS providers
 - [ ] Relay/matchmaking service for internet play without port forwarding
-- [ ] "Living world" ticks: NPC agents acting between player inputs
+- [ ] "Living world" ticks: the main agent advancing NPCs between player inputs

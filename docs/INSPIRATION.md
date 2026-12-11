@@ -5,6 +5,16 @@ players already love in related games and tools, and where each one lands in
 Talecraft's spec. When adding a feature, check here first: someone has probably already
 solved it well.
 
+## Claude Code (agentic coding tools)
+
+| It does well | Talecraft adopts | Spec |
+|---|---|---|
+| **One agent with a tool loop**: call the model, run tools, feed back results, repeat until done | The main agent's turn loop, step by step | §10.2 |
+| **Subagents** defined as markdown files with frontmatter (`name`, `description`, `tools`), used when their description matches | `kind: agent` docs with the same fields; run only when specified | §10.4–10.5 |
+| **Permissions** per tool and mode | Tool allowlists per mode and agent | §13, §17 |
+| Shows its **tool use** as compact lines | `⚙ inventory.add lamp` lines (`/tools on`) | §10.2 |
+| A transparent context you can inspect | `/context` with per-layer token counts | §14 |
+
 ## Classic parser interactive fiction (Zork, Infocom, Inform 7 games)
 
 | They do well | Talecraft adopts | Spec |

@@ -168,16 +168,27 @@ fn a_horizontal_rule_later_in_the_body_is_not_frontmatter() {
 fn agent_docs_accept_agent_fields() {
     let doc = parse(
         "agents/vex.md",
-        "---\nkind: agent\nname: vex\nprofile: local-small\nspeaks: dialogue\ntools: [agent.say]\nsees: [story.md]\n---\nYou are Vex.\n",
+        "---\nkind: agent\nname: vex\ndescription: Plays Vex. Use it for every Vex line.\nprofile: local-small\nspeaks: direct\ntools: [memory.add]\nsees: [story.md]\n---\nYou are Vex.\n",
     );
     let agent = doc.agent.expect("agent fields");
     assert_eq!(agent.name.as_deref(), Some("vex"));
     assert_eq!(agent.profile.as_deref(), Some("local-small"));
-    assert_eq!(agent.tools, vec!["agent.say"]);
+    assert_eq!(agent.tools, vec!["memory.add"]);
+    assert_eq!(
+        agent.description.as_deref(),
+        Some("Plays Vex. Use it for every Vex line.")
+    );
+    assert_eq!(agent.speaks.as_deref(), Some("direct"));
 }
 
 #[test]
 fn agent_fields_on_other_kinds_are_errors() {
     let err = Doc::parse("story.md", "---\nprofile: local-small\n---\nx").unwrap_err();
     assert!(err.to_string().contains("profile"), "{err}");
+}
+
+#[test]
+fn description_is_an_agent_only_field() {
+    let err = Doc::parse("story.md", "---\ndescription: hi\n---\nx").unwrap_err();
+    assert!(err.to_string().contains("description"), "{err}");
 }
