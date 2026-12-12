@@ -53,17 +53,44 @@ enum McpAction {
     },
 }
 
+/// Examples and details for `talecraft key set --help`.
+const KEY_SET_HELP: &str = "\
+Examples:
+  talecraft key set ANTHROPIC_API_KEY
+      Asks for the key. Nothing shows as you type or paste, like sudo.
+  talecraft key set sk-ant-api03-...
+      Stores the key directly; its name comes from how the key starts.
+  talecraft key set OPENAI_API_KEY sk-...
+      Stores the key directly under the name you give.
+  echo \"$KEY\" | talecraft key set OPENAI_API_KEY
+      Reads the key from a pipe.
+
+Names guessed from the key:
+  sk-ant-api...   ANTHROPIC_API_KEY      (Claude Console API key)
+  sk-ant-oat...   ANTHROPIC_AUTH_TOKEN   (Claude account login token)
+  sk-or-...       OPENROUTER_API_KEY
+  sk-...          OPENAI_API_KEY
+
+Keys go into your system keyring (Secret Service on Linux, Keychain on
+macOS, Credential Manager on Windows), encrypted and unlocked with your
+login; never a file. An environment variable with the same name wins.
+
+A key typed on the command line stays in your shell history. To keep it
+out, start the command with a space (bash: HISTCONTROL=ignorespace,
+zsh: setopt HIST_IGNORE_SPACE).
+
+Check with `talecraft key status`; delete with `talecraft key remove NAME`.";
+
 #[derive(Debug, Subcommand)]
 enum KeyAction {
-    /// Store a key, e.g. `talecraft key set ANTHROPIC_API_KEY` (typed hidden, or piped).
-    ///
-    /// `talecraft key set ANTHROPIC_API_KEY` asks for it (hidden, like sudo);
-    /// `talecraft key set ANTHROPIC_API_KEY sk-ant-...` or `talecraft key set sk-ant-...`
-    /// take it directly (the name is guessed from the key's prefix).
+    /// Store an API key in your system's encrypted keyring.
+    #[command(after_help = KEY_SET_HELP)]
     Set {
-        /// The variable name the profile reads (e.g. ANTHROPIC_API_KEY), or the key.
+        /// A variable name like ANTHROPIC_API_KEY, or the key itself.
+        #[arg(value_name = "NAME|KEY")]
         name: String,
-        /// The key, if not asked for.
+        /// The key, after a NAME. Left out, you're asked for it (hidden).
+        #[arg(value_name = "KEY")]
         value: Option<String>,
     },
     /// Delete a stored key.
