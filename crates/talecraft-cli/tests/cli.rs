@@ -445,3 +445,47 @@ fn key_status_says_where_keys_come_from_without_showing_them() {
         "never print a key: {stdout}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn mcp_add_checks_the_server_then_list_and_remove() {
+    let home = tempfile::tempdir().unwrap();
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../talecraft-mcp/tests/fixtures/dice_server.py"
+    );
+    let run = |args: &[&str]| {
+        let out = talecraft()
+            .args(args)
+            .env("XDG_CONFIG_HOME", home.path())
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    };
+
+    let (ok, text) = run(&["mcp", "add", "dice", "python3", fixture]);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("2 tools") && text.contains("roll_d6"),
+        "{text}"
+    );
+
+    let (ok, text) = run(&["mcp", "list"]);
+    assert!(
+        ok && text.contains("dice") && text.contains("python3"),
+        "{text}"
+    );
+
+    let (ok, text) = run(&["mcp", "add", "Bad Name", "python3"]);
+    assert!(!ok && text.contains("letters"), "{text}");
+
+    let (ok, text) = run(&["mcp", "remove", "dice"]);
+    assert!(ok, "{text}");
+    let (_, text) = run(&["mcp", "list"]);
+    assert!(text.contains("No MCP servers"), "{text}");
+}

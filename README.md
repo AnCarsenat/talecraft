@@ -122,8 +122,9 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
   an API model for the narrator.
 - **Images** when you have an image model (ComfyUI, Forge, APIs, MCP). Without one,
   everything still works in text.
-- **MCP both ways**: agents use tools from MCP servers you approve, and `talecraft mcp`
-  lets external agents play or author.
+- **MCP both ways**: `talecraft mcp add <name> <command>` gives the narrator a
+  server's tools (checked on the spot), and `talecraft mcp serve` 🚧 will let external
+  agents play or author.
 - **Two frontends, one core**: a fast keyboard-first **TUI** and a **Godot 4** client.
   Same game, same saves.
 

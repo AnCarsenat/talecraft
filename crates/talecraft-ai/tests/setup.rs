@@ -105,3 +105,40 @@ fn writing_creates_the_file_and_its_folder() {
         "demo"
     );
 }
+
+#[test]
+fn mcp_servers_are_added_and_removed_in_the_config() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("talecraft/config.toml");
+    let spec = talecraft_mcp::ServerSpec {
+        command: Some("npx".into()),
+        args: vec!["-y".into(), "@scope/server".into()],
+        url: None,
+    };
+    Config::write_mcp(&path, "fs", Some(&spec)).unwrap();
+    let profile = ProfileSpec {
+        provider: Kind::Ollama,
+        model: "qwen3:14b".into(),
+        base_url: None,
+        api_key_env: None,
+        temperature: None,
+        max_tokens: None,
+        timeout_secs: None,
+        effort: None,
+        fallbacks: None,
+    };
+    Config::write_profile(&path, "local", &profile, true).unwrap();
+    let config = Config::load(&path).unwrap();
+    assert_eq!(config.mcp.get("fs"), Some(&spec));
+    assert!(config.text.contains_key("local"), "other sections are kept");
+
+    Config::write_mcp(&path, "fs", None).unwrap();
+    let config = Config::load(&path).unwrap();
+    assert!(config.mcp.is_empty());
+    assert!(config.text.contains_key("local"));
+    assert!(
+        Config::write_mcp(&path, "fs", None)
+            .unwrap_err()
+            .contains("no MCP server named `fs`")
+    );
+}
