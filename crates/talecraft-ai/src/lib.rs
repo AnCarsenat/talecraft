@@ -8,5 +8,6 @@ pub mod config;
 pub mod detect;
 pub mod keys;
 pub mod mock;
+pub mod models;
 mod openai;
 pub mod provider;
