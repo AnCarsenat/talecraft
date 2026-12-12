@@ -28,6 +28,29 @@ pub enum Reply {
     Quit,
 }
 
+/// One autocompletion suggestion for the input line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completion {
+    /// The whole input line after choosing it (ends with a space when more is needed).
+    pub text: String,
+    /// What to show, e.g. `/take <item>`.
+    pub label: String,
+    /// A short description, e.g. `Pick something up.` or `here`.
+    pub detail: String,
+}
+
+/// Engine commands offered by autocompletion: (name, usage, help).
+const GAME_COMPLETIONS: [(&str, &str, &str); 5] = [
+    ("undo", "undo", "Take back the last turn."),
+    ("rewind", "rewind <n>", "Take back the last n turns."),
+    ("again", "again", "Repeat the last command."),
+    ("help", "help", "Show the commands."),
+    ("quit", "quit", "Leave the game."),
+];
+
+/// At most this many suggestions are offered; frontends show a scrolling window of them.
+const MAX_COMPLETIONS: usize = 50;
+
 /// A side panel: a title and lines of text (UI.md §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panel {
@@ -245,6 +268,107 @@ impl Game {
             parts.push(text);
         }
         parts.join("\n")
+    }
+
+    /// Autocompletion for the input line, like Claude Code's: command names after `/`,
+    /// then their arguments (items here or carried, exits), and agents after `@`.
+    pub fn complete(&self, player: &str, input: &str) -> Vec<Completion> {
+        let text = input.trim_start();
+        let mut out = if let Some(rest) = text.strip_prefix('/') {
+            match rest.split_once(' ') {
+                None => self.complete_command(&rest.to_lowercase()),
+                Some((command, partial)) => self.complete_argument(player, command, partial),
+            }
+        } else if text.starts_with('@') && !text.contains(' ') {
+            vec![Completion {
+                text: "@ ".to_owned(),
+                label: "@".to_owned(),
+                detail: "talk to the narrator (the main agent) about the story".to_owned(),
+            }]
+        } else {
+            Vec::new()
+        };
+        out.truncate(MAX_COMPLETIONS);
+        out
+    }
+
+    fn complete_command(&self, typed: &str) -> Vec<Completion> {
+        let mut entries: Vec<(&str, &[&str], &str, &str)> = self
+            .mechanics
+            .commands()
+            .map(|(_, spec)| (spec.name, spec.aliases, spec.syntax, spec.help))
+            .collect();
+        entries.extend(
+            GAME_COMPLETIONS
+                .iter()
+                .map(|(n, u, h)| (*n, &[][..], *u, *h)),
+        );
+        let rank = |(name, aliases, _, _): &(&str, &[&str], &str, &str)| {
+            if name.starts_with(typed) {
+                Some(0)
+            } else if aliases.iter().any(|a| a.starts_with(typed)) {
+                Some(1)
+            } else if name.contains(typed) {
+                Some(2)
+            } else {
+                None
+            }
+        };
+        let mut ranked: Vec<(usize, Completion)> = entries
+            .iter()
+            .filter_map(|entry| {
+                let (name, _, syntax, help) = *entry;
+                rank(entry).map(|r| {
+                    let needs_more = syntax.contains('<');
+                    (
+                        r,
+                        Completion {
+                            text: format!("/{name}{}", if needs_more { " " } else { "" }),
+                            label: format!("/{syntax}"),
+                            detail: help.to_owned(),
+                        },
+                    )
+                })
+            })
+            .collect();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.text.cmp(&b.1.text)));
+        ranked.into_iter().map(|(_, c)| c).collect()
+    }
+
+    fn complete_argument(&self, player: &str, command: &str, partial: &str) -> Vec<Completion> {
+        let partial = partial.trim_start().to_lowercase();
+        let candidates: Vec<(String, String)> = if command == "help" {
+            self.complete_command("")
+                .into_iter()
+                .map(|c| {
+                    (
+                        c.text.trim_start_matches('/').trim_end().to_owned(),
+                        c.detail,
+                    )
+                })
+                .collect()
+        } else {
+            let Some(spec) = self.mechanics.spec(command) else {
+                return Vec::new();
+            };
+            crate::world::argument_candidates(&self.state, player, spec.name)
+                .into_iter()
+                .map(|(name, place)| (name, place.to_owned()))
+                .collect()
+        };
+        candidates
+            .into_iter()
+            .filter(|(name, _)| {
+                let lower = name.to_lowercase();
+                lower.starts_with(&partial)
+                    || lower.split_whitespace().any(|w| w.starts_with(&partial))
+            })
+            .map(|(name, detail)| Completion {
+                text: format!("/{command} {name}"),
+                label: name,
+                detail,
+            })
+            .collect()
     }
 
     /// The side panels for a player (UI.md §5): where they are, and what they carry.

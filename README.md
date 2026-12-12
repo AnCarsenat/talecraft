@@ -219,8 +219,10 @@ Everything goes through one input line:
 | `~` | Write a line of narration yourself | `~ Thunder rolls over the docks.` |
 | `#` | Chat with other players | `# brb` |
 
-`Tab` completes commands and names, `Ctrl+R` runs `/retry`, `Ctrl+Z` runs `/undo`,
-`Ctrl+K` opens the command palette, `F1` is `/help`, and `Esc` opens the menu.
+Like Claude Code, typing `/` opens a menu of commands under the input box, and after a
+command it suggests what fits: items here for `/take`, what you carry for `/drop`, exits
+for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Ctrl+Z` runs `/undo`, `F1` is
+`/help`, and `Ctrl+C` quits.
 
 Your own scenarios go in `~/.local/share/talecraft/scenarios/`. The bundled examples are
 unpacked to `~/.local/share/talecraft/examples/` and refreshed with each new version, so
