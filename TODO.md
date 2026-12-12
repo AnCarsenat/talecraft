@@ -57,7 +57,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter, Gemini, Groq)
 - [x] feat: `talecraft models <provider>` lists models live (OpenRouter free ones marked)
 - [x] feat: `talecraft setup`: pick provider, key (hidden, checked before storing), model; writes the default profile
-- [ ] feat: the same setup in the TUI Settings screen
+- [x] feat: the same setup in the TUI Settings screen (hosted providers listed; steps out for the prompts)
+- [ ] feat: key and model prompts drawn inside the TUI instead of stepping out
 - [x] feat: provider: Anthropic (native Messages API: raw block replay, grouped tool results, effort, refusal fallbacks, caching, retries)
 - [x] feat: mock provider (scripted replies, records requests) for tests
 - [x] feat: config file + profiles + keys from env (never written to disk by us)

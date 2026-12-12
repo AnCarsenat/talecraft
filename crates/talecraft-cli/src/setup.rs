@@ -125,11 +125,24 @@ pub fn run(
     base_url: Option<String>,
 ) -> ExitCode {
     match setup(config_path, provider, model, base_url) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(summary) => {
+            println!("{summary}\nRun `talecraft` to play.");
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Sets up one provider from the TUI (which has stepped aside): the key if missing,
+/// then the model. Returns a line for the menu's status.
+pub fn for_provider(config_path: &Path, kind: Kind) -> String {
+    println!("Setting up {}. Type q to cancel.\n", kind.label());
+    match setup(config_path, Some(kind.as_str().to_owned()), None, None) {
+        Ok(summary) => summary,
+        Err(e) => e.trim_start_matches("error: ").to_owned(),
     }
 }
 
@@ -138,7 +151,7 @@ fn setup(
     provider: Option<String>,
     model: Option<String>,
     base_url: Option<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let runtime = crate::runtime()?;
     let stdin = io::stdin();
     let mut input = stdin.lock();
@@ -288,12 +301,11 @@ fn setup(
     };
     let name = kind.as_str();
     Config::write_profile(config_path, name, &spec, true)?;
-    println!(
-        "Narrator set: {} · {model} (profile `{name}` in {}).\nRun `talecraft` to play.",
+    Ok(format!(
+        "Narrator set: {} · {model} (profile `{name}` in {}).",
         kind.label(),
         config_path.display()
-    );
-    Ok(())
+    ))
 }
 
 #[cfg(test)]
