@@ -165,13 +165,14 @@ impl Narrator {
                 break response.text;
             }
             // E. Run the tools, report results back.
-            messages.push(Message::assistant_with_tools(
-                response.text.clone(),
-                response.tool_calls.clone(),
-            ));
+            messages.push(Message::from_response(&response));
             for call in &response.tool_calls {
                 let result = run_tool(game, player, call, read_only, &mut changes, &mut tool_lines);
-                messages.push(Message::tool_result(call.id.clone(), result));
+                messages.push(if result.starts_with("error:") {
+                    Message::tool_error(call.id.clone(), result)
+                } else {
+                    Message::tool_result(call.id.clone(), result)
+                });
             }
         };
 

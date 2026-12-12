@@ -5,7 +5,7 @@
 //!
 //! [text.local]
 //! provider = "ollama"          # ollama | lmstudio | llamacpp | koboldcpp | openai |
-//! model = "qwen3:14b"          # openrouter | openai_compat
+//! model = "qwen3:14b"          # openrouter | openai_compat | anthropic | mock
 //!
 //! [text.cloud]
 //! provider = "openrouter"
@@ -50,6 +50,11 @@ pub struct ProfileSpec {
     pub max_tokens: Option<u32>,
     /// Request timeout (default 300 s: local models can be slow).
     pub timeout_secs: Option<u64>,
+    /// Anthropic only: reasoning effort, `low` to `max` (default `medium`).
+    pub effort: Option<String>,
+    /// Anthropic only: server-side refusal fallbacks for the models that support
+    /// them (default on).
+    pub fallbacks: Option<bool>,
 }
 
 /// The kinds of text servers Talecraft knows. All speak the OpenAI chat format.
@@ -70,6 +75,8 @@ pub enum Kind {
     Openrouter,
     /// Any other OpenAI-compatible server (`base_url` required).
     OpenaiCompat,
+    /// Anthropic's Messages API (native, not OpenAI-compatible).
+    Anthropic,
     /// No model: a mock narrator that answers `(mock narrator)`. For tests and demos.
     Mock,
 }
@@ -85,6 +92,7 @@ impl Kind {
             Kind::Openai => Some("https://api.openai.com/v1"),
             Kind::Openrouter => Some("https://openrouter.ai/api/v1"),
             Kind::OpenaiCompat => None,
+            Kind::Anthropic => Some("https://api.anthropic.com/v1"),
             Kind::Mock => Some("mock://"),
         }
     }
@@ -94,6 +102,7 @@ impl Kind {
         match self {
             Kind::Openai => Some("OPENAI_API_KEY"),
             Kind::Openrouter => Some("OPENROUTER_API_KEY"),
+            Kind::Anthropic => Some("ANTHROPIC_API_KEY"),
             _ => None,
         }
     }
@@ -108,6 +117,7 @@ impl Kind {
             Kind::Openai => "openai",
             Kind::Openrouter => "openrouter",
             Kind::OpenaiCompat => "openai_compat",
+            Kind::Anthropic => "anthropic",
             Kind::Mock => "mock",
         }
     }

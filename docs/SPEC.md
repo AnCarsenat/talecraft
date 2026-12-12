@@ -833,8 +833,20 @@ respecting its terms of service.
 **Config:** `~/.config/talecraft/config.toml` holds named provider profiles
 (`[text.<name>]` with `provider`, `model`, and optional `base_url`, `api_key_env`,
 `temperature`, `max_tokens`, `timeout_secs`) and MCP servers. Presets: `ollama`,
-`lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `openai_compat`, and
-`mock` (a stand-in narrator for tests and demos). Keys come from environment variables or the OS keyring. They are never stored
+`lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `openai_compat`,
+`anthropic` (the native Messages API, with `effort` and `fallbacks` settings), and
+`mock` (a stand-in narrator for tests and demos).
+
+The Anthropic provider follows the Messages API rules:
+- It replays the assistant's raw content blocks unchanged within a turn's tool loop.
+- Earlier turns are sent as plain text, with no thinking blocks, which keeps the
+  history-editing check satisfied.
+- It sends all tool results of a turn in one user message.
+- It never sends `temperature`.
+- It sets `effort` explicitly (default `medium`).
+- It enables server-side refusal fallbacks for the models that support them. A
+  refusal that still happens tells the player to steer elsewhere or `/undo`.
+- It retries 429, 5xx and 529 responses. Keys come from environment variables or the OS keyring. They are never stored
 in scenarios, saves or logs, and never sent to other players. The core probes
 capabilities (tool calling, streaming, context size, images) and adapts.
 
