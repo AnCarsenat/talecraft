@@ -193,6 +193,17 @@ cargo install --locked --git https://github.com/AnCarsenat/talecraft talecraft-c
 
 ### A model to narrate
 
+Run **`talecraft setup`**. It asks who should narrate: a local server it found, or
+Anthropic, OpenRouter, OpenAI, Gemini or Groq. If a key is needed, it asks for it
+(hidden, checked with the provider, then stored in your system keyring). Then you pick
+a model from the provider's live list. Free OpenRouter models come first:
+
+```sh
+talecraft setup                     # asks everything
+talecraft setup openrouter          # free models listed first
+talecraft models gemini             # just list a provider's models
+```
+
 Talecraft works with whatever you have:
 
 | You have | Do this |
