@@ -861,6 +861,9 @@ fn play_in_tui(
         show_tools,
         saves: prepared.saves.as_ref(),
         last_output: prepared.intro.clone(),
+        config: options.config.clone(),
+        switched_to: None,
+        start_profile: options.profile.clone(),
     };
     tui.game(&mut app, &mut session)
 }
@@ -988,6 +991,9 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         show_tools: options.show_tools,
         saves: prepared.saves.as_ref(),
         last_output: prepared.intro.clone(),
+        config: options.config.clone(),
+        switched_to: None,
+        start_profile: options.profile.clone(),
     };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -1415,6 +1421,9 @@ impl talecraft_tui::Driver for Session<'_> {
             app.push(kind, &text);
         }
         app.set_panels(self.game.panels(PLAYER));
+        if let Some(narrator) = self.narrator.as_deref() {
+            app.set_status(&narrator.label());
+        }
         true
     }
 
@@ -1432,9 +1441,99 @@ struct Session<'a> {
     saves: Option<&'a SaveTarget>,
     /// The last thing shown, kept as the recap of saves.
     last_output: String,
+    /// The config file (`--config`), for `/model`.
+    config: Option<PathBuf>,
+    /// The profile in use: `Some(Some(name))` after `/model <profile>`,
+    /// `Some(None)` after `/model <provider> <model>`, `None` while it's the one the
+    /// game started with (`--profile`, else the config's default).
+    switched_to: Option<Option<String>>,
+    /// `--profile`, if given.
+    start_profile: Option<String>,
 }
 
 impl Session<'_> {
+    /// `/model`: lists the profiles (`*` marks the one in use), or switches to a
+    /// profile, or to `<provider> <model>` without one.
+    fn switch_model(&mut self, choice: Option<String>) -> String {
+        let config = self
+            .config
+            .clone()
+            .or_else(Config::default_path)
+            .map(|path| Config::load(&path))
+            .transpose()
+            .map(|c| c.unwrap_or_default().with_key_fallback(has_key));
+        let config = match config {
+            Ok(config) => config,
+            Err(e) => return format!("Could not read the config: {e}"),
+        };
+        let current = match &self.switched_to {
+            Some(name) => name.clone(),
+            None => self
+                .start_profile
+                .clone()
+                .or_else(|| config.profile(None).ok().map(|p| p.name)),
+        };
+        let Some(choice) = choice else {
+            let mut lines = vec!["Narrator profiles (`/model <name>` to switch):".to_owned()];
+            for (name, spec) in &config.text {
+                let label = Provider::from_config(&config, Some(name), talecraft_ai::keys::lookup)
+                    .map(|p| p.label())
+                    .unwrap_or_else(|_| format!("{} · {}", spec.provider.as_str(), spec.model));
+                let mark = if current.as_deref() == Some(name.as_str()) {
+                    "*"
+                } else {
+                    " "
+                };
+                lines.push(format!("{mark} {name:<14} {label}"));
+            }
+            if config.text.is_empty() {
+                lines.push("  (none: run `talecraft setup`)".to_owned());
+            }
+            lines.push(
+                "Or `/model <provider> <model>`, e.g. `/model claude_code sonnet`.".to_owned(),
+            );
+            return lines.join("\n");
+        };
+        let Some(narrator) = self.narrator.as_deref_mut() else {
+            return "No narrator in this game yet: set one up from the menu's Settings (or \
+                    `talecraft setup`), then start the game again."
+                .to_owned();
+        };
+        let mut words = choice.split_whitespace();
+        let first = words.next().unwrap_or_default();
+        let (provider, what, name) = if config.text.contains_key(first) {
+            (
+                Provider::from_config(&config, Some(first), talecraft_ai::keys::lookup),
+                format!("profile `{first}`"),
+                Some(first.to_owned()),
+            )
+        } else if let (Some(kind), Some(model)) = (Kind::parse(first), words.next()) {
+            let spec = ProfileSpec::new(kind, model);
+            let profile = talecraft_ai::config::Profile {
+                name: first.to_owned(),
+                spec,
+            };
+            (
+                Provider::from_profile(&profile, talecraft_ai::keys::lookup),
+                format!("{} · {model}", kind.label()),
+                None,
+            )
+        } else {
+            return format!(
+                "There's no profile or provider `{first}`. Type /model to list the profiles."
+            );
+        };
+        match provider {
+            Ok(provider) => {
+                let label = provider.label();
+                narrator.set_provider(provider);
+                self.switched_to = Some(name);
+                format!("Now narrating with {what} ({label}). The story so far is kept.")
+            }
+            Err(e) => format!("Could not switch: {e}"),
+        }
+    }
+
     /// Handles one typed line. `None` means quit; otherwise the entries to show.
     /// Turns that change the game are autosaved.
     fn handle(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
@@ -1527,6 +1626,7 @@ impl Session<'_> {
         Some(match self.game.submit(PLAYER, line) {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => vec![(EntryKind::System, self.load(name))],
+            Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
             Reply::Context => vec![(
                 EntryKind::System,
                 match self.narrator.as_deref() {
