@@ -3498,6 +3498,7 @@ dependencies = [
  "talecraft-tui",
  "tempfile",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]
