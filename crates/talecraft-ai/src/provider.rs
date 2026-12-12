@@ -16,6 +16,8 @@ pub enum Provider {
     OpenAi(OpenAiCompat),
     /// Anthropic's Messages API.
     Anthropic(AnthropicClient),
+    /// Your installed Claude Code, run headless.
+    ClaudeCode(crate::claude_code::ClaudeCodeClient),
     /// Scripted replies, for tests.
     Mock(MockProvider),
 }
@@ -102,6 +104,9 @@ impl Provider {
                 profile.spec.provider.as_str()
             ));
         }
+        if profile.spec.provider == Kind::ClaudeCode {
+            return crate::claude_code::ClaudeCodeClient::new(profile).map(Provider::ClaudeCode);
+        }
         if profile.spec.provider == Kind::Anthropic {
             return AnthropicClient::new(profile, &env).map(Provider::Anthropic);
         }
@@ -127,6 +132,7 @@ impl Provider {
         match self {
             Provider::OpenAi(client) => client.chat(request).await,
             Provider::Anthropic(client) => client.chat(request).await,
+            Provider::ClaudeCode(client) => client.chat(request).await,
             Provider::Mock(mock) => Ok(mock.chat(request)),
         }
     }
@@ -136,6 +142,7 @@ impl Provider {
         match self {
             Provider::OpenAi(client) => client.label(),
             Provider::Anthropic(client) => client.label(),
+            Provider::ClaudeCode(client) => client.label(),
             Provider::Mock(_) => "mock".to_owned(),
         }
     }
