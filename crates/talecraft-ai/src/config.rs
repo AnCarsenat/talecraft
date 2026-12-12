@@ -83,6 +83,10 @@ pub enum Kind {
     Openai,
     /// OpenRouter.
     Openrouter,
+    /// Google's Gemini API (its OpenAI-compatible endpoint).
+    Gemini,
+    /// Groq.
+    Groq,
     /// Any other OpenAI-compatible server (`base_url` required).
     OpenaiCompat,
     /// Anthropic's Messages API (native, not OpenAI-compatible).
@@ -101,6 +105,8 @@ impl Kind {
             Kind::Koboldcpp => Some("http://localhost:5001/v1"),
             Kind::Openai => Some("https://api.openai.com/v1"),
             Kind::Openrouter => Some("https://openrouter.ai/api/v1"),
+            Kind::Gemini => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+            Kind::Groq => Some("https://api.groq.com/openai/v1"),
             Kind::OpenaiCompat => None,
             Kind::Anthropic => Some("https://api.anthropic.com/v1"),
             Kind::Mock => Some("mock://"),
@@ -112,9 +118,71 @@ impl Kind {
         match self {
             Kind::Openai => Some("OPENAI_API_KEY"),
             Kind::Openrouter => Some("OPENROUTER_API_KEY"),
+            Kind::Gemini => Some("GEMINI_API_KEY"),
+            Kind::Groq => Some("GROQ_API_KEY"),
             Kind::Anthropic => Some("ANTHROPIC_API_KEY"),
             _ => None,
         }
+    }
+
+    /// Hosted services with a preset, in the order setup offers them.
+    pub fn hosted() -> [Kind; 5] {
+        [
+            Kind::Anthropic,
+            Kind::Openrouter,
+            Kind::Openai,
+            Kind::Gemini,
+            Kind::Groq,
+        ]
+    }
+
+    /// The service's name for people, e.g. `OpenRouter`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Ollama => "Ollama",
+            Kind::Lmstudio => "LM Studio",
+            Kind::Llamacpp => "llama.cpp",
+            Kind::Koboldcpp => "KoboldCpp",
+            Kind::Openai => "OpenAI",
+            Kind::Openrouter => "OpenRouter",
+            Kind::Gemini => "Google Gemini",
+            Kind::Groq => "Groq",
+            Kind::OpenaiCompat => "OpenAI-compatible server",
+            Kind::Anthropic => "Anthropic (Claude)",
+            Kind::Mock => "Mock",
+        }
+    }
+
+    /// Where to get a key, for hosted services.
+    pub fn key_url(self) -> Option<&'static str> {
+        match self {
+            Kind::Anthropic => Some("https://console.anthropic.com/settings/keys"),
+            Kind::Openrouter => Some("https://openrouter.ai/keys"),
+            Kind::Openai => Some("https://platform.openai.com/api-keys"),
+            Kind::Gemini => Some("https://aistudio.google.com/apikey"),
+            Kind::Groq => Some("https://console.groq.com/keys"),
+            _ => None,
+        }
+    }
+
+    /// Parses a config name (`openrouter`), also accepting `-` for `_`.
+    pub fn parse(name: &str) -> Option<Kind> {
+        let name = name.trim().to_ascii_lowercase().replace('-', "_");
+        [
+            Kind::Ollama,
+            Kind::Lmstudio,
+            Kind::Llamacpp,
+            Kind::Koboldcpp,
+            Kind::Openai,
+            Kind::Openrouter,
+            Kind::Gemini,
+            Kind::Groq,
+            Kind::OpenaiCompat,
+            Kind::Anthropic,
+            Kind::Mock,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == name)
     }
 
     /// The name used in the config file.
@@ -126,6 +194,8 @@ impl Kind {
             Kind::Koboldcpp => "koboldcpp",
             Kind::Openai => "openai",
             Kind::Openrouter => "openrouter",
+            Kind::Gemini => "gemini",
+            Kind::Groq => "groq",
             Kind::OpenaiCompat => "openai_compat",
             Kind::Anthropic => "anthropic",
             Kind::Mock => "mock",

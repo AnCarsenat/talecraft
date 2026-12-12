@@ -890,9 +890,12 @@ respecting its terms of service.
 **Config:** `~/.config/talecraft/config.toml` holds named provider profiles
 (`[text.<name>]` with `provider`, `model`, and optional `base_url`, `api_key_env`,
 `temperature`, `max_tokens`, `timeout_secs`) and MCP servers. Presets: `ollama`,
-`lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `openai_compat`,
+`lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `gemini` (Google's
+OpenAI-compatible endpoint, `GEMINI_API_KEY`), `groq` (`GROQ_API_KEY`), `openai_compat`,
 `anthropic` (the native Messages API, with `effort` and `fallbacks` settings), and
-`mock` (a stand-in narrator for tests and demos).
+`mock` (a stand-in narrator for tests and demos). `talecraft models <provider>` lists
+a provider's models live (free OpenRouter models first, marked `free`; `--free` keeps
+only those).
 
 The Anthropic provider follows the Messages API rules:
 - It replays the assistant's raw content blocks unchanged within a turn's tool loop.
