@@ -48,6 +48,7 @@ stage_build() { cargo build --workspace --all-targets --locked; }
 stage_test() {
   cargo test --workspace --locked
   packaging/appimage/test-apprun.sh
+  scripts/test-install.sh
 }
 
 stage_protocol() {

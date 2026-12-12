@@ -129,6 +129,17 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
 
 ## Install
 
+**One line** (Linux x86_64, macOS Apple Silicon):
+
+```sh
+curl -sSfL https://raw.githubusercontent.com/AnCarsenat/talecraft/main/install.sh | sh
+```
+
+It downloads the latest nightly `talecraft`, checks it against `SHA256SUMS.txt`, and
+puts it in `~/.local/bin`. On other systems it builds from source with `cargo`. Run it
+again to update. To uninstall, delete `~/.local/bin/talecraft`. Windows: download the
+zip below.
+
 ### Nightly builds
 
 Every night, `main` is built and tested on Linux, macOS and Windows and published to
@@ -164,8 +175,6 @@ Versioned releases start at v0.1. The Godot client will ship as a separate downl
 
 ### From source
 
-The CLI builds today. So far it can validate scenarios (`talecraft check`): see [Status](#status).
-
 You need [Rust](https://rustup.rs) (stable) and a C compiler.
 
 ```sh
@@ -178,7 +187,7 @@ cargo build --release
 Or install the CLI directly:
 
 ```sh
-cargo install --git https://github.com/AnCarsenat/talecraft talecraft-cli
+cargo install --locked --git https://github.com/AnCarsenat/talecraft talecraft-cli
 ```
 
 ### A model to narrate
