@@ -166,9 +166,11 @@ pub fn run_game(walk: &Walkthrough, game: Game) -> Report {
                     Reply::Text(t) | Reply::Ask(t) | Reply::Chat(t) => t,
                     Reply::NeedsAgent(_) => "(mock narrator: nothing happens)".to_owned(),
                     Reply::Quit => "(quit)".to_owned(),
-                    Reply::Save(_) | Reply::Load(_) | Reply::Context | Reply::Model(_) => {
-                        "(not available in walkthroughs)".to_owned()
-                    }
+                    Reply::Save(_)
+                    | Reply::Load(_)
+                    | Reply::Context
+                    | Reply::Model(_)
+                    | Reply::Dev { .. } => "(not available in walkthroughs)".to_owned(),
                     Reply::Empty => String::new(),
                 };
             }

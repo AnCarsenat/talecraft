@@ -54,6 +54,14 @@ pub enum Input {
         /// The message.
         text: String,
     },
+    /// `!name args`: a developer command (usage, logs, state, folders). Never part of
+    /// the story and never sent to agents.
+    Dev {
+        /// Lowercased command name, without the `!`. Empty for a bare `!`.
+        name: String,
+        /// Everything after the name, trimmed.
+        args: String,
+    },
 }
 
 /// Parses one input line.
@@ -98,6 +106,13 @@ pub fn parse(line: &str) -> Input {
         '#' => Input::TableChat {
             text: rest.trim().to_owned(),
         },
+        '!' => {
+            let (name, args) = split_word(rest.trim_start());
+            Input::Dev {
+                name: name.to_lowercase(),
+                args: args.to_owned(),
+            }
+        }
         _ => Input::InStory {
             text: line.to_owned(),
         },
@@ -211,6 +226,7 @@ pub fn hint(text: &str) -> &'static str {
         Some('?') => "ask (changes nothing)",
         Some('~') => "narrate",
         Some('#') => "table chat",
+        Some('!') => "developer command",
         Some('\\') => "say/do (escaped)",
         Some(_) => "say/do",
     }

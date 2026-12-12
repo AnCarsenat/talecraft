@@ -675,3 +675,58 @@ fn model_lists_profiles_and_switches_in_the_middle_of_a_game() {
         "the list marks the new one: {out}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn bang_commands_show_usage_logs_paths_state_and_open_folders() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[text.demo]\nprovider = \"mock\"\nmodel = \"stand-in\"\n",
+    )
+    .unwrap();
+    let mut child = talecraft()
+        .args([
+            "play",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/00-hello-cave"),
+            "--plain",
+            "--config",
+        ])
+        .arg(&config)
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("TALECRAFT_OPEN", "true")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"!usage\nhello cave\n!usage\n!logs\n!paths\n!state /world/start\n!open saves\n!nope\n!help\n/quit\n")
+        .unwrap();
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("No narrator turns yet"), "{out}");
+    assert!(out.contains("mock: 1 turns"), "{out}");
+    assert!(
+        out.contains("mock · ") && out.contains("tokens"),
+        "logs: {out}"
+    );
+    assert!(
+        out.contains("saves")
+            && out.contains("config")
+            && out.contains(&dir.path().display().to_string()),
+        "paths: {out}"
+    );
+    assert!(
+        out.contains("Opening") && out.contains("(with true)"),
+        "{out}"
+    );
+    assert!(out.contains("Unknown developer command `!nope`"), "{out}");
+    assert!(
+        out.contains("!open [scenario|saves|config|data]"),
+        "help: {out}"
+    );
+}
