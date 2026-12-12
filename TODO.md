@@ -35,6 +35,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: `input.complete`: Tab completion for commands, arguments, agent and player names
 - [x] feat: walkthrough tests (`*.walk`) + `talecraft test`
 - [x] feat: `talecraft play` in the terminal (commands only until the narrator lands)
+- [x] feat: scenario library: bundled examples unpacked to the data folder, your own in `scenarios/`, `talecraft play <name>` from anywhere, `talecraft list`
 - [x] feat: meta commands: `/help`, `/undo`, `/rewind`, `/again`, `/quit`
 - [ ] feat: meta commands: `/save`, `/load`, `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
