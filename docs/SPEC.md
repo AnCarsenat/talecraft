@@ -105,7 +105,7 @@ Companion documents:
 │  Providers: text / image (local, API)      MCP client ──► MCP servers   │
 └──────┬──────────────────────────┬──────────────────────┬────────────────┘
        │ Talecraft Protocol       │                      │ MCP (server side)
-   in-process              WebSocket (remote)     talecraft mcp
+   in-process              WebSocket (remote)     talecraft mcp serve
        │                    │          │                 │
    ┌───▼───┐          ┌─────▼─┐   ┌────▼──┐     external agents
    │  TUI  │          │  TUI  │   │ Godot │     (Claude Code, etc.)
@@ -921,10 +921,13 @@ resources can be read like docs.
   description and input schema. They are called inside the turn loop, and shown as
   ⚙ lines with `--show-tools`. A server that fails to start is reported at game start
   and skipped.
+- `talecraft mcp add <name> <command> [args...]` starts the server once to check it
+  (listing its tools) and, only if it works, writes `[mcp.<name>]` to the config.
+  `talecraft mcp list` and `talecraft mcp remove <name>` manage the list.
 - Not yet: HTTP servers, scenario `[mcp] wants` with per-scenario approval, resources
   as docs, and sub-agent access.
 
-**As a server (`talecraft mcp`):** an external agent can play, run or author a session:
+**As a server (`talecraft mcp serve`):** an external agent can play, run or author a session:
 - **Tools:** `submit_input`, `get_state`, `list_docs`, `read_doc`, `edit_doc`,
   `edit_script`, `run_walkthroughs`...
 - **Resources:** docs, assets, the transcript, state.

@@ -32,6 +32,28 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+enum McpAction {
+    /// Add a stdio MCP server and check that it starts, e.g.
+    /// `talecraft mcp add fs npx -y @modelcontextprotocol/server-filesystem ~/notes`.
+    Add {
+        /// A short name: lowercase letters, digits, `-` and `_`.
+        name: String,
+        /// The program to start.
+        command: String,
+        /// Its arguments.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// List the configured servers.
+    List,
+    /// Remove a server.
+    Remove {
+        /// Its name.
+        name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum KeyAction {
     /// Store a key, e.g. `talecraft key set ANTHROPIC_API_KEY` (typed hidden, or piped).
     Set {
@@ -78,6 +100,11 @@ enum Command {
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
+    /// Add, list or remove MCP servers whose tools the narrator may use.
+    Mcp {
+        #[command(subcommand)]
+        action: McpAction,
+    },
     /// Manage API keys in your system's encrypted keyring (never in a file).
     Key {
         #[command(subcommand)]
@@ -113,6 +140,7 @@ fn main() -> ExitCode {
         Some(Command::Test { path }) => test(path),
         Some(Command::List) => list(),
         Some(Command::Key { action }) => key(action),
+        Some(Command::Mcp { action }) => mcp(action),
         None => main_menu(PlayOptions {
             profile: None,
             config: None,
@@ -155,6 +183,88 @@ fn read_secret(prompt: &str) -> io::Result<String> {
     disable_raw_mode()?;
     println!();
     result.map(|()| secret.trim().to_owned())
+}
+
+fn mcp(action: McpAction) -> ExitCode {
+    let Some(path) = Config::default_path() else {
+        eprintln!("error: no config location (HOME is not set)");
+        return ExitCode::FAILURE;
+    };
+    let result = match action {
+        McpAction::Add {
+            name,
+            command,
+            args,
+        } => mcp_add(&path, name, command, args),
+        McpAction::List => Config::load(&path).map(|config| {
+            if config.mcp.is_empty() {
+                println!(
+                    "No MCP servers. Add one with `talecraft mcp add <name> <command> [args...]`."
+                );
+            }
+            for (name, spec) in config.mcp {
+                let target = match (&spec.command, &spec.url) {
+                    (Some(command), _) => std::iter::once(command.as_str())
+                        .chain(spec.args.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    (None, Some(url)) => url.clone(),
+                    (None, None) => "(no command)".to_owned(),
+                };
+                println!("{name:<16} {target}");
+            }
+        }),
+        McpAction::Remove { name } => {
+            Config::write_mcp(&path, &name, None).map(|()| println!("Removed MCP server {name}."))
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn mcp_add(path: &Path, name: String, command: String, args: Vec<String>) -> Result<(), String> {
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !valid {
+        return Err(format!(
+            "`{name}` is not a valid server name: use lowercase letters, digits, `-` and `_`"
+        ));
+    }
+    let spec = talecraft_mcp::ServerSpec {
+        command: Some(command),
+        args,
+        url: None,
+    };
+    println!("Starting {name} to check it...");
+    let (hub, errors) = runtime()?.block_on(Hub::connect(vec![(name.clone(), spec.clone())]));
+    if let Some(error) = errors.first() {
+        return Err(format!(
+            "{error}\nNothing was added. Check the command and try again."
+        ));
+    }
+    let tools: Vec<String> = hub
+        .tools()
+        .into_iter()
+        .map(|t| {
+            t.name
+                .trim_start_matches(&format!("mcp_{name}_"))
+                .to_owned()
+        })
+        .collect();
+    Config::write_mcp(path, &name, Some(&spec))?;
+    println!(
+        "Added MCP server {name}: {} tools ({}). The narrator can use them in your next game.",
+        tools.len(),
+        tools.join(", ")
+    );
+    Ok(())
 }
 
 fn key(action: KeyAction) -> ExitCode {
