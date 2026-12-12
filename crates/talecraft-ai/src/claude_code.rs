@@ -14,6 +14,9 @@ use crate::chat::{ChatRequest, ChatResponse, Role, Usage};
 use crate::config::Profile;
 use crate::provider::ProviderError;
 
+/// Numbers each call's system prompt file, so concurrent calls never share one.
+static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Model aliases Claude Code accepts, offered by setup. `default` passes no `--model`.
 pub const MODELS: [&str; 4] = ["default", "opus", "sonnet", "haiku"];
 
@@ -66,7 +69,8 @@ impl ClaudeCodeClient {
             .filter(|m| m.role == Role::System)
             .map(|m| m.content.as_str())
             .collect();
-        let system_file = self.workdir.join("system-prompt.md");
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let system_file = self.workdir.join(format!("system-prompt-{call}.md"));
         std::fs::write(&system_file, system.join("\n\n")).map_err(|e| ProviderError::BadReply {
             url: self.place(),
             detail: format!("could not write {}: {e}", system_file.display()),
@@ -97,8 +101,9 @@ impl ClaudeCodeClient {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(prompt.as_bytes()).await;
         }
-        let output = tokio::time::timeout(self.timeout, child.wait_with_output())
-            .await
+        let output = tokio::time::timeout(self.timeout, child.wait_with_output()).await;
+        let _ = std::fs::remove_file(&system_file);
+        let output = output
             .map_err(|_| ProviderError::BadReply {
                 url: self.place(),
                 detail: format!("no answer within {} s", self.timeout.as_secs()),

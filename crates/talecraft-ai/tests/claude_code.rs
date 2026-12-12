@@ -12,7 +12,10 @@ use talecraft_ai::provider::{Provider, ProviderError};
 fn fake_claude(dir: &std::path::Path, reply: &serde_json::Value) -> std::path::PathBuf {
     let path = dir.join("claude");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args}'\ncat > '{stdin}'\npwd > '{cwd}'\ncat <<'JSON'\n{reply}\nJSON\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args}'\n\
+         prev=\nfor a in \"$@\"; do [ \"$prev\" = --system-prompt-file ] && cp \"$a\" '{system}'; prev=$a; done\n\
+         cat > '{stdin}'\npwd > '{cwd}'\ncat <<'JSON'\n{reply}\nJSON\n",
+        system = dir.join("system").display(),
         args = dir.join("args").display(),
         stdin = dir.join("stdin").display(),
         cwd = dir.join("cwd").display(),
@@ -87,9 +90,8 @@ async fn runs_claude_headless_without_its_own_tools_and_parses_tool_calls() {
         args.contains(&"--strict-mcp-config".to_owned())
             && args.contains(&"--no-session-persistence".to_owned())
     );
-    let system =
-        std::fs::read_to_string(after("--system-prompt-file").expect("a system prompt file"))
-            .unwrap();
+    assert!(after("--system-prompt-file").is_some(), "{args:?}");
+    let system = std::fs::read_to_string(dir.path().join("system")).unwrap();
     assert!(
         system.contains("You narrate a cave.") && system.contains("<tool_call>"),
         "{system}"
@@ -97,6 +99,11 @@ async fn runs_claude_headless_without_its_own_tools_and_parses_tool_calls() {
 
     let stdin = std::fs::read_to_string(dir.path().join("stdin")).unwrap();
     assert!(stdin.contains("I light the lamp"), "{stdin}");
+    let prompt_file = after("--system-prompt-file").unwrap_or_default();
+    assert!(
+        !std::path::Path::new(&prompt_file).exists(),
+        "the prompt file is removed after the call"
+    );
     let cwd = std::fs::read_to_string(dir.path().join("cwd")).unwrap();
     assert!(
         !cwd.trim().is_empty()
