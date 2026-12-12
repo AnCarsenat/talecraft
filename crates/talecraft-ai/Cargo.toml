@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+keyring.workspace = true
 reqwest.workspace = true
 talecraft-core.workspace = true
 talecraft-mcp.workspace = true

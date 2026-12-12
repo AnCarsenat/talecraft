@@ -6,6 +6,7 @@ mod anthropic;
 pub mod chat;
 pub mod config;
 pub mod detect;
+pub mod keys;
 pub mod mock;
 mod openai;
 pub mod provider;

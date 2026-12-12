@@ -32,6 +32,22 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+enum KeyAction {
+    /// Store a key, e.g. `talecraft key set ANTHROPIC_API_KEY` (typed hidden, or piped).
+    Set {
+        /// The variable name the profile reads (e.g. ANTHROPIC_API_KEY).
+        name: String,
+    },
+    /// Delete a stored key.
+    Remove {
+        /// The variable name.
+        name: String,
+    },
+    /// Show where each known key comes from (never the key itself).
+    Status,
+}
+
+#[derive(Debug, Subcommand)]
 enum Command {
     /// Check a scenario folder: list its docs, scripts, walkthroughs and assets, and
     /// report problems. Exits 1 if the scenario cannot be loaded.
@@ -62,6 +78,11 @@ enum Command {
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
+    /// Manage API keys in your system's encrypted keyring (never in a file).
+    Key {
+        #[command(subcommand)]
+        action: KeyAction,
+    },
     /// Run the walkthrough tests (`*.walk`) of a scenario, or of every scenario in a
     /// folder. Exits 1 if any fails.
     Test {
@@ -91,11 +112,132 @@ fn main() -> ExitCode {
         ),
         Some(Command::Test { path }) => test(path),
         Some(Command::List) => list(),
+        Some(Command::Key { action }) => key(action),
         None => main_menu(PlayOptions {
             profile: None,
             config: None,
             show_tools: false,
         }),
+    }
+}
+
+/// Reads a line without echoing it, when stdin is a terminal.
+fn read_secret(prompt: &str) -> io::Result<String> {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
+    use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+    if !io::stdin().is_terminal() {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        return Ok(line.trim().to_owned());
+    }
+    print!("{prompt}");
+    io::stdout().flush()?;
+    enable_raw_mode()?;
+    let mut secret = String::new();
+    let result = loop {
+        match read() {
+            Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    secret.clear();
+                    break Ok(());
+                }
+                KeyCode::Char(c) => secret.push(c),
+                KeyCode::Backspace => {
+                    secret.pop();
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+    };
+    disable_raw_mode()?;
+    println!();
+    result.map(|()| secret.trim().to_owned())
+}
+
+fn key(action: KeyAction) -> ExitCode {
+    use talecraft_ai::keys::{KeyStore, OsKeyring};
+    let check = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    };
+    match action {
+        KeyAction::Set { name } | KeyAction::Remove { name } if !check(&name) => {
+            eprintln!("error: `{name}` should look like ANTHROPIC_API_KEY (capitals, digits, _)");
+            ExitCode::FAILURE
+        }
+        KeyAction::Set { name } => {
+            let secret =
+                match read_secret(&format!("Paste the key for {name} (hidden), then Enter: ")) {
+                    Ok(secret) if !secret.is_empty() => secret,
+                    Ok(_) => {
+                        eprintln!("Nothing stored.");
+                        return ExitCode::FAILURE;
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+            match OsKeyring.set(&name, &secret) {
+                Ok(()) => {
+                    println!(
+                        "Stored {name} in your system keyring (encrypted, unlocked with your login)."
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("error: {e}. You can still set {name} as an environment variable.");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        KeyAction::Remove { name } => match OsKeyring.remove(&name) {
+            Ok(()) => {
+                println!("Removed {name} from your system keyring.");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        KeyAction::Status => {
+            let mut names = vec![
+                "ANTHROPIC_API_KEY".to_owned(),
+                "ANTHROPIC_AUTH_TOKEN".to_owned(),
+                "OPENAI_API_KEY".to_owned(),
+                "OPENROUTER_API_KEY".to_owned(),
+            ];
+            if let Some(config) = Config::default_path().and_then(|p| Config::load(&p).ok()) {
+                for spec in config.text.values() {
+                    if let Some(var) = &spec.api_key_env
+                        && !names.contains(var)
+                    {
+                        names.push(var.clone());
+                    }
+                }
+            }
+            for name in names {
+                let from_env = std::env::var(&name).is_ok_and(|v| !v.trim().is_empty());
+                let place = if from_env {
+                    "set (environment)"
+                } else if OsKeyring.get(&name).is_some() {
+                    "set (system keyring)"
+                } else {
+                    "not set"
+                };
+                println!("{name:<22} {place}");
+            }
+            println!(
+                "\nStore one with `talecraft key set <NAME>`. Keys are never written to a file."
+            );
+            ExitCode::SUCCESS
+        }
     }
 }
 
@@ -200,7 +342,7 @@ fn narrator_for(
             path.display()
         ));
     }
-    let provider = Provider::from_config(&config, profile, |var| std::env::var(var).ok())?;
+    let provider = Provider::from_config(&config, profile, talecraft_ai::keys::lookup)?;
     Ok(Narrator::new(provider, &scenario.title(), &scenario.docs))
 }
 
@@ -533,9 +675,11 @@ fn profile_label(options: &PlayOptions) -> String {
     if config.text.is_empty() && options.profile.is_none() {
         return "no narrator configured".to_owned();
     }
-    Provider::from_config(&config, options.profile.as_deref(), |var| {
-        std::env::var(var).ok()
-    })
+    Provider::from_config(
+        &config,
+        options.profile.as_deref(),
+        talecraft_ai::keys::lookup,
+    )
     .map(|p| p.label())
     .unwrap_or_else(|_| "narrator not ready (see /help)".to_owned())
 }
@@ -600,9 +744,9 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
-const API_HELP: &str = "To use a hosted model, put its key in an environment variable \
-(ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY; keys never go in the config \
-file), then add a profile to ~/.config/talecraft/config.toml, for example: \
+const API_HELP: &str = "To use a hosted model, store its key in your system's encrypted \
+keyring with `talecraft key set ANTHROPIC_API_KEY` (or OPENAI_API_KEY, OPENROUTER_API_KEY; \
+an environment variable works too; keys never go in the config file), then add a profile to ~/.config/talecraft/config.toml, for example: \
 [text.claude] provider = \"anthropic\", model = \"claude-opus-5-5\". See the README.";
 
 /// The narrator setup screen (UI.md §4.1): local servers found on this computer, the
