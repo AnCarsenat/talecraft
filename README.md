@@ -360,6 +360,11 @@ Credential Manager on Windows. `talecraft key status` shows where each key comes
 without printing it. An environment variable with the same name wins over the
 keyring. Keys are never stored in the config, scenarios, saves or logs.
 
+No profile configured? A stored Anthropic key (or `ANTHROPIC_AUTH_TOKEN`) is enough:
+Talecraft then narrates with Claude Opus 5.5 (`claude-opus-5-5`). Any profile you add
+takes over. `TALECRAFT_KEYRING=off` makes Talecraft ignore the keyring (for scripts
+and CI).
+
 ## Status
 
 | Milestone | State |
