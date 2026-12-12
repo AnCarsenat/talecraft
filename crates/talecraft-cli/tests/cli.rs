@@ -730,3 +730,57 @@ fn bang_commands_show_usage_logs_paths_state_and_open_folders() {
         "help: {out}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn examples_play_from_your_copy_which_you_can_edit_and_reload_mid_game() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let mut child = talecraft()
+        .args(["play", "hello-cave", "--plain"])
+        .env("XDG_DATA_HOME", &data)
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("TALECRAFT_OPEN", "true")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let copy = data.join("talecraft/scenarios/00-hello-cave");
+    stdin.write_all(b"!edit\n!edit rooms/attic.md\n").unwrap();
+    stdin.flush().unwrap();
+    // Wait for the game to copy the example (at startup), then write a new room while
+    // it runs, and reload. Either order with the game's `!edit` is fine: it only
+    // creates the file when it doesn't exist yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !copy.join("story.md").is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the example was never copied"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::fs::create_dir_all(copy.join("rooms")).unwrap();
+    std::fs::write(
+        copy.join("rooms/attic.md"),
+        "---\ndata:\n  rooms:\n    attic:\n      name: Attic\n      desc: Dusty beams.\n---\n# Attic\n",
+    )
+    .unwrap();
+    stdin
+        .write_all(b"!reload\n!state /world/rooms/attic/name\n/quit\n")
+        .unwrap();
+    drop(stdin);
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(
+        copy.is_dir(),
+        "the example was copied into your scenarios: {out}"
+    );
+    assert!(out.contains(".md"), "!edit lists the files: {out}");
+    assert!(out.contains("Opening") && out.contains("attic.md"), "{out}");
+    assert!(
+        out.contains("Reloaded") && out.contains("1 new room"),
+        "{out}"
+    );
+    assert!(out.contains("\"Attic\""), "{out}");
+}

@@ -54,6 +54,8 @@ pub struct Entry {
 #[derive(Debug, Clone)]
 pub struct Library {
     entries: Vec<Entry>,
+    /// The player's own scenarios (`scenarios/`), where examples are copied to play.
+    mine: PathBuf,
 }
 
 /// `$XDG_DATA_HOME/talecraft`, or `~/.local/share/talecraft`.
@@ -81,8 +83,40 @@ impl Library {
         fs::create_dir_all(&mine).map_err(|e| format!("{}: {e}", mine.display()))?;
 
         let mut entries = read_dir(&mine, Source::Mine);
-        entries.extend(read_dir(&data_dir.join("examples"), Source::Example));
-        Ok(Library { entries })
+        // An example you already have a copy of is listed once: as yours.
+        let copied: Vec<String> = entries
+            .iter()
+            .map(|e| short_name(&e.name).to_owned())
+            .collect();
+        entries.extend(
+            read_dir(&data_dir.join("examples"), Source::Example)
+                .into_iter()
+                .filter(|e| !copied.iter().any(|c| c == short_name(&e.name))),
+        );
+        Ok(Library { entries, mine })
+    }
+
+    /// Finds a scenario to play. Games always run from the player's own folder: an
+    /// example is copied into `scenarios/` the first time (and that copy is used from
+    /// then on, so it can be edited, and updates to the examples never touch it).
+    pub fn playable(&mut self, query: &str) -> Result<Entry, String> {
+        let found = self.find(query)?;
+        if found.source == Source::Mine {
+            return Ok(found);
+        }
+        let target = self.mine.join(&found.name);
+        if !target.exists() {
+            copy_dir(&found.path, &target).map_err(|e| {
+                format!("could not copy {} to {}: {e}", found.name, target.display())
+            })?;
+        }
+        let copy = entry(target, Source::Mine);
+        if let Some(slot) = self.entries.iter_mut().find(|e| e.path == found.path) {
+            *slot = copy.clone();
+        }
+        self.entries
+            .sort_by_key(|e| (e.source == Source::Example, e.name.clone()));
+        Ok(copy)
     }
 
     /// Every scenario: the player's own first, then the examples, each sorted by name.
@@ -223,6 +257,21 @@ fn install_examples(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     write_dir(&EXAMPLES, dir)?;
     fs::write(stamp_file, stamp)
+}
+
+/// Copies a folder and everything in it.
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for child in fs::read_dir(from)? {
+        let child = child?;
+        let target = to.join(child.file_name());
+        if child.file_type()?.is_dir() {
+            copy_dir(&child.path(), &target)?;
+        } else {
+            fs::copy(child.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 fn write_dir(source: &Dir<'_>, target: &Path) -> std::io::Result<()> {

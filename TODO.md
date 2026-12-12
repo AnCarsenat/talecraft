@@ -69,6 +69,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: tool registry with JSON schemas, validation, permissions per mode
 - [x] feat: JSON-in-text tool fallback for models without native tool calling (`tools = auto|native|text`; auto switches on refusal)
 - [ ] feat: retry a malformed text tool call with a correction message
+- [x] feat: games run from the user's folder; examples copied on first play; `!edit` and `!reload` mid-game
+- [ ] feat: online scenario catalog in the browser (`/import <git url|zip>`), and "reset to the original" for copied examples
 - [x] feat: `!` developer commands: usage, logs, state, history, paths, open folders
 - [x] feat: directed stories: `offer_choices` tool, `/choices on|off`, numbers pick
 - [ ] feat: choices as buttons in the Godot client; odds shown on choices

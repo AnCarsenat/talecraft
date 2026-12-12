@@ -57,7 +57,17 @@ pub struct Completion {
 
 /// Developer commands (`!`): (completion, usage, help). `state` and `history` are
 /// answered by the core; the frontend answers the rest.
-pub const DEV_COMMANDS: [(&str, &str, &str); 7] = [
+pub const DEV_COMMANDS: [(&str, &str, &str); 9] = [
+    (
+        "!edit ",
+        "!edit [file]",
+        "Edit the scenario: list its files, or open one (new files are created).",
+    ),
+    (
+        "!reload",
+        "!reload",
+        "Reload the scenario's docs and scripts, keeping the game.",
+    ),
     ("!usage", "!usage", "Tokens used this session, per model."),
     (
         "!logs ",
@@ -820,6 +830,68 @@ impl Game {
         chance: u32,
     ) -> Result<(crate::dice::Check, crate::state::Change), String> {
         crate::dice::check(&mut self.state, chance)
+    }
+
+    /// Swaps the scenario's mechanics (its scripts), e.g. after editing them mid-game.
+    pub fn set_mechanics(&mut self, mechanics: Mechanics) {
+        self.mechanics = mechanics;
+    }
+
+    /// Merges a freshly loaded world (`/world` from the scenario's docs) into the game,
+    /// as one undoable turn. New rooms and items are added. For existing ones, what the
+    /// docs describe (name, desc, exits, aliases, ...) is updated, but what play changed
+    /// stays: room `items`, item `lit`, and everything outside rooms and items.
+    /// Returns a summary.
+    pub fn reload_world(&mut self, player: &str, fresh: &serde_json::Value) -> String {
+        const PLAYED: [&str; 2] = ["items", "lit"];
+        let mut changes = Vec::new();
+        let mut added = [0usize; 2];
+        let mut updated = 0usize;
+        for (index, kind) in ["rooms", "items"].into_iter().enumerate() {
+            let Some(entries) = fresh.get(kind).and_then(serde_json::Value::as_object) else {
+                continue;
+            };
+            for (id, value) in entries {
+                let path = format!("/world/{kind}/{id}");
+                match self.state.get(&path).cloned() {
+                    None => {
+                        if let Ok(change) = self.state.set(&path, value.clone()) {
+                            changes.push(change);
+                            added[index] += 1;
+                        }
+                    }
+                    Some(current) => {
+                        let Some(fields) = value.as_object() else {
+                            continue;
+                        };
+                        let mut touched = false;
+                        for (field, new) in fields {
+                            if PLAYED.contains(&field.as_str()) || current.get(field) == Some(new) {
+                                continue;
+                            }
+                            if let Ok(change) =
+                                self.state.set(&format!("{path}/{field}"), new.clone())
+                            {
+                                changes.push(change);
+                                touched = true;
+                            }
+                        }
+                        updated += usize::from(touched);
+                    }
+                }
+            }
+        }
+        let plural =
+            |n: usize, word: &str| format!("{n} new {word}{}", if n == 1 { "" } else { "s" });
+        let summary = format!(
+            "{}, {}, {updated} updated",
+            plural(added[0], "room"),
+            plural(added[1], "item")
+        );
+        if !changes.is_empty() {
+            self.log.record(player, "!reload", &summary, changes);
+        }
+        summary
     }
 
     /// `!state` and `!history` here; other developer commands go to the frontend.

@@ -132,6 +132,17 @@ impl Narrator {
             .collect()
     }
 
+    /// Takes in edited scenario docs mid-game (`!reload`): the system prompt, lore,
+    /// readable docs and sub-agents change; the story so far, the model and MCP tools
+    /// are kept.
+    pub fn reload(&mut self, title: &str, docs: &[Doc]) {
+        title.clone_into(&mut self.title);
+        self.scenario = scenario_text(docs);
+        self.docs = docs.iter().filter(|d| readable(d)).cloned().collect();
+        self.agents = docs.iter().filter_map(sub_agent).collect();
+        self.all_docs = docs.to_vec();
+    }
+
     /// Switches the model behind the narrator. The story so far is kept, so the new
     /// model picks up where the old one stopped.
     pub fn set_provider(&mut self, provider: Provider) {
