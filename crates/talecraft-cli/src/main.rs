@@ -56,9 +56,15 @@ enum McpAction {
 #[derive(Debug, Subcommand)]
 enum KeyAction {
     /// Store a key, e.g. `talecraft key set ANTHROPIC_API_KEY` (typed hidden, or piped).
+    ///
+    /// `talecraft key set ANTHROPIC_API_KEY` asks for it (hidden, like sudo);
+    /// `talecraft key set ANTHROPIC_API_KEY sk-ant-...` or `talecraft key set sk-ant-...`
+    /// take it directly (the name is guessed from the key's prefix).
     Set {
-        /// The variable name the profile reads (e.g. ANTHROPIC_API_KEY).
+        /// The variable name the profile reads (e.g. ANTHROPIC_API_KEY), or the key.
         name: String,
+        /// The key, if not asked for.
+        value: Option<String>,
     },
     /// Delete a stored key.
     Remove {
@@ -169,8 +175,7 @@ fn read_secret(prompt: &str) -> io::Result<String> {
     // on regardless), so pastes must be read too, not only key presses.
     let _ = execute!(io::stdout(), EnableBracketedPaste);
     let mut secret = String::new();
-    // One dot per character, so you can see a paste arrived without showing the key.
-    let mut out = io::stdout();
+    // Like sudo: nothing is shown while typing or pasting.
     let result = loop {
         match read() {
             Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
@@ -179,24 +184,16 @@ fn read_secret(prompt: &str) -> io::Result<String> {
                     secret.clear();
                     break Ok(());
                 }
-                KeyCode::Char(c) => {
-                    secret.push(c);
-                    let _ = write!(out, "•");
-                }
-                KeyCode::Backspace if secret.pop().is_some() => {
-                    let _ = write!(out, "\u{8} \u{8}");
+                KeyCode::Char(c) => secret.push(c),
+                KeyCode::Backspace => {
+                    secret.pop();
                 }
                 _ => {}
             },
-            Ok(Event::Paste(text)) => {
-                let text = text.trim();
-                secret.push_str(text);
-                let _ = write!(out, "{}", "•".repeat(text.chars().count()));
-            }
+            Ok(Event::Paste(text)) => secret.push_str(text.trim()),
             Ok(_) => {}
             Err(e) => break Err(e),
         }
-        let _ = out.flush();
     };
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     disable_raw_mode()?;
@@ -286,43 +283,83 @@ fn mcp_add(path: &Path, name: String, command: String, args: Vec<String>) -> Res
     Ok(())
 }
 
+/// `ANTHROPIC_API_KEY`-style: capitals, digits and `_`.
+fn valid_key_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The variable a key belongs to, from its prefix.
+fn guess_key_name(key: &str) -> Option<&'static str> {
+    if key.starts_with("sk-ant-oat") {
+        Some("ANTHROPIC_AUTH_TOKEN")
+    } else if key.starts_with("sk-ant-") {
+        Some("ANTHROPIC_API_KEY")
+    } else if key.starts_with("sk-or-") {
+        Some("OPENROUTER_API_KEY")
+    } else if key.starts_with("sk-") {
+        Some("OPENAI_API_KEY")
+    } else {
+        None
+    }
+}
+
+/// `key set` arguments to (variable name, key if given). Errors never contain the key.
+fn key_target(first: String, second: Option<String>) -> Result<(String, Option<String>), String> {
+    let first = first.trim().to_owned();
+    if valid_key_name(&first) {
+        return Ok((first, second.map(|v| v.trim().to_owned())));
+    }
+    if second.is_some() {
+        return Err("the first argument should be a name like ANTHROPIC_API_KEY".to_owned());
+    }
+    match guess_key_name(&first) {
+        Some(name) => Ok((name.to_owned(), Some(first))),
+        None if first.len() > 20 => Err(
+            "can't tell which provider this key is for: use `talecraft key set NAME KEY`, \
+             e.g. `talecraft key set ANTHROPIC_API_KEY <key>`"
+                .to_owned(),
+        ),
+        None => Err(format!(
+            "`{first}` should look like ANTHROPIC_API_KEY (capitals, digits, _)"
+        )),
+    }
+}
+
 fn key(action: KeyAction) -> ExitCode {
     use talecraft_ai::keys::{KeyStore, OsKeyring};
-    let check = |name: &str| {
-        !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-    };
     match action {
-        KeyAction::Set { name } | KeyAction::Remove { name } if !check(&name) => {
-            if name.starts_with("sk-") || name.len() > 40 {
-                // Never echo it: this looks like the key itself.
+        KeyAction::Set { name, value } => {
+            let (name, given) = match key_target(name, value) {
+                Ok(target) => target,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if given.is_some() {
                 eprintln!(
-                    "error: that looks like the key itself. Give the variable name instead, \
-                     e.g. `talecraft key set ANTHROPIC_API_KEY`; you'll be asked for the key \
-                     next (hidden).\nIt's now in your shell history: consider removing it there."
-                );
-            } else {
-                eprintln!(
-                    "error: `{name}` should look like ANTHROPIC_API_KEY (capitals, digits, _)"
+                    "(The key is in your shell history now. Tip: start the command with a \
+                     space to keep it out, with HISTCONTROL=ignorespace in bash or \
+                     setopt HIST_IGNORE_SPACE in zsh.)"
                 );
             }
-            ExitCode::FAILURE
-        }
-        KeyAction::Set { name } => {
-            let secret =
-                match read_secret(&format!("Paste the key for {name} (hidden), then Enter: ")) {
-                    Ok(secret) if !secret.is_empty() => secret,
-                    Ok(_) => {
-                        eprintln!("Nothing stored.");
-                        return ExitCode::FAILURE;
-                    }
-                    Err(e) => {
-                        eprintln!("error: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                };
+            let secret = match given
+                .map(Ok)
+                .unwrap_or_else(|| read_secret(&format!("[talecraft] key for {name}: ")))
+            {
+                Ok(secret) if !secret.is_empty() => secret,
+                Ok(_) => {
+                    eprintln!("Nothing stored.");
+                    return ExitCode::FAILURE;
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             match OsKeyring.set(&name, &secret) {
                 Ok(()) => {
                     println!(
@@ -335,6 +372,10 @@ fn key(action: KeyAction) -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        KeyAction::Remove { name } if !valid_key_name(&name) => {
+            eprintln!("error: `{name}` should look like ANTHROPIC_API_KEY (capitals, digits, _)");
+            ExitCode::FAILURE
         }
         KeyAction::Remove { name } => match OsKeyring.remove(&name) {
             Ok(()) => {
@@ -1593,5 +1634,55 @@ mod tests {
         assert_eq!(human_size(1023), "1023 B");
         assert_eq!(human_size(1536), "1.5 KB");
         assert_eq!(human_size(5 * 1024 * 1024), "5.0 MB");
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::key_target;
+
+    fn target(a: &str, b: Option<&str>) -> Result<(String, Option<String>), String> {
+        key_target(a.to_owned(), b.map(str::to_owned))
+    }
+
+    #[test]
+    fn key_set_takes_a_name_a_name_and_key_or_just_a_key() {
+        assert_eq!(
+            target("ANTHROPIC_API_KEY", None),
+            Ok(("ANTHROPIC_API_KEY".into(), None))
+        );
+        assert_eq!(
+            target("OPENAI_API_KEY", Some(" sk-abc ")),
+            Ok(("OPENAI_API_KEY".into(), Some("sk-abc".into())))
+        );
+        for (key, name) in [
+            ("sk-ant-api03-xyz", "ANTHROPIC_API_KEY"),
+            ("sk-ant-oat01-xyz", "ANTHROPIC_AUTH_TOKEN"),
+            ("sk-or-v1-xyz", "OPENROUTER_API_KEY"),
+            ("sk-proj-xyz", "OPENAI_API_KEY"),
+        ] {
+            assert_eq!(
+                target(key, None),
+                Ok((name.into(), Some(key.into()))),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn key_set_errors_never_contain_the_key() {
+        let secret = "zz-unknown-provider-key-0123456789";
+        let e = target(secret, None).unwrap_err();
+        assert!(
+            e.contains("can't tell which provider") && !e.contains(secret),
+            "{e}"
+        );
+        let e = target(secret, Some("other")).unwrap_err();
+        assert!(!e.contains(secret), "{e}");
+        assert!(
+            target("lower", None)
+                .unwrap_err()
+                .contains("ANTHROPIC_API_KEY")
+        );
     }
 }
