@@ -848,6 +848,17 @@ Each mode and agent allows a subset. Every call is validated, logged and can be 
 Models without native tool calling get a JSON-in-text fallback with strict parsing and a
 retry.
 
+As built (OpenAI-compatible providers; profile `tools = "auto" | "native" | "text"`):
+- In text mode, the tools and their schemas are described in the system prompt. The
+  model writes `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`, and code
+  fences inside are tolerated. Results come back as `<tool_result name="...">` user
+  messages, and earlier calls are replayed in the same form.
+- A block that isn't valid JSON stays in the text and is not run.
+- `auto` (the default) tries native calls first. When the server answers that the model
+  doesn't support tools (e.g. OpenRouter's "No endpoints found that support tool use"),
+  it switches to text mode for the rest of the session.
+- Not yet: the retry with a correction message when a call is malformed.
+
 ## 14. Context, made explicit
 
 The main agent's context is built from **named layers**, in order. You can view and

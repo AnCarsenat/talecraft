@@ -345,6 +345,7 @@ model = "qwen3:14b"
 provider = "openrouter"         # also: openai, gemini, groq, or openai_compat with base_url
 model = "some/model:free"       # `talecraft models openrouter --free` lists them
                                 # key from OPENROUTER_API_KEY (api_key_env to change it)
+# tools = "text"                # for models without tool calling ("auto" finds out itself)
 
 [text.claude]
 provider = "anthropic"          # Anthropic's native Messages API

@@ -1,5 +1,7 @@
 //! The OpenAI-compatible chat client (`POST {base_url}/chat/completions`).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -19,6 +21,18 @@ pub struct OpenAiCompat {
     kind: &'static str,
     temperature: Option<f32>,
     max_tokens: Option<u32>,
+    tools: ToolsMode,
+    /// Set once the server said the model can't do native tool calls (`auto` mode):
+    /// later turns go straight to text tools.
+    text_tools: Arc<AtomicBool>,
+}
+
+/// How tools are offered (the profile's `tools`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolsMode {
+    Auto,
+    Native,
+    Text,
 }
 
 impl OpenAiCompat {
@@ -28,7 +42,20 @@ impl OpenAiCompat {
             .timeout(timeout)
             .build()
             .map_err(|e| format!("could not set up HTTP: {e}"))?;
+        let tools = match profile.spec.tools.as_deref() {
+            None | Some("auto") => ToolsMode::Auto,
+            Some("native") => ToolsMode::Native,
+            Some("text") => ToolsMode::Text,
+            Some(other) => {
+                return Err(format!(
+                    "profile `{}`: tools = \"{other}\" should be \"auto\", \"native\" or \"text\"",
+                    profile.name
+                ));
+            }
+        };
         Ok(OpenAiCompat {
+            tools,
+            text_tools: Arc::new(AtomicBool::new(tools == ToolsMode::Text)),
             http,
             url: format!(
                 "{}/chat/completions",
@@ -48,6 +75,33 @@ impl OpenAiCompat {
     }
 
     pub(crate) async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        if self.text_tools.load(Ordering::Relaxed) {
+            return self.chat_with_text_tools(request).await;
+        }
+        match self.send(request).await {
+            Err(ProviderError::Http { status, body, .. })
+                if self.tools == ToolsMode::Auto
+                    && !request.tools.is_empty()
+                    && crate::text_tools::means_no_tool_support(status, &body) =>
+            {
+                self.text_tools.store(true, Ordering::Relaxed);
+                self.chat_with_text_tools(request).await
+            }
+            other => other,
+        }
+    }
+
+    async fn chat_with_text_tools(
+        &self,
+        request: &ChatRequest,
+    ) -> Result<ChatResponse, ProviderError> {
+        let response = self
+            .send(&crate::text_tools::to_text_request(request))
+            .await?;
+        Ok(crate::text_tools::parse_reply(response))
+    }
+
+    async fn send(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
         let body = self.body(request);
         let mut call = self.http.post(&self.url).json(&body);
         if let Some(key) = &self.key {
