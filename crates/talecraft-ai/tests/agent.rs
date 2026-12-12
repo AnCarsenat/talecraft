@@ -1,0 +1,242 @@
+//! The main agent's turn loop (SPEC §10.2), driven by the mock provider.
+
+use serde_json::json;
+use talecraft_ai::agent::{Narrator, TurnKind};
+use talecraft_ai::chat::{ChatResponse, Role};
+use talecraft_ai::mock::MockProvider;
+use talecraft_ai::provider::Provider;
+use talecraft_core::doc::Doc;
+use talecraft_core::game::Game;
+use talecraft_core::input::{Input, SayDo};
+use talecraft_core::state::State;
+
+const MAP: &str = r#"---
+data:
+  start: mouth
+  rooms:
+    mouth: { name: Cave mouth, exits: { n: hall }, items: [lamp] }
+    hall: { name: The hall, exits: { s: mouth } }
+  items:
+    lamp: { name: brass lamp, light: true }
+---
+# The cave
+A cold cave above a sleeping village.
+"#;
+
+fn setup(replies: Vec<ChatResponse>) -> (Game, Narrator, MockProvider) {
+    let docs = vec![
+        Doc::parse("map.md", MAP)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0,
+        Doc::parse("story.md", "# Story\nTone: dry humour.\n")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0,
+    ];
+    let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut game = Game::new(state);
+    game.join("ana").unwrap_or_else(|e| panic!("{e}"));
+    let mock = MockProvider::new(replies);
+    let narrator = Narrator::new(Provider::Mock(mock.clone()), "The Lamp", &docs);
+    (game, narrator, mock)
+}
+
+fn story(text: &str) -> Input {
+    Input::InStory { text: text.into() }
+}
+
+#[tokio::test]
+async fn the_agent_changes_the_world_through_commands_and_narrates() {
+    let (mut game, mut narrator, _) = setup(vec![
+        ChatResponse::tool_call("c1", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::text("You lift the lamp. It's warmer than it should be."),
+    ]);
+
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I take the lamp"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        turn.narration,
+        "You lift the lamp. It's warmer than it should be."
+    );
+    assert_eq!(turn.tool_lines, vec!["⚙ /take lamp → Taken: brass lamp."]);
+    assert_eq!(turn.say_do, Some(SayDo::Do));
+    assert_eq!(
+        game.state().get("/players/ana/inventory"),
+        Some(&json!(["lamp"]))
+    );
+}
+
+#[tokio::test]
+async fn a_story_turn_is_one_undo_step() {
+    let (mut game, mut narrator, _) = setup(vec![
+        ChatResponse::tool_call("c1", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::tool_call("c2", "run_command", json!({ "command": "/n" })),
+        ChatResponse::text("You take the lamp and stride north."),
+    ]);
+    let before = game.state().to_json();
+    narrator
+        .turn(&mut game, "ana", &story("I grab the lamp and head north"))
+        .await
+        .unwrap();
+
+    let turns = game.log().current_branch();
+    assert_eq!(turns.len(), 1, "one story turn, not one per command");
+    assert_eq!(turns[0].input, "I grab the lamp and head north");
+    assert_eq!(turns[0].output, "You take the lamp and stride north.");
+
+    assert!(
+        matches!(game.submit("ana", "/undo"), talecraft_core::game::Reply::Text(t) if t.starts_with("Undone"))
+    );
+    assert_eq!(game.state().to_json(), before);
+}
+
+#[tokio::test]
+async fn tool_problems_are_reported_back_to_the_model() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call("c1", "fly", json!({})),
+        ChatResponse::tool_call("c2", "run_command", json!("not an object")),
+        ChatResponse::tool_call("c3", "run_command", json!({ "command": "/undo" })),
+        ChatResponse::tool_call("c4", "run_command", json!({ "command": "take lamp" })),
+        ChatResponse::text("Nothing much happens."),
+    ]);
+    narrator
+        .turn(&mut game, "ana", &story("I try things"))
+        .await
+        .unwrap();
+
+    let results: Vec<String> = mock.requests()[4]
+        .messages
+        .iter()
+        .filter(|m| m.role == Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert_eq!(results.len(), 4);
+    assert!(results[0].contains("unknown tool `fly`"), "{}", results[0]);
+    assert!(results[1].contains("arguments"), "{}", results[1]);
+    assert!(results[2].contains("not available"), "{}", results[2]);
+    assert!(results[3].contains("must start with /"), "{}", results[3]);
+    assert_eq!(game.state().get("/players/ana/inventory"), Some(&json!([])));
+}
+
+#[tokio::test]
+async fn the_budget_forces_a_final_narration_without_tools() {
+    let looping: Vec<ChatResponse> = (0..20)
+        .map(|i| {
+            ChatResponse::tool_call(
+                format!("c{i}"),
+                "run_command",
+                json!({ "command": "/look" }),
+            )
+        })
+        .collect();
+    let (mut game, mut narrator, mock) = setup(looping);
+
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I look around a lot"))
+        .await
+        .unwrap();
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 9, "8 calls with tools, then one without");
+    assert!(requests[8].tools.is_empty());
+    assert!(!turn.narration.is_empty());
+}
+
+#[tokio::test]
+async fn context_holds_the_scenario_the_situation_and_the_tools() {
+    let (mut game, mut narrator, mock) = setup(vec![ChatResponse::text("ok")]);
+    narrator
+        .turn(&mut game, "ana", &story("hello?"))
+        .await
+        .unwrap();
+
+    let request = &mock.requests()[0];
+    let system = &request.messages[0];
+    assert_eq!(system.role, Role::System);
+    assert!(system.content.contains("The Lamp"), "title");
+    assert!(
+        system
+            .content
+            .contains("A cold cave above a sleeping village."),
+        "doc text"
+    );
+    assert!(system.content.contains("Tone: dry humour."), "doc text");
+    let user = request.messages.last().unwrap();
+    assert!(
+        user.content.contains("Cave mouth"),
+        "the current room: {}",
+        user.content
+    );
+    assert!(user.content.contains("hello?"));
+    let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tools, vec!["run_command", "get_state"]);
+}
+
+#[tokio::test]
+async fn when_unsure_the_model_tags_say_or_do_and_the_tag_is_removed() {
+    let (mut game, mut narrator, mock) = setup(vec![ChatResponse::text(
+        "[say] Your voice echoes back, late.",
+    )]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("hello?"))
+        .await
+        .unwrap();
+
+    assert_eq!(turn.say_do, Some(SayDo::Say));
+    assert_eq!(turn.narration, "Your voice echoes back, late.");
+    let user = mock.requests()[0].messages.last().unwrap().content.clone();
+    assert!(user.contains("[say]"), "the model is asked to tag: {user}");
+}
+
+#[tokio::test]
+async fn questions_get_read_only_tools_and_change_nothing() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call("c1", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::text("There's a lamp here, and a way north."),
+    ]);
+    let turn = narrator
+        .turn(
+            &mut game,
+            "ana",
+            &Input::Ask {
+                text: "what's here?".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(turn.kind, TurnKind::Answer);
+    let tools: Vec<String> = mock.requests()[0]
+        .tools
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
+    assert_eq!(tools, vec!["get_state"]);
+    assert_eq!(game.state().get("/players/ana/inventory"), Some(&json!([])));
+    assert!(game.log().is_empty(), "questions are not story turns");
+}
+
+#[tokio::test]
+async fn history_carries_earlier_turns() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::text("First."),
+        ChatResponse::text("Second."),
+    ]);
+    narrator
+        .turn(&mut game, "ana", &story("one"))
+        .await
+        .unwrap();
+    narrator
+        .turn(&mut game, "ana", &story("two"))
+        .await
+        .unwrap();
+
+    let second = &mock.requests()[1].messages;
+    assert!(
+        second
+            .iter()
+            .any(|m| m.role == Role::Assistant && m.content == "First.")
+    );
+}

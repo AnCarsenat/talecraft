@@ -201,8 +201,10 @@ impl Game {
         }
     }
 
-    fn help(&self) -> String {
-        let mut lines = vec!["World:".to_owned()];
+    /// The world commands (from the mechanics), one per line, for help and for the
+    /// main agent's instructions.
+    pub fn world_help(&self) -> String {
+        let mut lines = Vec::new();
         for (_, spec) in self.mechanics.commands() {
             let mut usage = format!("/{}", spec.syntax);
             if !spec.aliases.is_empty() {
@@ -212,6 +214,90 @@ impl Game {
             lines.push(format!("  {usage:<34} {}", spec.help));
         }
         lines.push("  /n /s /e /w /u /d /in /out          Move in a direction.".to_owned());
+        lines.join("\n")
+    }
+
+    /// Where the player is and what they carry, as the commands would describe it.
+    /// Changes nothing.
+    pub fn situation(&mut self, player: &str) -> String {
+        let mut parts = Vec::new();
+        if self
+            .state
+            .get(&format!("/players/{player}/location"))
+            .is_some()
+            && let CommandResult::Done { text, .. } =
+                self.mechanics.run(&mut self.state, player, "look", "")
+        {
+            parts.push(text);
+        }
+        if let CommandResult::Done { text, .. } =
+            self.mechanics.run(&mut self.state, player, "inventory", "")
+        {
+            parts.push(text);
+        }
+        parts.join("\n")
+    }
+
+    /// Runs one `/` command for the main agent's `run_command` tool. Nothing is logged:
+    /// the agent layer logs the whole story turn with [`Game::record_turn`]. Meta
+    /// commands (undo, rewind...) are not available. Returns the reply and the changes.
+    pub fn tool_command(
+        &mut self,
+        player: &str,
+        line: &str,
+    ) -> Result<(String, Vec<crate::state::Change>), String> {
+        let Input::Command { name, args } = parse(line) else {
+            return Err(format!(
+                "commands must start with / (got `{}`)",
+                line.trim()
+            ));
+        };
+        if matches!(
+            name.as_str(),
+            "undo" | "rewind" | "again" | "g" | "quit" | "help" | ""
+        ) {
+            return Err(format!("`/{name}` is not available to the narrator"));
+        }
+        match self.mechanics.run(&mut self.state, player, &name, &args) {
+            CommandResult::Done {
+                text,
+                changes,
+                subject,
+            } => {
+                if subject.is_some() {
+                    self.session(player).it = subject;
+                }
+                Ok((text, changes))
+            }
+            CommandResult::Refused { text } | CommandResult::Ask { text, .. } => {
+                Ok((text, Vec::new()))
+            }
+            CommandResult::Unknown => Err(format!("there is no /{name} command")),
+        }
+    }
+
+    /// Reverts changes made through [`Game::tool_command`] that were never logged (a
+    /// story turn that failed midway, e.g. the model became unreachable).
+    pub fn revert_unlogged(&mut self, changes: &[crate::state::Change]) {
+        for change in changes.iter().rev() {
+            // These changes were just applied, in order, so reverting them cannot fail.
+            let _ = self.state.revert(change);
+        }
+    }
+
+    /// Logs a story turn (all its changes as one undo step).
+    pub fn record_turn(
+        &mut self,
+        player: &str,
+        input: &str,
+        output: &str,
+        changes: Vec<crate::state::Change>,
+    ) {
+        self.log.record(player, input, output, changes);
+    }
+
+    fn help(&self) -> String {
+        let mut lines = vec!["World:".to_owned(), self.world_help()];
         lines.push("Game:".to_owned());
         for (usage, help) in GAME_COMMANDS {
             lines.push(format!("  {usage:<34} {help}"));

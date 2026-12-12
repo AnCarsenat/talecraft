@@ -830,8 +830,11 @@ endpoint) or API (Anthropic, OpenAI, OpenRouter, Google, any OpenAI-compatible s
 official API, so support is only an optional community adapter, off by default and
 respecting its terms of service.
 
-**Config:** `~/.config/talecraft/config.toml` holds named provider profiles and MCP
-servers. Keys come from environment variables or the OS keyring. They are never stored
+**Config:** `~/.config/talecraft/config.toml` holds named provider profiles
+(`[text.<name>]` with `provider`, `model`, and optional `base_url`, `api_key_env`,
+`temperature`, `max_tokens`, `timeout_secs`) and MCP servers. Presets: `ollama`,
+`lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `openai_compat`, and
+`mock` (a stand-in narrator for tests and demos). Keys come from environment variables or the OS keyring. They are never stored
 in scenarios, saves or logs, and never sent to other players. The core probes
 capabilities (tool calling, streaming, context size, images) and adapts.
 
