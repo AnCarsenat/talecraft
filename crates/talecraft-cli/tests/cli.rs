@@ -555,3 +555,84 @@ fn models_needs_a_known_provider_and_says_where_to_get_a_key() {
         "{err}"
     );
 }
+
+/// A mock OpenAI-compatible server listing two models, on its own runtime.
+fn model_server(status: u16) -> (tokio::runtime::Runtime, wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    let runtime = tokio::runtime::Runtime::new().unwrap_or_else(|e| panic!("{e}"));
+    let server = runtime.block_on(async {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(
+                serde_json::json!({
+                    "data": [{ "id": "zeta-model" }, { "id": "alpha-model" }],
+                    "error": { "message": "Invalid API key" }
+                }),
+            ))
+            .mount(&server)
+            .await;
+        server
+    });
+    (runtime, server)
+}
+
+fn setup_with(home: &std::path::Path, base: &str, typed: &str) -> (bool, String) {
+    use std::io::Write as _;
+    let mut child = talecraft()
+        .args(["setup", "openai", "--base-url", base])
+        .env("XDG_CONFIG_HOME", home)
+        .env("OPENAI_API_KEY", "sk-test")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    child
+        .stdin
+        .take()
+        .unwrap_or_else(|| panic!("no stdin"))
+        .write_all(typed.as_bytes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+#[test]
+fn setup_picks_a_model_from_the_live_list_and_writes_the_default_profile() {
+    let (_runtime, server) = model_server(200);
+    let home = tempfile::tempdir().unwrap();
+    let (ok, text) = setup_with(home.path(), &format!("{}/v1", server.uri()), "2\n");
+    assert!(ok, "{text}");
+    assert!(
+        text.contains(" 1. alpha-model") && text.contains("Narrator set: OpenAI · zeta-model"),
+        "{text}"
+    );
+    let config = std::fs::read_to_string(home.path().join("talecraft/config.toml")).unwrap();
+    assert!(config.contains("default = \"openai\""), "{config}");
+    assert!(
+        config.contains("model = \"zeta-model\"") && config.contains(&server.uri()),
+        "{config}"
+    );
+    assert!(
+        !config.contains("sk-test"),
+        "the key never goes in the config"
+    );
+}
+
+#[test]
+fn setup_saves_nothing_when_the_provider_refuses() {
+    let (_runtime, server) = model_server(401);
+    let home = tempfile::tempdir().unwrap();
+    let (ok, text) = setup_with(home.path(), &format!("{}/v1", server.uri()), "1\n");
+    assert!(
+        !ok && text.contains("Invalid API key") && text.contains("Nothing was saved"),
+        "{text}"
+    );
+    assert!(!home.path().join("talecraft/config.toml").exists());
+}
