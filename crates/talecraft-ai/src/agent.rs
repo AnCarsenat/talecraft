@@ -59,6 +59,8 @@ pub struct TurnResult {
     pub voices: Vec<(String, String)>,
     /// Skill checks rolled this turn, always shown (`🎲 Sneak 65%: rolled 41 → success`).
     pub checks: Vec<String>,
+    /// Numbered choices offered for the player's next move (`offer_choices`).
+    pub choices: Vec<String>,
 }
 
 /// Sub-agent runs allowed per turn (SPEC §10.6).
@@ -181,8 +183,15 @@ impl Narrator {
         let lore = self.lore_for(&text);
         let mut messages = vec![Message::system(self.instructions(game))];
         messages.extend(self.history.iter().cloned());
+        let directed = if game.directed() && !read_only {
+            "\n\n[Directed story]\nEnd this turn by calling offer_choices with 2 to 4 short \
+             options for what the player might do next. The player picks one by number or \
+             types something else."
+        } else {
+            ""
+        };
         messages.push(Message::user(format!(
-            "{}{}",
+            "{}{}{directed}",
             lore_text(&lore),
             turn_prompt(player, kind, &text, cheap, &situation)
         )));
@@ -199,6 +208,7 @@ impl Narrator {
         }
         let mut agent_runs = 0;
         let mut checks = Vec::new();
+        let mut choices: Vec<String> = Vec::new();
         let mut voices = Vec::new();
 
         let mut changes: Vec<Change> = Vec::new();
@@ -267,6 +277,38 @@ impl Narrator {
                     });
                     continue;
                 }
+                if call.name == "offer_choices" && !read_only {
+                    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+                    let offered: Vec<String> = args
+                        .get("choices")
+                        .and_then(Value::as_array)
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(Value::as_str)
+                                .map(|c| c.trim().to_owned())
+                                .filter(|c| !c.is_empty())
+                                .take(6)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let result = if offered.is_empty() {
+                        Message::tool_error(
+                            call.id.clone(),
+                            "error: expected {\"choices\": [\"...\", \"...\"]}",
+                        )
+                    } else {
+                        let count = offered.len();
+                        choices = offered;
+                        Message::tool_result(
+                            call.id.clone(),
+                            format!(
+                                "ok: {count} choices will be shown to the player, numbered, after your narration. Don't list them in your text."
+                            ),
+                        )
+                    };
+                    messages.push(result);
+                    continue;
+                }
                 if call.name == "skill_check" && !read_only {
                     let result = skill_check(game, call, &mut changes, &mut checks);
                     messages.push(if result.starts_with("error:") {
@@ -328,6 +370,7 @@ impl Narrator {
             usage,
             voices,
             checks,
+            choices,
         })
     }
 
@@ -767,6 +810,24 @@ fn edit_state(
     format!("ok: {}", done.join(", "))
 }
 
+fn offer_choices_spec() -> ToolSpec {
+    ToolSpec {
+        name: "offer_choices".to_owned(),
+        description: "Offer the player 2 to 4 short options for their next move, shown as a \
+                      numbered list after your narration (they can pick one by number or type \
+                      anything else). Write each as the action, e.g. \"Light the lamp\". Don't \
+                      repeat them in your narration."
+            .to_owned(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "choices": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 4 },
+            },
+            "required": ["choices"],
+        }),
+    }
+}
+
 fn skill_check_spec() -> ToolSpec {
     ToolSpec {
         name: "skill_check".to_owned(),
@@ -816,6 +877,7 @@ fn tools(read_only: bool) -> Vec<ToolSpec> {
     if !read_only {
         tools.push(run_command_spec());
         tools.push(skill_check_spec());
+        tools.push(offer_choices_spec());
     }
     tools.extend([get_state_spec(), doc_search_spec(), doc_read_spec()]);
     tools

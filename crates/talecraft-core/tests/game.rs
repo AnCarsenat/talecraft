@@ -360,3 +360,17 @@ fn context_is_a_game_command_for_the_frontend() {
     let mut g = game();
     assert_eq!(g.submit("ana", "/context"), Reply::Context);
 }
+
+#[test]
+fn choices_mode_is_a_saved_undoable_setting() {
+    let mut g = game();
+    assert!(!g.directed());
+    assert!(
+        matches!(g.submit("ana", "/choices on"), Reply::Text(t) if t.contains("Directed story on"))
+    );
+    assert!(g.directed());
+    assert!(matches!(g.submit("ana", "/choices"), Reply::Text(t) if t.contains("on")));
+    g.submit("ana", "/undo");
+    assert!(!g.directed(), "undo turns it back off");
+    assert!(matches!(g.submit("ana", "/choices maybe"), Reply::Text(t) if t.contains("Usage")));
+}

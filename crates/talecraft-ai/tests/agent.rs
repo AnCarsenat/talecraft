@@ -176,6 +176,7 @@ async fn context_holds_the_scenario_the_situation_and_the_tools() {
         vec![
             "run_command",
             "skill_check",
+            "offer_choices",
             "get_state",
             "doc_search",
             "doc_read"
@@ -921,5 +922,48 @@ async fn switching_the_provider_keeps_the_story_so_far() {
         sent.iter()
             .any(|m| m.content.contains("You stand in the hall.")),
         "history carried over"
+    );
+}
+
+#[tokio::test]
+async fn the_narrator_offers_numbered_choices_and_must_in_directed_mode() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call(
+            "c1",
+            "offer_choices",
+            json!({ "choices": ["Light the lamp", "Feel along the wall", "Call out"] }),
+        ),
+        ChatResponse::text("The dark waits."),
+        ChatResponse::text("You light it."),
+    ]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("look"))
+        .await
+        .unwrap();
+    assert_eq!(
+        turn.choices,
+        vec!["Light the lamp", "Feel along the wall", "Call out"]
+    );
+    assert!(
+        mock.requests()[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "offer_choices")
+    );
+    let prompt = mock.requests()[0].messages.last().unwrap().content.clone();
+    assert!(
+        !prompt.contains("Directed story"),
+        "free play doesn't require choices"
+    );
+
+    game.submit("ana", "/choices on");
+    narrator
+        .turn(&mut game, "ana", &story("Light the lamp"))
+        .await
+        .unwrap();
+    let prompt = mock.requests()[2].messages.last().unwrap().content.clone();
+    assert!(
+        prompt.contains("Directed story") && prompt.contains("offer_choices"),
+        "{prompt}"
     );
 }

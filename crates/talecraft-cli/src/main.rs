@@ -864,6 +864,7 @@ fn play_in_tui(
         config: options.config.clone(),
         switched_to: None,
         start_profile: options.profile.clone(),
+        choices: Vec::new(),
     };
     tui.game(&mut app, &mut session)
 }
@@ -994,6 +995,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         config: options.config.clone(),
         switched_to: None,
         start_profile: options.profile.clone(),
+        choices: Vec::new(),
     };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -1006,6 +1008,9 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         match io::stdin().read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
+        }
+        if let Some(choice) = chosen(&session.choices, &line) {
+            println!("> {choice}");
         }
         let Some(entries) = session.handle(&line) else {
             break;
@@ -1413,6 +1418,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
 
 impl talecraft_tui::Driver for Session<'_> {
     fn submit(&mut self, app: &mut App, line: String) -> bool {
+        let line = chosen(&self.choices, &line).map_or(line, str::to_owned);
         app.push(EntryKind::Player, &line);
         let Some(entries) = self.handle(&line) else {
             return false;
@@ -1449,6 +1455,8 @@ struct Session<'a> {
     switched_to: Option<Option<String>>,
     /// `--profile`, if given.
     start_profile: Option<String>,
+    /// The narrator's numbered choices for the next move; a typed number picks one.
+    choices: Vec<String>,
 }
 
 impl Session<'_> {
@@ -1537,6 +1545,9 @@ impl Session<'_> {
     /// Handles one typed line. `None` means quit; otherwise the entries to show.
     /// Turns that change the game are autosaved.
     fn handle(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
+        let picked = chosen(&self.choices, line).map(str::to_owned);
+        let line = picked.as_deref().unwrap_or(line);
+        self.choices.clear();
         let turns_before = self.game.log().len();
         let entries = self.reply(line)?;
         if let Some((_, text)) = entries.last() {
@@ -1665,6 +1676,19 @@ impl Session<'_> {
                             entries.push((EntryKind::Narration, format!("{name}: {text}")));
                         }
                         entries.push((EntryKind::Narration, turn.narration));
+                        if !turn.choices.is_empty() {
+                            let list: Vec<String> = turn
+                                .choices
+                                .iter()
+                                .enumerate()
+                                .map(|(i, c)| format!("  {}. {c}", i + 1))
+                                .collect();
+                            entries.push((
+                                EntryKind::System,
+                                format!("{}\n(type a number, or anything else)", list.join("\n")),
+                            ));
+                            self.choices = turn.choices;
+                        }
                         entries
                     }
                     Err(e) => vec![(EntryKind::System, format!("(narrator error: {e})"))],
@@ -1672,6 +1696,12 @@ impl Session<'_> {
             },
         })
     }
+}
+
+/// The choice a typed number picks (`2` is the second), if it is one.
+fn chosen<'a>(choices: &'a [String], line: &str) -> Option<&'a str> {
+    let n: usize = line.trim().parse().ok()?;
+    choices.get(n.checked_sub(1)?).map(String::as_str)
 }
 
 /// A folder is a scenario when it directly holds a doc or a manifest.
@@ -2000,5 +2030,21 @@ mod key_tests {
                 .unwrap_err()
                 .contains("ANTHROPIC_API_KEY")
         );
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::chosen;
+
+    #[test]
+    fn a_number_picks_a_choice_and_anything_else_is_typed_as_is() {
+        let choices = vec!["Light the lamp".to_owned(), "Call out".to_owned()];
+        assert_eq!(chosen(&choices, "2"), Some("Call out"));
+        assert_eq!(chosen(&choices, " 1 "), Some("Light the lamp"));
+        assert_eq!(chosen(&choices, "0"), None);
+        assert_eq!(chosen(&choices, "3"), None);
+        assert_eq!(chosen(&choices, "light it"), None);
+        assert_eq!(chosen(&[], "1"), None);
     }
 }
