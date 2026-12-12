@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The whole config file.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -33,7 +33,7 @@ pub struct Config {
 }
 
 /// One text profile, as written in the file.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {
     /// Which kind of server.
@@ -41,24 +41,31 @@ pub struct ProfileSpec {
     /// The model name, as the server knows it.
     pub model: String,
     /// Overrides the preset's URL (required for `openai_compat`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     /// Overrides the preset's key variable.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
     /// Sampling temperature.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     /// Reply length limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
     /// Request timeout (default 300 s: local models can be slow).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
     /// Anthropic only: reasoning effort, `low` to `max` (default `medium`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// Anthropic only: server-side refusal fallbacks for the models that support
     /// them (default on).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fallbacks: Option<bool>,
 }
 
 /// The kinds of text servers Talecraft knows. All speak the OpenAI chat format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Ollama on this machine.
@@ -164,6 +171,45 @@ impl Config {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
         Some(base.join("talecraft").join("config.toml"))
+    }
+
+    /// Writes (or replaces) the profile `name` in the config file at `path`, keeping
+    /// the other profiles, and makes it the default if asked. Creates the file and its
+    /// folder. Comments in the file are not kept.
+    pub fn write_profile(
+        path: &std::path::Path,
+        name: &str,
+        spec: &ProfileSpec,
+        make_default: bool,
+    ) -> Result<(), String> {
+        let mut table: toml::Table = match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map_err(|e| format!("{}: {}", path.display(), e.message()))?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let profile = toml::Value::try_from(spec)
+            .map_err(|e| format!("could not encode the profile: {e}"))?;
+        let text = table
+            .entry("text")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let toml::Value::Table(text) = text else {
+            return Err(format!(
+                "{}: `text` must be a table of profiles",
+                path.display()
+            ));
+        };
+        text.insert(name.to_owned(), profile);
+        if make_default {
+            table.insert("default".to_owned(), toml::Value::String(name.to_owned()));
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let out =
+            toml::to_string(&table).map_err(|e| format!("could not write the config: {e}"))?;
+        std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Loads the config file at `path`. A missing file is an empty config.

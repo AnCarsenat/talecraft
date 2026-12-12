@@ -21,6 +21,8 @@ pub enum MenuChoice {
     NewGame(Option<String>),
     /// Load a save: open the list, or the save named (`/load before-the-hall`).
     Load(Option<String>),
+    /// Settings: set up the narrator (the AI model).
+    Settings,
     /// Leave Talecraft.
     Quit,
 }
@@ -85,7 +87,12 @@ impl MainMenu {
             item("Load game", "/load", "Resume a saved game", true),
             item("Join game", "/join", "coming soon", false),
             item("Create", "/create", "coming soon", false),
-            item("Settings", "/settings", "coming soon", false),
+            item(
+                "Settings",
+                "/settings",
+                "Set up the narrator (the AI model)",
+                true,
+            ),
             item("Quit", "/quit", "Leave Talecraft", true),
         ]);
         items
@@ -189,6 +196,7 @@ impl MainMenu {
             "/continue" => Some(MenuChoice::Continue),
             "/new" => Some(MenuChoice::NewGame(None)),
             "/load" => Some(MenuChoice::Load(None)),
+            "/settings" => Some(MenuChoice::Settings),
             _ => Some(MenuChoice::Quit),
         }
     }
