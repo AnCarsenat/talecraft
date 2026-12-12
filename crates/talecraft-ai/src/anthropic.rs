@@ -22,7 +22,7 @@ use crate::chat::{ChatRequest, ChatResponse, Message, Role, ToolCall, Usage};
 use crate::config::Profile;
 use crate::provider::ProviderError;
 
-const API_VERSION: &str = "2026-10-21";
+pub(crate) const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 /// Non-streaming requests: room for reasoning plus narration, within HTTP timeouts.
 const DEFAULT_MAX_TOKENS: u32 = 16_000;
