@@ -282,6 +282,10 @@ pub fn argument_candidates(
             all.extend(named(seen_here(), "here"));
             all
         }
+        "travel" => visited(state, player)
+            .iter()
+            .map(|id| (room_name(state, id), "visited"))
+            .collect(),
         "go" => here
             .as_deref()
             .and_then(|r| room(state, r))
@@ -512,6 +516,12 @@ const ROOM_COMMANDS: &[CommandSpec] = &[
         syntax: "go <direction>",
         help: "Move: north, south, east, west, up, down, in, out (or n, s, e, w, u, d).",
     },
+    CommandSpec {
+        name: "travel",
+        aliases: &[],
+        syntax: "travel <place>",
+        help: "Walk a known route to a place you have visited.",
+    },
 ];
 
 impl Mechanic for Rooms {
@@ -527,6 +537,7 @@ impl Mechanic for Rooms {
         match command {
             "look" => ctx.done(describe_room(ctx.state, ctx.player)),
             "go" => go(ctx, args),
+            "travel" => travel(ctx, args),
             _ => CommandResult::Unknown,
         }
     }
@@ -564,12 +575,133 @@ fn go(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
             "That way leads nowhere: the exit points at a missing room `{target}`."
         ));
     }
-    let path = format!("/players/{}/location", ctx.player);
-    if let Err(e) = ctx.set(&path, json!(target)) {
+    if let Err(e) = move_to(ctx, &here, &target) {
         return ctx.fail(e.to_string());
     }
     let description = describe_room(ctx.state, ctx.player);
     ctx.done(description)
+}
+
+/// Moves the player and remembers both rooms as visited (for `/travel`).
+fn move_to(ctx: &mut Ctx<'_>, from: &str, to: &str) -> Result<(), StateError> {
+    let mut seen = visited(ctx.state, ctx.player);
+    let before = seen.len();
+    for room in [from, to] {
+        if !seen.iter().any(|r| r == room) {
+            seen.push(room.to_owned());
+        }
+    }
+    if seen.len() != before {
+        let path = format!("/players/{}/visited", ctx.player);
+        ctx.set(&path, json!(seen))?;
+    }
+    let path = format!("/players/{}/location", ctx.player);
+    ctx.set(&path, json!(to))
+}
+
+/// Rooms the player has been in (the current one included).
+fn visited(state: &State, player: &str) -> Vec<String> {
+    let mut rooms = id_list(state.get(&format!("/players/{player}/visited")));
+    if let Some(here) = location(state, player)
+        && !rooms.contains(&here)
+    {
+        rooms.push(here);
+    }
+    rooms
+}
+
+fn room_name(state: &State, id: &str) -> String {
+    room(state, id)
+        .and_then(|r| r.get("name"))
+        .and_then(Value::as_str)
+        .map_or_else(|| humanize(id), str::to_owned)
+}
+
+/// `/travel <place>`: the shortest route through visited rooms, walked in one go.
+fn travel(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
+    let wanted = noun_words(args);
+    if wanted.is_empty() {
+        return ctx.fail("Travel where? You can go to places you have visited.");
+    }
+    let Some(here) = location(ctx.state, ctx.player) else {
+        return ctx.fail("You are nowhere at all.");
+    };
+    let known = visited(ctx.state, ctx.player);
+    let matches: Vec<&String> = known
+        .iter()
+        .filter(|id| {
+            let mut words = noun_words(&room_name(ctx.state, id));
+            words.extend(noun_words(&humanize(id)));
+            wanted.iter().all(|w| words.contains(w))
+        })
+        .collect();
+    let target = match matches.as_slice() {
+        [] => {
+            return ctx.fail(format!(
+                "You haven't been anywhere called {}.",
+                noun_phrase(args)
+            ));
+        }
+        [one] => (*one).clone(),
+        many => {
+            let names: Vec<String> = many.iter().map(|id| room_name(ctx.state, id)).collect();
+            return ctx.fail(format!("Which place: {}?", names.join(" or ")));
+        }
+    };
+    if target == here {
+        return ctx.fail("You are already there.");
+    }
+    let Some(route) = route(ctx.state, &known, &here, &target) else {
+        return ctx.fail(format!(
+            "You don't know a way to {} from here.",
+            room_name(ctx.state, &target)
+        ));
+    };
+    if let Err(e) = move_to(ctx, &here, &target) {
+        return ctx.fail(e.to_string());
+    }
+    let steps = match route.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{}, then {last}", rest.join(", ")),
+        _ => route.join(""),
+    };
+    let description = describe_room(ctx.state, ctx.player);
+    ctx.done(format!("You go {steps}.\n\n{description}"))
+}
+
+/// Directions of the shortest path from `from` to `to` through `known` rooms.
+fn route(state: &State, known: &[String], from: &str, to: &str) -> Option<Vec<String>> {
+    use std::collections::{HashMap, VecDeque};
+    let mut came_from: HashMap<String, (String, String)> = HashMap::new();
+    let mut queue = VecDeque::from([from.to_owned()]);
+    while let Some(current) = queue.pop_front() {
+        if current == to {
+            let mut steps = Vec::new();
+            let mut at = current;
+            while let Some((previous, direction)) = came_from.get(&at) {
+                steps.push(direction.clone());
+                at = previous.clone();
+            }
+            steps.reverse();
+            return Some(steps);
+        }
+        let exits = room(state, &current)
+            .and_then(|r| r.get("exits"))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut exits: Vec<(String, String)> = exits
+            .iter()
+            .filter_map(|(dir, target)| Some((direction_name(dir), target.as_str()?.to_owned())))
+            .collect();
+        exits.sort();
+        for (direction, next) in exits {
+            if known.contains(&next) && next != from && !came_from.contains_key(&next) {
+                came_from.insert(next.clone(), (current.clone(), direction));
+                queue.push_back(next);
+            }
+        }
+    }
+    None
 }
 
 struct Inventory;
@@ -662,9 +794,87 @@ fn visible(state: &State, player: &str) -> Vec<String> {
     ids
 }
 
+/// `all` and `all except a and b`: the excluded phrases, or `None` if not "all".
+fn all_except(args: &str) -> Option<Vec<String>> {
+    let words = noun_words(args);
+    if words.first().map(String::as_str) != Some("all") {
+        return None;
+    }
+    let rest: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+    let rest = match rest.first() {
+        Some(&"except" | &"but") => &rest[1..],
+        _ => &rest[..],
+    };
+    Some(
+        rest.join(" ")
+            .split([',', ' '])
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split(" and ")
+            .map(str::to_owned)
+            .filter(|p| !p.trim().is_empty())
+            .collect(),
+    )
+}
+
+/// Ids from `candidates` that none of the `excluded` phrases name.
+fn without(state: &State, candidates: &[String], excluded: &[String]) -> Vec<String> {
+    candidates
+        .iter()
+        .filter(|id| {
+            !excluded.iter().any(|phrase| {
+                phrase
+                    .split_whitespace()
+                    .any(|word| matches!(resolve(state, &[(*id).clone()], word), Match::One(_)))
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// Runs `one` for each item, one line per item, as in Inform: `brass key: Taken.`
+fn for_each_item(
+    ctx: &mut Ctx<'_>,
+    mut ids: Vec<String>,
+    one: fn(&mut Ctx<'_>, &str) -> CommandResult,
+) -> CommandResult {
+    ids.sort_by_key(|id| item_name(ctx.state, id));
+    let mut lines = Vec::new();
+    // Kept aside while each item runs: a refusal inside `one` reverts only its own
+    // changes, never the items handled before it.
+    let mut kept = std::mem::take(&mut ctx.changes);
+    for id in ids {
+        let name = item_name(ctx.state, &id);
+        let text = match one(ctx, &format!("={id}")) {
+            CommandResult::Done { text, changes, .. } => {
+                kept.extend(changes);
+                text.split(':').next().unwrap_or_default().trim().to_owned() + "."
+            }
+            CommandResult::Refused { text } | CommandResult::Ask { text, .. } => text,
+            CommandResult::Unknown => String::new(),
+        };
+        lines.push(format!("{name}: {text}"));
+    }
+    ctx.changes = kept;
+    ctx.subject = None;
+    ctx.done(lines.join("\n"))
+}
+
 fn take(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
     if noun_words(args).is_empty() {
         return ctx.fail("Take what?");
+    }
+    if let Some(excluded) = all_except(args) {
+        if !can_see(ctx.state, ctx.player) {
+            return ctx.fail("It's too dark to see.");
+        }
+        let here = location(ctx.state, ctx.player).unwrap_or_default();
+        let ids = without(ctx.state, &room_items(ctx.state, &here), &excluded);
+        if ids.is_empty() {
+            return ctx.fail("There is nothing here to take.");
+        }
+        return for_each_item(ctx, ids, take);
     }
     if !can_see(ctx.state, ctx.player) {
         return ctx.fail("It's too dark to see.");
@@ -708,6 +918,13 @@ fn take(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
 fn drop_item(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
     if noun_words(args).is_empty() {
         return ctx.fail("Drop what?");
+    }
+    if let Some(excluded) = all_except(args) {
+        let ids = without(ctx.state, &inventory(ctx.state, ctx.player), &excluded);
+        if ids.is_empty() {
+            return ctx.fail("You aren't carrying anything.");
+        }
+        return for_each_item(ctx, ids, drop_item);
     }
     let Some(here) = location(ctx.state, ctx.player) else {
         return ctx.fail("You are nowhere at all.");
