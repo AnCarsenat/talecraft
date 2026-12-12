@@ -967,3 +967,32 @@ async fn the_narrator_offers_numbered_choices_and_must_in_directed_mode() {
         "{prompt}"
     );
 }
+
+#[tokio::test]
+async fn reloaded_docs_reach_the_narrator_and_the_story_is_kept() {
+    let (mut game, mut narrator, mock) =
+        setup(vec![ChatResponse::text("One."), ChatResponse::text("Two.")]);
+    narrator
+        .turn(&mut game, "ana", &story("look"))
+        .await
+        .unwrap();
+    let docs = vec![
+        Doc::parse("story.md", "# Story\nTone: gothic horror now.\n")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0,
+    ];
+    narrator.reload("The Lamp", &docs);
+    narrator
+        .turn(&mut game, "ana", &story("look"))
+        .await
+        .unwrap();
+    let second = &mock.requests()[1];
+    assert!(
+        second.messages[0].content.contains("gothic horror"),
+        "new docs in the system prompt"
+    );
+    assert!(
+        second.messages.iter().any(|m| m.content.contains("One.")),
+        "history kept"
+    );
+}

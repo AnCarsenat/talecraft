@@ -134,3 +134,37 @@ fn a_broken_scenario_is_listed_with_its_problem() {
         entry.problem
     );
 }
+
+#[test]
+fn playing_an_example_copies_it_into_your_folder_once() {
+    let (dir, mut library) = open();
+    let entry = library.playable("hello-cave").unwrap();
+    assert_eq!(entry.source, Source::Mine);
+    assert_eq!(entry.path, dir.path().join("scenarios/00-hello-cave"));
+    assert!(entry.path.join("cave.md").is_file() || fs::read_dir(&entry.path).unwrap().count() > 0);
+
+    // The listing now shows your copy and hides the example it came from.
+    let caves: Vec<Source> = library
+        .entries()
+        .into_iter()
+        .filter(|e| e.name == "00-hello-cave")
+        .map(|e| e.source)
+        .collect();
+    assert_eq!(caves, vec![Source::Mine]);
+
+    // Your edits survive playing again and reopening (which refreshes the examples).
+    let marker = entry.path.join("my-notes.md");
+    fs::write(&marker, "# Mine\n").unwrap();
+    let again = library.playable("hello-cave").unwrap();
+    assert_eq!(again.path, entry.path);
+    let mut reopened = Library::open(dir.path()).unwrap();
+    assert!(
+        reopened
+            .playable("hello-cave")
+            .unwrap()
+            .path
+            .join("my-notes.md")
+            .is_file()
+    );
+    assert!(marker.is_file());
+}

@@ -612,8 +612,10 @@ fn resolve(arg: &Path) -> Result<PathBuf, String> {
         return Ok(arg.to_path_buf());
     }
     let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    let library = Library::open(&data)?;
-    library.find(&arg.to_string_lossy()).map(|entry| entry.path)
+    let mut library = Library::open(&data)?;
+    library
+        .playable(&arg.to_string_lossy())
+        .map(|entry| entry.path)
 }
 
 fn list() -> ExitCode {
@@ -631,7 +633,7 @@ fn list() -> ExitCode {
     for entry in library.entries() {
         let source = match entry.source {
             Source::Mine => "yours",
-            Source::Example => "example",
+            Source::Example => "example (copied to your folder on play)",
         };
         let mut line = format!(
             "{:<22} {:<30} {source}",
@@ -883,7 +885,7 @@ fn library_items(library: &Library) -> Vec<LibraryItem> {
             }
             facts.push(match entry.source {
                 Source::Mine => "yours".to_owned(),
-                Source::Example => "example".to_owned(),
+                Source::Example => "example (copied to your folder when you play)".to_owned(),
             });
             LibraryItem {
                 name: short_name(&entry.name).to_owned(),
@@ -915,7 +917,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
             eprintln!("error: name a scenario to play; `talecraft list` shows them");
             return ExitCode::FAILURE;
         }
-        let library = match open_library() {
+        let mut library = match open_library() {
             Ok(library) => library,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -928,7 +930,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
             return ExitCode::SUCCESS;
         };
         let prepared = library
-            .find(&name)
+            .playable(&name)
             .map_err(|e| vec![e])
             .and_then(|entry| prepare(&entry.path, &options));
         let mut prepared = match prepared {
@@ -1065,12 +1067,12 @@ fn profile_label(options: &PlayOptions) -> String {
 /// Prepares a game from a save: its scenario (by library name, or the saved folder),
 /// then the saved state and log, with the narrator's memory rebuilt.
 fn prepare_from_save(
-    library: &Library,
+    library: &mut Library,
     path: &Path,
     options: &PlayOptions,
 ) -> Result<Prepared, Vec<String>> {
     let saved = save::read(path).map_err(|e| vec![e])?;
-    let scenario_path = match library.find(&saved.scenario) {
+    let scenario_path = match library.playable(&saved.scenario) {
         Ok(entry) => entry.path,
         Err(_) if saved.scenario_path.is_dir() => saved.scenario_path.clone(),
         Err(_) => {
@@ -1281,7 +1283,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
         println!("`talecraft list` shows the scenarios; `talecraft --help` shows everything.");
         return ExitCode::SUCCESS;
     }
-    let (library, runtime, data) = match open_library().and_then(|l| {
+    let (mut library, runtime, data) = match open_library().and_then(|l| {
         let data = data_dir().ok_or("no data folder (HOME is not set)")?;
         runtime().map(|r| (l, r, data))
     }) {
@@ -1354,11 +1356,11 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 continue;
             }
             MenuChoice::Continue => match &latest {
-                Some(latest) => prepare_from_save(&library, &latest.path, &options),
+                Some(latest) => prepare_from_save(&mut library, &latest.path, &options),
                 None => continue,
             },
             MenuChoice::Load(Some(name)) => match saves.iter().find(|s| s.name == name) {
-                Some(info) => prepare_from_save(&library, &info.path, &options),
+                Some(info) => prepare_from_save(&mut library, &info.path, &options),
                 None => Err(vec![format!("There is no save called {name}.")]),
             },
             MenuChoice::Load(None) => {
@@ -1368,7 +1370,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 }
                 let mut screen = LibraryScreen::titled("Load game", "load", save_items(&saves));
                 match tui.library(&mut screen) {
-                    Ok(Some(file)) => prepare_from_save(&library, Path::new(&file), &options),
+                    Ok(Some(file)) => prepare_from_save(&mut library, Path::new(&file), &options),
                     Ok(None) => continue,
                     Err(e) => {
                         drop(tui);
@@ -1394,7 +1396,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                     }
                 };
                 library
-                    .find(&query)
+                    .playable(&query)
                     .map_err(|e| vec![e])
                     .and_then(|entry| prepare(&entry.path, &options))
             }
@@ -1498,6 +1500,105 @@ impl Session<'_> {
         ]
     }
 
+    /// `!edit [file]`: lists the scenario's files, or opens one in your editor
+    /// (creating it if new).
+    fn edit(&self, file: &str) -> String {
+        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
+            return "This game has no scenario folder.".to_owned();
+        };
+        if file.is_empty() {
+            let mut files = Vec::new();
+            collect_files(&dir, &dir, &mut files);
+            files.sort();
+            return format!(
+                "{} files in {}:\n  {}\n`!edit <file>` opens one (a new name creates it); then `!reload`.",
+                files.len(),
+                dir.display(),
+                files.join("\n  ")
+            );
+        }
+        let relative = Path::new(file);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return "Give a path inside the scenario, e.g. `!edit story.md`.".to_owned();
+        }
+        let path = dir.join(relative);
+        if !path.exists() {
+            let stem = relative
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let starter = if file.ends_with(".lua") {
+                String::new()
+            } else {
+                format!("# {stem}\n")
+            };
+            if let Err(e) = path
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(&path, starter))
+            {
+                return format!("Could not create {}: {e}", path.display());
+            }
+        }
+        match open_folder(&path) {
+            Ok(program) => format!(
+                "Opening {} (with {program}). Save it, then type !reload to use it in this game.",
+                path.display()
+            ),
+            Err(e) => format!("Could not open {}: {e}", path.display()),
+        }
+    }
+
+    /// `!reload`: reads the scenario again and brings the changes into this game.
+    fn reload(&mut self) -> String {
+        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
+            return "This game has no scenario folder.".to_owned();
+        };
+        let scenario = match Scenario::discover(&dir) {
+            Ok(scenario) if scenario.errors.is_empty() => scenario,
+            Ok(scenario) => {
+                return format!(
+                    "Not reloaded, fix these first:\n  {}",
+                    scenario.errors.join("\n  ")
+                );
+            }
+            Err(e) => return format!("Not reloaded: {e}"),
+        };
+        let seed = match State::seed(&scenario.docs) {
+            Ok(seed) => seed,
+            Err(errors) => {
+                let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+                return format!("Not reloaded, fix these first:\n  {}", errors.join("\n  "));
+            }
+        };
+        let scripts = scripts_for(&scenario);
+        let script_errors = scripts.errors().to_vec();
+        self.game.set_mechanics(scripts.into_mechanics());
+        self.game
+            .set_puzzles(talecraft_core::hints::parse(&scenario.docs));
+        let world = seed.get("/world").cloned().unwrap_or_default();
+        let summary = self.game.reload_world(PLAYER, &world);
+        if let Some(narrator) = self.narrator.as_deref_mut() {
+            narrator.reload(&scenario.title(), &scenario.docs);
+        }
+        let mut text = format!(
+            "Reloaded {}: {} docs, {summary}.",
+            scenario.title(),
+            scenario.docs.len()
+        );
+        if !script_errors.is_empty() {
+            text.push_str(&format!(
+                "\nSome scripts are off: {}",
+                script_errors.join("; ")
+            ));
+        }
+        text
+    }
+
     /// `!` commands the frontend answers (the core answers `!state` and `!history`).
     fn dev_command(&mut self, name: &str, args: &str) -> String {
         match name {
@@ -1568,6 +1669,8 @@ impl Session<'_> {
                     Err(e) => format!("Could not open {}: {e}", path.display()),
                 }
             }
+            "edit" => self.edit(args.trim()),
+            "reload" => self.reload(),
             other => format!("Unknown developer command `!{other}`. Type !help for the list."),
         }
     }
@@ -1811,6 +1914,24 @@ impl Session<'_> {
                 }
             },
         })
+    }
+}
+
+/// The scenario's files, relative to `root`, skipping hidden ones.
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(children) = fs::read_dir(dir) else {
+        return;
+    };
+    for child in children.flatten() {
+        let path = child.path();
+        if child.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_files(root, &path, out);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            out.push(relative.display().to_string());
+        }
     }
 }
 

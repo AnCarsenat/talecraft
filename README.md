@@ -255,9 +255,19 @@ command it suggests what fits: items here for `/take`, what you carry for `/drop
 for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Ctrl+Z` runs `/undo`, `F1` is
 `/help`, and `Ctrl+C` quits.
 
-Your own scenarios go in `~/.local/share/talecraft/scenarios/`. The bundled examples are
-unpacked to `~/.local/share/talecraft/examples/` and refreshed with each new version, so
-copy one to `scenarios/` before changing it.
+Every game runs from your own folder, `~/.local/share/talecraft/scenarios/`. The bundled
+examples are a catalog: the first time you play one, it is copied there, and from then
+on you play (and can change) your copy. New Talecraft versions refresh the catalog but
+never touch your copy.
+
+Change a scenario **while you play it**:
+
+```
+!edit                    list its files
+!edit rooms/attic.md     open one in your editor (a new name creates it)
+!reload                  bring the changes into this game: new rooms and items appear,
+                         descriptions update, the story and where things are stay
+```
 
 The full interface is described in [`docs/UI.md`](docs/UI.md).
 

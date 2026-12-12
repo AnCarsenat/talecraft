@@ -400,3 +400,41 @@ fn developer_commands_show_state_and_history_and_pass_the_rest_on() {
         "{names:?}"
     );
 }
+
+#[test]
+fn reloading_the_world_adds_new_places_and_updates_descriptions_but_keeps_play() {
+    let mut g = game();
+    let before = g.state().to_json();
+    let rooms = before["world"]["rooms"].as_object().unwrap().clone();
+    let (first, room) = rooms
+        .iter()
+        .next()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .unwrap();
+
+    let mut fresh = before["world"].clone();
+    fresh["rooms"][&first]["desc"] = json!("Freshly written.");
+    fresh["rooms"][&first]["items"] = json!(["ghost-item"]);
+    fresh["rooms"]["attic"] = json!({ "name": "Attic", "desc": "Dusty." });
+    fresh["items"]["feather"] = json!({ "name": "feather" });
+
+    let summary = g.reload_world("ana", &fresh);
+    assert!(
+        summary.contains("1 new room") && summary.contains("1 new item"),
+        "{summary}"
+    );
+    assert_eq!(g.state().get("/world/rooms/attic/name").unwrap(), "Attic");
+    assert_eq!(
+        g.state()
+            .get(&format!("/world/rooms/{first}/desc"))
+            .unwrap(),
+        "Freshly written."
+    );
+    assert_eq!(
+        g.state().get(&format!("/world/rooms/{first}/items")),
+        room.get("items"),
+        "where things are now is play, not docs"
+    );
+    g.submit("ana", "/undo");
+    assert!(g.state().get("/world/rooms/attic").is_none(), "undoable");
+}

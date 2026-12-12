@@ -183,6 +183,13 @@ Selecting an item with the arrows and Enter runs the same command.
 
 - **Sources:** the bundled examples, `~/.local/share/talecraft/scenarios/`, and any
   folder you add (**Import** takes a folder, a `.zip`, or a git URL).
+- **As built:** games always run from `scenarios/`. Examples are a catalog: playing one
+  copies it there first, and the list then shows only your copy. Updates refresh the
+  catalog and never touch copies. While playing, `!edit [file]` opens a scenario file
+  (new names are created), and `!reload` re-reads docs and scripts. New rooms and items
+  are added, and described fields update. Room `items`, item `lit`, players and flags
+  are kept. The reload is one undoable turn, and the narrator gets the new docs while
+  keeping the story.
 - The detail pane comes from the manifest and from discovery: mechanics, agents, assets,
   requested MCP servers, and missing requirements (shown in yellow, e.g. "wants an image
   provider; images will be skipped").
