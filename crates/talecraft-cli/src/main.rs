@@ -1111,11 +1111,6 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
-const API_HELP: &str = "To use a hosted model, store its key in your system's encrypted \
-keyring with `talecraft key set ANTHROPIC_API_KEY` (or OPENAI_API_KEY, OPENROUTER_API_KEY; \
-an environment variable works too; keys never go in the config file), then add a profile to ~/.config/talecraft/config.toml, for example: \
-[text.claude] provider = \"anthropic\", model = \"claude-opus-5-5\". See the README.";
-
 /// The narrator setup screen (UI.md §4.1): local servers found on this computer, the
 /// stand-in narrator, and help for hosted APIs. Returns a message for the menu.
 fn setup_narrator(
@@ -1161,13 +1156,38 @@ fn setup_narrator(
             problem: None,
         });
     }
-    items.push(LibraryItem {
-        name: "api".to_owned(),
-        title: "Use a hosted API (Claude, OpenAI, OpenRouter)".to_owned(),
-        summary: Some(API_HELP.to_owned()),
-        facts: "needs a key".to_owned(),
-        problem: None,
-    });
+    for kind in Kind::hosted() {
+        let has = kind.default_key_env().is_some_and(has_key)
+            || (kind == Kind::Anthropic && has_key("ANTHROPIC_AUTH_TOKEN"));
+        let summary = match kind {
+            Kind::Anthropic => {
+                "Claude. Paid per use (API credit, separate from a Claude subscription)."
+            }
+            Kind::Openrouter => "Hundreds of models behind one key; some are free (listed first).",
+            Kind::Openai => "GPT models. Paid per use.",
+            Kind::Gemini => "Google's models; has a free tier with limits.",
+            Kind::Groq => "Fast open models; has a free tier with limits.",
+            _ => "",
+        };
+        items.push(LibraryItem {
+            name: format!("hosted|{}", kind.as_str()),
+            title: kind.label().to_owned(),
+            summary: Some(format!(
+                "{summary} {}",
+                if has {
+                    "Your key is stored: next, pick a model."
+                } else {
+                    "You'll be asked for a key (hidden), then pick a model."
+                }
+            )),
+            facts: if has {
+                "key stored".to_owned()
+            } else {
+                "needs a key".to_owned()
+            },
+            problem: None,
+        });
+    }
     items.push(LibraryItem {
         name: "mock".to_owned(),
         title: "Stand-in narrator (no AI)".to_owned(),
@@ -1182,13 +1202,14 @@ fn setup_narrator(
     let Some(choice) = tui.library(&mut screen)? else {
         return Ok(None);
     };
+    if let Some(kind) = choice.strip_prefix("hosted|").and_then(Kind::parse) {
+        return Ok(Some(tui.suspend(|| setup::for_provider(&path, kind))));
+    }
     let (name, spec_kind, model, base_url) = match choice.as_str() {
-        "install" | "api" => {
-            return Ok(Some(if choice == "api" {
-                API_HELP.to_owned()
-            } else {
-                "Install Ollama (ollama.com), run `ollama pull qwen3:14b`, then open Settings again.".to_owned()
-            }));
+        "install" => {
+            return Ok(Some(
+                "Install Ollama (ollama.com), run `ollama pull qwen3:14b`, then open Settings again.".to_owned(),
+            ));
         }
         "mock" => ("demo", Kind::Mock, "stand-in".to_owned(), None),
         other => {

@@ -306,6 +306,15 @@ impl Tui {
         }
     }
 
+    /// Gives the terminal back while `f` runs (for plain prompts, like a hidden key),
+    /// then takes it over again.
+    pub fn suspend<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        ratatui::restore();
+        let result = f();
+        self.terminal = ratatui::init();
+        result
+    }
+
     /// Runs the main menu until the player picks something.
     pub fn menu(&mut self, menu: &mut MainMenu) -> io::Result<MenuChoice> {
         loop {
