@@ -283,13 +283,17 @@ talecraft join 192.168.1.20 --code K7-QX  # your friends, from TUI or Godot
 
 ```toml
 # ~/.config/talecraft/config.toml
-[text.default]
-provider = "ollama"
+default = "local"
+
+[text.local]
+provider = "ollama"             # also: lmstudio, llamacpp, koboldcpp (local presets)
 model = "qwen3:14b"
 
-[text.claude]
-provider = "anthropic"
-model = "claude-sonnet-5-5"     # key from ANTHROPIC_API_KEY or the OS keyring
+[text.cloud]
+provider = "openrouter"         # also: openai, or openai_compat with base_url = "..."
+model = "some/model"            # key from OPENROUTER_API_KEY (api_key_env to change it)
+
+# 🚧 provider = "anthropic" (native API) is next
 
 [image.default]
 provider = "comfyui"            # optional
@@ -299,7 +303,8 @@ url = "http://127.0.0.1:8188"
 command = "dice-mcp"            # MCP servers: scenarios can ask, you approve
 ```
 
-Keys are never stored in scenarios, saves or logs.
+Keys are read from environment variables only. They are never stored in the config,
+scenarios, saves or logs.
 
 ## Status
 

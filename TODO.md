@@ -48,11 +48,12 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] test: protocol conformance suite, reusable by any frontend
 
 ## M3 — AI layer
-- [ ] feat: `Provider` trait (chat, stream, tools, capabilities probe) over `reqwest`
-- [ ] feat: providers: OpenAI-compatible (covers Ollama, llama.cpp, KoboldCpp, LM Studio, OpenRouter)
+- [x] feat: provider layer over `reqwest`: chat with tools (streaming and capability probe later)
+- [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter)
 - [ ] feat: provider: Anthropic
-- [ ] feat: mock provider (scripted replies) for tests
-- [ ] feat: config file + profiles + keys from env/keyring (never written to disk by us)
+- [x] feat: mock provider (scripted replies, records requests) for tests
+- [x] feat: config file + profiles + keys from env (never written to disk by us)
+- [ ] feat: keys from the OS keyring
 - [ ] feat: tool registry with JSON schemas, validation, permissions per mode
 - [ ] feat: JSON-in-text tool fallback for models without native tool calling
 - [ ] feat: context builder with named layers + per-layer token budgets

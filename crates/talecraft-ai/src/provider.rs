@@ -1,0 +1,107 @@
+//! Text providers. Every supported server speaks the OpenAI chat format, so one client
+//! covers local servers and hosted APIs alike; the mock is for tests.
+
+use crate::chat::{ChatRequest, ChatResponse};
+use crate::config::{Config, Profile};
+use crate::mock::MockProvider;
+use crate::openai::OpenAiCompat;
+
+/// A configured text provider.
+#[derive(Debug, Clone)]
+pub enum Provider {
+    /// An OpenAI-compatible server (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI,
+    /// OpenRouter, ...).
+    OpenAi(OpenAiCompat),
+    /// Scripted replies, for tests.
+    Mock(MockProvider),
+}
+
+/// Why a call failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    /// Nothing answered at the URL.
+    #[error("could not reach {url}: {detail}. Is the server running?")]
+    Unreachable {
+        /// Where it looked.
+        url: String,
+        /// The underlying error.
+        detail: String,
+    },
+    /// The server answered with an error status.
+    #[error("{url} answered {status}: {body}{hint}")]
+    Http {
+        /// Where it called.
+        url: String,
+        /// HTTP status.
+        status: u16,
+        /// The start of the error body.
+        body: String,
+        /// A hint, e.g. which variable holds the key.
+        hint: String,
+    },
+    /// The reply was not in the expected format.
+    #[error("unexpected reply from {url}: {detail}")]
+    BadReply {
+        /// Where it called.
+        url: String,
+        /// What was wrong.
+        detail: String,
+    },
+}
+
+impl Provider {
+    /// Builds the provider for a profile from the config (`None`: the default profile).
+    /// `env` looks up environment variables (keys are only ever read, never stored).
+    pub fn from_config(
+        config: &Config,
+        profile: Option<&str>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Provider, String> {
+        let profile = config.profile(profile)?;
+        Self::from_profile(&profile, env)
+    }
+
+    /// Builds the provider for one profile.
+    pub fn from_profile(
+        profile: &Profile,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Provider, String> {
+        if profile.base_url().is_empty() {
+            return Err(format!(
+                "profile `{}`: provider `{}` needs a `base_url`",
+                profile.name,
+                profile.spec.provider.as_str()
+            ));
+        }
+        let key = match profile.api_key_env() {
+            None => None,
+            Some(var) => match env(var) {
+                Some(key) if !key.trim().is_empty() => Some(key),
+                _ => {
+                    return Err(format!(
+                        "profile `{}` needs an API key: set the environment variable {var} \
+                         (the key is read from the environment and never stored)",
+                        profile.name
+                    ));
+                }
+            },
+        };
+        OpenAiCompat::new(profile, key).map(Provider::OpenAi)
+    }
+
+    /// Sends one chat request.
+    pub async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        match self {
+            Provider::OpenAi(client) => client.chat(request).await,
+            Provider::Mock(mock) => Ok(mock.chat(request)),
+        }
+    }
+
+    /// A short label for status bars, e.g. `ollama · qwen3:14b`.
+    pub fn label(&self) -> String {
+        match self {
+            Provider::OpenAi(client) => client.label(),
+            Provider::Mock(_) => "mock".to_owned(),
+        }
+    }
+}
