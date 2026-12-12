@@ -904,7 +904,11 @@ respecting its terms of service.
 `lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `gemini` (Google's
 OpenAI-compatible endpoint, `GEMINI_API_KEY`), `groq` (`GROQ_API_KEY`), `openai_compat`,
 `anthropic` (the native Messages API, with `effort` and `fallbacks` settings), and
-`mock` (a stand-in narrator for tests and demos). `talecraft models <provider>` lists
+`claude_code` (your installed Claude Code run headless per turn, on its login and plan:
+`claude -p --output-format json --tools "" --strict-mcp-config --setting-sources project
+--no-session-persistence --system-prompt-file ...`, in an empty folder, with tools as
+text tool calls; `model` is `default`, `opus`, `sonnet` or `haiku`; `command` overrides the
+program) and `mock` (a stand-in narrator for tests and demos). `talecraft models <provider>` lists
 a provider's models live (free OpenRouter models first, marked `free`; `--free` keeps
 only those).
 

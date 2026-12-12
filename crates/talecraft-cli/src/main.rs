@@ -1107,6 +1107,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Groq => "Groq",
         Kind::OpenaiCompat => "OpenAI-compatible",
         Kind::Anthropic => "Anthropic",
+        Kind::ClaudeCode => "Claude Code",
         Kind::Mock => "Stand-in",
     }
 }
@@ -1153,6 +1154,19 @@ fn setup_narrator(
                     .to_owned(),
             ),
             facts: "free · private".to_owned(),
+            problem: None,
+        });
+    }
+    if setup::on_path("claude") {
+        items.push(LibraryItem {
+            name: "hosted|claude_code".to_owned(),
+            title: Kind::ClaudeCode.label().to_owned(),
+            summary: Some(
+                "Claude through your installed Claude Code: its login and plan, no API key. \
+                 Each turn runs `claude -p`, so replies are a little slower."
+                    .to_owned(),
+            ),
+            facts: "no key needed".to_owned(),
             problem: None,
         });
     }

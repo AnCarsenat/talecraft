@@ -208,6 +208,7 @@ Talecraft works with whatever you have:
 
 | You have | Do this |
 |---|---|
+| **Claude Code** (a Claude Pro/Max plan) | `talecraft setup claude_code`: Claude narrates through your installed Claude Code (`claude -p`), on your plan's usage, no API key |
 | A decent GPU, want free and offline | Install [Ollama](https://ollama.com), then `ollama pull qwen3:14b` (or any model that fits your hardware) |
 | A Claude account | `ant auth login`, then `export ANTHROPIC_AUTH_TOKEN=$(ant auth print-credentials --access-token)`; or an API key: `talecraft key set ANTHROPIC_API_KEY` |
 | Another API key | `talecraft key set OPENAI_API_KEY` (or `OPENROUTER_API_KEY`); stored encrypted in your system keyring |

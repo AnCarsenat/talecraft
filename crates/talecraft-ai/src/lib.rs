@@ -4,6 +4,7 @@
 pub mod agent;
 mod anthropic;
 pub mod chat;
+pub mod claude_code;
 pub mod config;
 pub mod detect;
 pub mod keys;

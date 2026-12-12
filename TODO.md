@@ -56,6 +56,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: provider layer over `reqwest`: chat with tools (streaming and capability probe later)
 - [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter, Gemini, Groq)
 - [x] feat: `talecraft models <provider>` lists models live (OpenRouter free ones marked)
+- [x] feat: `claude_code` provider: Claude through the user's installed Claude Code (`claude -p`), no API key
+- [ ] feat: keep one Claude Code session per game (`--resume`) instead of resending the transcript each turn
 - [x] feat: `talecraft setup`: pick provider, key (hidden, checked before storing), model; writes the default profile
 - [x] feat: the same setup in the TUI Settings screen (hosted providers listed; steps out for the prompts)
 - [ ] feat: key and model prompts drawn inside the TUI instead of stepping out
