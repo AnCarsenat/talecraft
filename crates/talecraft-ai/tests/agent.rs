@@ -173,7 +173,13 @@ async fn context_holds_the_scenario_the_situation_and_the_tools() {
     let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         tools,
-        vec!["run_command", "get_state", "doc_search", "doc_read"]
+        vec![
+            "run_command",
+            "skill_check",
+            "get_state",
+            "doc_search",
+            "doc_read"
+        ]
     );
 }
 
