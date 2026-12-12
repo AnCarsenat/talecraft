@@ -11,3 +11,4 @@ pub mod mock;
 pub mod models;
 mod openai;
 pub mod provider;
+pub mod text_tools;

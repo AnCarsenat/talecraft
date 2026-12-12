@@ -65,7 +65,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: config file + profiles + keys from env (never written to disk by us)
 - [x] feat: keys from the OS keyring (`talecraft key set|remove|status`; env var wins)
 - [ ] feat: tool registry with JSON schemas, validation, permissions per mode
-- [ ] feat: JSON-in-text tool fallback for models without native tool calling
+- [x] feat: JSON-in-text tool fallback for models without native tool calling (`tools = auto|native|text`; auto switches on refusal)
+- [ ] feat: retry a malformed text tool call with a correction message
 - [ ] feat: context builder with named layers + per-layer token budgets
 - [ ] feat: rolling summary + `memory.add` journal
 - [x] feat: `lore` layer: keyword-triggered docs (`load: keys`), in the per-turn message

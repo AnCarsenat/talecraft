@@ -65,6 +65,30 @@ pub struct ProfileSpec {
     /// them (default on).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallbacks: Option<bool>,
+    /// OpenAI-compatible servers: how tools are offered. `native` (the API's tool
+    /// calling), `text` (described in the prompt, calls parsed from the reply, for
+    /// models without tool calling), or `auto` (the default: native, switching to text
+    /// when the server says the model doesn't support tools).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<String>,
+}
+
+impl ProfileSpec {
+    /// A profile for `model` on `provider`, every other setting left to its default.
+    pub fn new(provider: Kind, model: impl Into<String>) -> Self {
+        ProfileSpec {
+            provider,
+            model: model.into(),
+            base_url: None,
+            api_key_env: None,
+            temperature: None,
+            max_tokens: None,
+            timeout_secs: None,
+            effort: None,
+            fallbacks: None,
+            tools: None,
+        }
+    }
 }
 
 /// The kinds of text servers Talecraft knows. All speak the OpenAI chat format.
@@ -343,17 +367,7 @@ impl Config {
         {
             self.text.insert(
                 "claude".to_owned(),
-                ProfileSpec {
-                    provider: Kind::Anthropic,
-                    model: "claude-opus-5-5".to_owned(),
-                    base_url: None,
-                    api_key_env: None,
-                    temperature: None,
-                    max_tokens: None,
-                    timeout_secs: None,
-                    effort: None,
-                    fallbacks: None,
-                },
+                ProfileSpec::new(Kind::Anthropic, "claude-opus-5-5"),
             );
         }
         self

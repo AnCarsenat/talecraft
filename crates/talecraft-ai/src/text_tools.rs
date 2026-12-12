@@ -1,0 +1,160 @@
+//! Tool calling written as text (SPEC §10.3), for models without native tool calls:
+//! the tools are described in the system prompt, the model writes
+//! `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`, and results come back as
+//! `<tool_result name="...">...</tool_result>` user messages.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use crate::chat::{ChatRequest, ChatResponse, Message, Role, ToolCall};
+
+/// Rewrites a request for a model without tool calling: no native tools, the tools
+/// described in the system prompt, earlier calls and results replayed as text.
+pub fn to_text_request(request: &ChatRequest) -> ChatRequest {
+    let mut names: HashMap<&str, &str> = HashMap::new();
+    for message in &request.messages {
+        for call in &message.tool_calls {
+            names.insert(&call.id, &call.name);
+        }
+    }
+    let mut messages: Vec<Message> = request
+        .messages
+        .iter()
+        .map(|message| match message.role {
+            Role::Assistant if !message.tool_calls.is_empty() => {
+                let mut content = message.content.trim().to_owned();
+                for call in &message.tool_calls {
+                    let arguments: Value =
+                        serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
+                    // `name` first, as in the instructions (a JSON map would sort it).
+                    let block =
+                        format!(r#"{{"name":{},"arguments":{arguments}}}"#, json!(call.name));
+                    if !content.is_empty() {
+                        content.push('\n');
+                    }
+                    content.push_str(&format!("<tool_call>{block}</tool_call>"));
+                }
+                Message::assistant(content)
+            }
+            Role::Tool => {
+                let name = message
+                    .tool_call_id
+                    .as_deref()
+                    .and_then(|id| names.get(id).copied())
+                    .unwrap_or("tool");
+                let tag = if message.is_error {
+                    "tool_error"
+                } else {
+                    "tool_result"
+                };
+                Message::user(format!(
+                    "<{tag} name=\"{name}\">\n{}\n</{tag}>",
+                    message.content.trim()
+                ))
+            }
+            _ => Message {
+                raw: None,
+                ..message.clone()
+            },
+        })
+        .collect();
+    if !request.tools.is_empty() {
+        let instructions = instructions(request);
+        match messages.iter_mut().find(|m| m.role == Role::System) {
+            Some(system) => {
+                system.content.push_str("\n\n");
+                system.content.push_str(&instructions);
+            }
+            None => messages.insert(0, Message::system(instructions)),
+        }
+    }
+    ChatRequest {
+        messages,
+        tools: Vec::new(),
+        max_tokens: request.max_tokens,
+        temperature: request.temperature,
+    }
+}
+
+fn instructions(request: &ChatRequest) -> String {
+    let mut text = String::from(
+        "# Tools\n\
+         You can use the tools below. To call one, write on its own line exactly:\n\
+         <tool_call>{\"name\": \"TOOL_NAME\", \"arguments\": {...}}</tool_call>\n\
+         The arguments must be JSON matching the tool's schema. You may call several \
+         tools in one reply. After calling tools, stop writing: the results come back in \
+         the next message as <tool_result name=\"...\">...</tool_result>. Only call \
+         the tools listed here, and never write a <tool_result> yourself.\n",
+    );
+    for tool in &request.tools {
+        text.push_str(&format!(
+            "\n## {}\n{}\nArguments (JSON Schema): {}\n",
+            tool.name, tool.description, tool.parameters
+        ));
+    }
+    text
+}
+
+/// Takes `<tool_call>` blocks out of a reply's text and makes them tool calls. Blocks
+/// that are not valid calls stay in the text.
+pub fn parse_reply(mut response: ChatResponse) -> ChatResponse {
+    const OPEN: &str = "<tool_call>";
+    const CLOSE: &str = "</tool_call>";
+    let mut text = String::new();
+    let mut rest = response.text.as_str();
+    let mut calls = Vec::new();
+    while let Some(start) = rest.find(OPEN) {
+        let Some(len) = rest[start + OPEN.len()..].find(CLOSE) else {
+            break;
+        };
+        let inner = &rest[start + OPEN.len()..start + OPEN.len() + len];
+        let end = start + OPEN.len() + len + CLOSE.len();
+        match parse_call(inner) {
+            Some((name, arguments)) => {
+                text.push_str(&rest[..start]);
+                calls.push(ToolCall {
+                    id: format!("text_call_{}", response.tool_calls.len() + calls.len() + 1),
+                    name,
+                    arguments,
+                });
+            }
+            None => text.push_str(&rest[..end]),
+        }
+        rest = &rest[end..];
+    }
+    text.push_str(rest);
+    if !calls.is_empty() {
+        response.text = text.trim().to_owned();
+        response.tool_calls.extend(calls);
+    }
+    response
+}
+
+fn parse_call(inner: &str) -> Option<(String, String)> {
+    let inner = inner.trim();
+    let inner = inner
+        .strip_prefix("```json")
+        .or_else(|| inner.strip_prefix("```"))
+        .map(|s| s.trim_end().trim_end_matches("```"))
+        .unwrap_or(inner)
+        .trim();
+    let value: Value = serde_json::from_str(inner).ok()?;
+    let name = value.get("name")?.as_str()?.to_owned();
+    let arguments = value.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let arguments = match arguments {
+        Value::String(s) => s,
+        other => other.to_string(),
+    };
+    Some((name, arguments))
+}
+
+/// Whether an error from the server means the model doesn't do native tool calls.
+pub fn means_no_tool_support(status: u16, body: &str) -> bool {
+    let body = body.to_lowercase();
+    matches!(status, 400 | 404 | 422 | 501)
+        && body.contains("tool")
+        && ["support", "not available", "unsupported", "does not"]
+            .iter()
+            .any(|phrase| body.contains(phrase))
+}
