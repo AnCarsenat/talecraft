@@ -1231,15 +1231,8 @@ fn setup_narrator(
         }
     };
     let spec = ProfileSpec {
-        provider: spec_kind,
-        model: model.clone(),
         base_url,
-        api_key_env: None,
-        temperature: None,
-        max_tokens: None,
-        timeout_secs: None,
-        effort: None,
-        fallbacks: None,
+        ..ProfileSpec::new(spec_kind, model.clone())
     };
     Ok(Some(
         match Config::write_profile(&path, name, &spec, true) {

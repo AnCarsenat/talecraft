@@ -289,15 +289,8 @@ fn setup(
 
     // 4. The profile, as the default.
     let spec = ProfileSpec {
-        provider: kind,
-        model: model.clone(),
         base_url: (Some(base.as_str()) != kind.default_base_url()).then_some(base),
-        api_key_env: None,
-        temperature: None,
-        max_tokens: None,
-        timeout_secs: None,
-        effort: None,
-        fallbacks: None,
+        ..ProfileSpec::new(kind, model.clone())
     };
     let name = kind.as_str();
     Config::write_profile(config_path, name, &spec, true)?;
