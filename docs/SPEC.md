@@ -410,8 +410,10 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
 
 ### 6.3.1 As built
 
-- **Built so far:** `tc.command{ name, aliases, syntax, help, run = function(ctx, args) }`
-  and `tc.mixin("command:<name>", { before, replace, after })`. Aliases reach a mixin
+- **Built so far:** `tc.command{ name, aliases, syntax, help, run = function(ctx, args) }`,
+  `tc.tool{ name, description, params = { reason = "string" }, run = function(ctx, p) }`
+  (a tool the narrator can call; `params` becomes its JSON Schema; the narrator's own
+  tool names are reserved), and `tc.mixin("command:<name>", { before, replace, after })`. Aliases reach a mixin
   through their command. A script command can't reuse a built-in name; the error says
   to use `replace` instead.
 - **Return values:**
@@ -423,7 +425,7 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
 - **`ctx`:** `ctx.player`, `ctx.get(path)` / `ctx.set(path, value)` (JSON Pointer paths;
   Lua tables convert to and from JSON; every write is undoable), `ctx.location()`,
   `ctx.has(item_id)`, `ctx.fail(message)`.
-- **Not yet:** `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on`, `tc.alias`, and
+- **Not yet:** `tc.mechanic`, `tc.minigame`, `tc.on`, `tc.alias`, and
   mixins on `tool:`, `context:`, `panel:` and `agent:` targets.
 - Scripts load in path order. A load problem is reported by `talecraft check` (and
   `talecraft test`), naming the file; the other scripts still load.

@@ -418,3 +418,79 @@ async fn the_context_preview_shows_every_layer() {
     );
     assert!(preview.contains("tokens"), "{preview}");
 }
+
+/// A mechanic that offers the narrator one tool, as a script would.
+struct Bell;
+
+impl talecraft_core::world::Mechanic for Bell {
+    fn name(&self) -> &'static str {
+        "bell"
+    }
+    fn commands(&self) -> Vec<talecraft_core::world::CommandSpec> {
+        Vec::new()
+    }
+    fn run(
+        &self,
+        _: &mut talecraft_core::world::Ctx<'_>,
+        _: &str,
+        _: &str,
+    ) -> talecraft_core::world::CommandResult {
+        talecraft_core::world::CommandResult::Unknown
+    }
+    fn tools(&self) -> Vec<talecraft_core::world::ToolDef> {
+        vec![talecraft_core::world::ToolDef {
+            name: "ring_bell".into(),
+            description: "Ring the bell.".into(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        }]
+    }
+    fn call_tool(
+        &self,
+        ctx: &mut talecraft_core::world::Ctx<'_>,
+        _name: &str,
+        _args: &serde_json::Value,
+    ) -> talecraft_core::world::CommandResult {
+        if let Err(e) = ctx.set("/world/flags/rung", json!(true)) {
+            return ctx.fail(e.to_string());
+        }
+        ctx.done("Dong.")
+    }
+}
+
+#[tokio::test]
+async fn scenario_tools_are_offered_to_the_narrator_and_undo_with_the_turn() {
+    let docs = vec![
+        Doc::parse("map.md", MAP)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0,
+    ];
+    let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
+    let mechanics = talecraft_core::world::Mechanics::with(vec![Box::new(Bell)], None);
+    let mut game = Game::with_mechanics(state, mechanics);
+    game.join("ana").unwrap();
+    let mock = MockProvider::new(vec![
+        ChatResponse::tool_call("c1", "ring_bell", json!({})),
+        ChatResponse::text("The bell answers."),
+    ]);
+    let mut narrator = Narrator::new(Provider::Mock(mock.clone()), "t", &docs);
+
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I pull the bell rope"))
+        .await
+        .unwrap();
+
+    let names: Vec<String> = mock.requests()[0]
+        .tools
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
+    assert!(names.contains(&"ring_bell".to_owned()), "{names:?}");
+    assert_eq!(turn.tool_lines, vec!["⚙ ring_bell → Dong."]);
+    assert_eq!(game.state().get("/world/flags/rung"), Some(&json!(true)));
+    game.submit("ana", "/undo");
+    assert_eq!(
+        game.state().get("/world/flags/rung"),
+        None,
+        "a tool's changes undo with the story turn"
+    );
+}

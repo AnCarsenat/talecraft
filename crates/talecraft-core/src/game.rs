@@ -633,6 +633,31 @@ impl Game {
         }
     }
 
+    /// The tools the scenario's mechanics offer the narrator (e.g. from scripts).
+    pub fn tools(&self) -> Vec<crate::world::ToolDef> {
+        self.mechanics.tools()
+    }
+
+    /// Runs a mechanic's tool for the narrator. Like [`Game::tool_command`], nothing is
+    /// logged: the agent layer logs the whole story turn.
+    pub fn tool_call(
+        &mut self,
+        player: &str,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<(String, Vec<crate::state::Change>), String> {
+        match self
+            .mechanics
+            .call_tool(&mut self.state, player, name, args)
+        {
+            CommandResult::Done { text, changes, .. } => Ok((text, changes)),
+            CommandResult::Refused { text } | CommandResult::Ask { text, .. } => {
+                Ok((text, Vec::new()))
+            }
+            CommandResult::Unknown => Err(format!("unknown tool `{name}`")),
+        }
+    }
+
     /// Logs a story turn (all its changes as one undo step).
     pub fn record_turn(
         &mut self,
