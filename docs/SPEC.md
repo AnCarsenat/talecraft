@@ -307,23 +307,32 @@ wants = ["dice", "wiki"]
 
 ### 5.5 Walkthrough tests
 
-Like Inform's `test me`, a `.walk` file replays commands and checks the result with a
-mock narrator. That way scenario puzzles stay solvable as the scenario changes:
+Like Inform's `test me`, a `.walk` file replays typed lines and checks the state, so a
+scenario's puzzles stay solvable as it changes:
 
-```
-# tests/main.walk
-> take lamp
+```text
+# tests/solution.walk
+> /take lamp
 expect inventory has lamp
-> n
+> /n
 expect room is hall
-> light lamp
-> take key
-expect inventory has key
+expect output contains "pitch black"
+> /light lamp
+> /e
+> /take key
+expect inventory has iron_key
 expect flag escaped is false
 ```
 
-`talecraft test <scenario>` runs them. They are part of the gauntlet for the example
-scenarios.
+- `> ` starts a line typed exactly as a player would, prefix included.
+- Checks: `inventory has <item>`, `inventory lacks <item>`, `room is <room>`,
+  `flag <name> is <JSON value>`, `state <JSON Pointer> is <JSON value>`, and
+  `output contains "<text>"` (about the last line's reply).
+- Lines meant for the AI go to a mock narrator that changes nothing, so walkthroughs are
+  deterministic.
+- `talecraft test <scenario>`, or `talecraft test <folder of scenarios>`, runs them and
+  reports `file:line` for each failed check. The gauntlet runs the examples in
+  `scenarios/`.
 
 ## 6. Scripts, mechanics and mixins
 

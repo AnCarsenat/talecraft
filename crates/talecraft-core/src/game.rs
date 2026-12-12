@@ -84,6 +84,13 @@ impl Game {
             start_player(&mut self.state, player)?;
         }
         self.sessions.entry(player.to_owned()).or_default();
+        if self
+            .state
+            .get(&format!("/players/{player}/location"))
+            .is_none()
+        {
+            return Ok(String::new()); // a story-only scenario: the narrator opens it
+        }
         Ok(
             match self.mechanics.run(&mut self.state, player, "look", "") {
                 CommandResult::Done { text, .. } | CommandResult::Refused { text } => text,

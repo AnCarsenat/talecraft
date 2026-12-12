@@ -10,4 +10,5 @@ pub mod input;
 pub mod log;
 pub mod scenario;
 pub mod state;
+pub mod walk;
 pub mod world;

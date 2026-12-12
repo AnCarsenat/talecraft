@@ -151,8 +151,18 @@ impl Mechanics {
 }
 
 /// Puts a player in the start room with nothing in hand.
+///
+/// A world with no rooms at all (a story-only scenario) is fine: the player just has no
+/// location.
 pub fn start_player(state: &mut State, player: &str) -> Result<Vec<Change>, String> {
     let rooms = state.get("/world/rooms").and_then(Value::as_object);
+    let has_rooms = rooms.is_some_and(|r| !r.is_empty());
+    if !has_rooms && state.get("/world/start").is_none() {
+        let change = state
+            .set(&format!("/players/{player}"), json!({ "inventory": [] }))
+            .map_err(|e| e.to_string())?;
+        return Ok(vec![change]);
+    }
     let start = match state.get("/world/start").and_then(Value::as_str) {
         Some(start) => start.to_owned(),
         None => match rooms {
