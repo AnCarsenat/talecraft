@@ -1,0 +1,141 @@
+//! The event log: every turn that changes the game, as a tree of branches (SPEC §18).
+//!
+//! A turn records who did what, the reply, and the state [`Change`]s it made. The log
+//! never forgets: undoing moves the head back (reverting the changes), and new input
+//! after an undo starts a new branch next to the old one. Switching branches reverts
+//! back to the common ancestor, then re-applies the other branch.
+
+use serde::{Deserialize, Serialize};
+
+use crate::state::{Change, State, StateError};
+
+/// One logged turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Turn {
+    /// Position in the log (stable).
+    pub id: usize,
+    /// The turn before it on its branch.
+    pub parent: Option<usize>,
+    /// Who played it.
+    pub player: String,
+    /// The line as typed.
+    pub input: String,
+    /// The reply shown.
+    pub output: String,
+    /// The state changes, in order.
+    pub changes: Vec<Change>,
+}
+
+/// The tree of turns, and where the game currently is in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Log {
+    turns: Vec<Turn>,
+    head: Option<usize>,
+}
+
+impl Log {
+    /// Number of turns on all branches.
+    pub fn len(&self) -> usize {
+        self.turns.len()
+    }
+
+    /// Whether nothing has been logged yet.
+    pub fn is_empty(&self) -> bool {
+        self.turns.is_empty()
+    }
+
+    /// The current turn, if any.
+    pub fn head(&self) -> Option<&Turn> {
+        self.head.map(|id| &self.turns[id])
+    }
+
+    /// A turn by id.
+    pub fn get(&self, id: usize) -> Option<&Turn> {
+        self.turns.get(id)
+    }
+
+    /// Adds a turn after the head and makes it the head. Returns its id.
+    pub fn record(
+        &mut self,
+        player: &str,
+        input: &str,
+        output: &str,
+        changes: Vec<Change>,
+    ) -> usize {
+        let id = self.turns.len();
+        self.turns.push(Turn {
+            id,
+            parent: self.head,
+            player: player.to_owned(),
+            input: input.to_owned(),
+            output: output.to_owned(),
+            changes,
+        });
+        self.head = Some(id);
+        id
+    }
+
+    /// Reverts the head turn and moves the head to its parent. Returns the undone turn's
+    /// input, or `None` when there is nothing to undo.
+    pub fn undo(&mut self, state: &mut State) -> Result<Option<String>, StateError> {
+        let Some(id) = self.head else {
+            return Ok(None);
+        };
+        revert_turn(state, &self.turns[id])?;
+        self.head = self.turns[id].parent;
+        Ok(Some(self.turns[id].input.clone()))
+    }
+
+    /// The turns from the start to the head, in order.
+    pub fn current_branch(&self) -> Vec<&Turn> {
+        self.path_to(self.head)
+            .into_iter()
+            .map(|id| &self.turns[id])
+            .collect()
+    }
+
+    /// The turns that follow `parent` (`None`: the first turns), one per branch.
+    pub fn children(&self, parent: Option<usize>) -> Vec<&Turn> {
+        self.turns.iter().filter(|t| t.parent == parent).collect()
+    }
+
+    /// Moves the game to another point in the tree (`None`: before the first turn).
+    pub fn switch_to(
+        &mut self,
+        state: &mut State,
+        target: Option<usize>,
+    ) -> Result<(), StateError> {
+        let from = self.path_to(self.head);
+        let to = self.path_to(target);
+        let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+        for &id in from[common..].iter().rev() {
+            revert_turn(state, &self.turns[id])?;
+        }
+        for &id in &to[common..] {
+            for change in &self.turns[id].changes {
+                state.apply(change)?;
+            }
+        }
+        self.head = target;
+        Ok(())
+    }
+
+    /// Ids from the root to `id`, in order.
+    fn path_to(&self, id: Option<usize>) -> Vec<usize> {
+        let mut path = Vec::new();
+        let mut current = id;
+        while let Some(i) = current {
+            path.push(i);
+            current = self.turns[i].parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
+fn revert_turn(state: &mut State, turn: &Turn) -> Result<(), StateError> {
+    for change in turn.changes.iter().rev() {
+        state.revert(change)?;
+    }
+    Ok(())
+}

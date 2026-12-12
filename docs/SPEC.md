@@ -869,6 +869,12 @@ Scenarios can lock modes.
 
 - Every action is an **event** in an append-only log, tagged with player, agent and
   branch. The log is a **tree**: retry, edit and rewind create forks, and nothing is lost.
+  Turns that change state (and, with the agent layer, story turns) are logged.
+  Read-only commands (`/look`, `/inventory`) and refusals are not, so `/undo` always
+  takes back something that happened.
+- **Undo** reverts the head turn's changes. **New input after an undo starts a branch**
+  next to the old one. **Switching branches** reverts back to the common ancestor, then
+  re-applies the other branch's changes.
 - **Autosave** after every turn (crash-safe: write to a temp file, then rename). Manual
   save slots carry a name, a timestamp, a thumbnail (the last image or canvas) and the
   recap.
