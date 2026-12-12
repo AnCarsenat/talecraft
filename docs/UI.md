@@ -97,8 +97,13 @@ Shown only when no text provider is configured.
 
 - Detection checks the default local ports. Nothing is sent anywhere.
 - **As built:**
-  - The screen lists every model of every server found, the stand-in narrator, and help
-    for hosted APIs (keys go in environment variables, never in the config).
+  - The screen lists every model of every server found, the stand-in narrator, and each
+    hosted provider (Anthropic, OpenRouter, OpenAI, Gemini, Groq), marked "key stored" or
+    "needs a key".
+  - Picking a hosted provider steps out of the full-screen view for `talecraft setup`'s
+    plain prompts: the key if missing (hidden, checked with the provider, then stored in
+    the system keyring, never the config), then a model from the provider's live list.
+    The result shows in the menu's status line.
   - Picking a local model writes it as profile `local` (the stand-in as `demo`) in
     `~/.config/talecraft/config.toml`, and makes it the default.
   - The screen opens by itself on the first launch without a config file, and from
