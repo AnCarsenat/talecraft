@@ -40,7 +40,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: scenario library: bundled examples unpacked to the data folder, your own in `scenarios/`, `talecraft play <name>` from anywhere, `talecraft list`
 - [x] feat: meta commands: `/help`, `/undo`, `/rewind`, `/again`, `/quit`
 - [ ] feat: meta commands: `/mode`, `/context`
-- [ ] feat: seeded RNG + `dice` mechanic
+- [x] feat: seeded RNG in the state + `/roll` + `ctx.roll` (undo rewinds the dice)
 
 ## M2 — Protocol
 - [ ] feat: protocol message types in `talecraft-protocol` (serde) + generated `protocol/schema.json` (schemars)

@@ -46,7 +46,12 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 11] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 12] = [
+    (
+        "roll",
+        "roll [dice]",
+        "Roll dice, e.g. 2d6+1 (default 1d20).",
+    ),
     ("hint", "hint [puzzle]", "Get a hint, gentle first."),
     (
         "context",
@@ -100,7 +105,8 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 11] = [
+const GAME_COMMANDS: [(&str, &str); 12] = [
+    ("/roll [dice]", "Roll dice, e.g. 2d6+1 (default 1d20)."),
     ("/hint [puzzle]", "Get a hint, gentle first."),
     ("/context", "Show exactly what the narrator receives."),
     ("/oops <word>", "Fix the last word of your last command."),
@@ -249,6 +255,31 @@ impl Game {
             }),
             "rewind" => Reply::Text(self.rewind(args)),
             "hint" | "hints" => self.hint(player, typed, args),
+            "roll" => {
+                let expression = if args.trim().is_empty() {
+                    "1d20"
+                } else {
+                    args.trim()
+                };
+                let Ok(dice) = crate::dice::Dice::parse(expression) else {
+                    return Reply::Text(
+                        "Usage: /roll [dice], e.g. /roll 2d6+1 (default 1d20).".to_owned(),
+                    );
+                };
+                match crate::dice::roll(&mut self.state, &dice) {
+                    Ok((roll, change)) => {
+                        let faces: Vec<String> = roll.dice.iter().map(u32::to_string).collect();
+                        let text = if roll.dice.len() == 1 && dice.bonus == 0 {
+                            format!("🎲 {dice}: {}", roll.total)
+                        } else {
+                            format!("🎲 {dice}: {} ({})", roll.total, faces.join(" + "))
+                        };
+                        self.log.record(player, typed, &text, vec![change]);
+                        Reply::Text(text)
+                    }
+                    Err(e) => Reply::Text(format!("Could not roll: {e}")),
+                }
+            }
             "oops" => {
                 let word = args.trim();
                 match (word.is_empty(), self.session(player).last_command.clone()) {

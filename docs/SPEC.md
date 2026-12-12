@@ -755,6 +755,10 @@ Gate 3:
   Then the roll, modifiers and outcome appear (`check.show`).
 - Checks can be **retryable** or **one-shot** (`retry = false`).
 - Rolls use the seeded RNG, so walkthrough tests are deterministic.
+- As built: `/roll [dice]` (`2d6+1`, default `1d20`) and `ctx.roll("1d20")` in scripts. The
+  RNG is `/world/seed` (fresh for each new game unless the scenario sets one) plus
+  `/world/rng` (numbers drawn), so every roll is a state change: saved, and rewound by
+  `/undo`. Visible checks with odds come next.
 
 ## 12. Playing with friends
 

@@ -248,6 +248,14 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
         }
         Err(why) => (None, why),
     };
+    let mut state = state;
+    if state.get("/world/seed").is_none() {
+        // A fresh seed per new game; a scenario can fix its own in data.
+        let _ = state.set(
+            "/world/seed",
+            serde_json::json!(save::now() ^ u64::from(std::process::id())),
+        );
+    }
     let scripts = scripts_for(&scenario);
     let script_errors = scripts.errors().to_vec();
     let mut game = Game::with_mechanics(state, scripts.into_mechanics());
