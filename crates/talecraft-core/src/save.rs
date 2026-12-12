@@ -101,9 +101,14 @@ impl SaveFile {
         }
     }
 
-    /// A game from this save, with every branch.
+    /// A game from this save, with every branch, and the built-in mechanics.
     pub fn restore(&self) -> Game {
         Game::from_parts(self.state.clone(), self.log.clone())
+    }
+
+    /// Loads this save into an existing game, keeping its mechanics (scripts).
+    pub fn restore_into(&self, game: &mut Game) {
+        game.restore(self.state.clone(), self.log.clone());
     }
 }
 
