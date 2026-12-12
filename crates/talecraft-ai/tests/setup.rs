@@ -61,17 +61,7 @@ fn writing_a_profile_keeps_the_others_and_sets_the_default() {
     )
     .unwrap();
 
-    let spec = ProfileSpec {
-        provider: Kind::Ollama,
-        model: "qwen3:14b".into(),
-        base_url: None,
-        api_key_env: None,
-        temperature: None,
-        max_tokens: None,
-        timeout_secs: None,
-        effort: None,
-        fallbacks: None,
-    };
+    let spec = ProfileSpec::new(Kind::Ollama, "qwen3:14b");
     Config::write_profile(&path, "local", &spec, true).unwrap();
 
     let config = Config::load(&path).unwrap();
@@ -88,17 +78,7 @@ fn writing_a_profile_keeps_the_others_and_sets_the_default() {
 fn writing_creates_the_file_and_its_folder() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("new/talecraft/config.toml");
-    let spec = ProfileSpec {
-        provider: Kind::Mock,
-        model: "stand-in".into(),
-        base_url: None,
-        api_key_env: None,
-        temperature: None,
-        max_tokens: None,
-        timeout_secs: None,
-        effort: None,
-        fallbacks: None,
-    };
+    let spec = ProfileSpec::new(Kind::Mock, "stand-in");
     Config::write_profile(&path, "demo", &spec, true).unwrap();
     assert_eq!(
         Config::load(&path).unwrap().profile(None).unwrap().name,
@@ -116,17 +96,7 @@ fn mcp_servers_are_added_and_removed_in_the_config() {
         url: None,
     };
     Config::write_mcp(&path, "fs", Some(&spec)).unwrap();
-    let profile = ProfileSpec {
-        provider: Kind::Ollama,
-        model: "qwen3:14b".into(),
-        base_url: None,
-        api_key_env: None,
-        temperature: None,
-        max_tokens: None,
-        timeout_secs: None,
-        effort: None,
-        fallbacks: None,
-    };
+    let profile = ProfileSpec::new(Kind::Ollama, "qwen3:14b");
     Config::write_profile(&path, "local", &profile, true).unwrap();
     let config = Config::load(&path).unwrap();
     assert_eq!(config.mcp.get("fs"), Some(&spec));
@@ -160,20 +130,8 @@ fn a_stored_anthropic_key_alone_gives_a_claude_narrator() {
     assert!(config.text.is_empty(), "no key, no narrator");
 
     let mut mine = Config::default();
-    mine.text.insert(
-        "local".into(),
-        ProfileSpec {
-            provider: Kind::Ollama,
-            model: "qwen3:14b".into(),
-            base_url: None,
-            api_key_env: None,
-            temperature: None,
-            max_tokens: None,
-            timeout_secs: None,
-            effort: None,
-            fallbacks: None,
-        },
-    );
+    mine.text
+        .insert("local".into(), ProfileSpec::new(Kind::Ollama, "qwen3:14b"));
     let config = mine.with_key_fallback(has(&["ANTHROPIC_API_KEY"]));
     assert_eq!(
         config.text.keys().collect::<Vec<_>>(),
