@@ -504,3 +504,25 @@ fn key_set_with_an_unknown_key_explains_without_echoing_it() {
         "never echo a key: {stderr}"
     );
 }
+
+#[test]
+fn key_set_help_has_examples_and_fits_80_columns() {
+    let out = talecraft().args(["key", "set", "--help"]).output().unwrap();
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success());
+    for needed in [
+        "Examples:",
+        "talecraft key set sk-ant-api03-...",
+        "ANTHROPIC_AUTH_TOKEN",
+        "shell history",
+    ] {
+        assert!(help.contains(needed), "missing {needed:?}:\n{help}");
+    }
+    for line in help.lines() {
+        assert!(
+            line.chars().count() <= 80,
+            "too wide ({}): {line}",
+            line.chars().count()
+        );
+    }
+}
