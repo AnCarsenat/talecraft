@@ -4,11 +4,11 @@ Each item is a `feat:` (or `chore:`/`test:`) sized for one PR. Check items off i
 that completes them. Milestones are ordered; items inside a milestone mostly are too.
 
 ## M0 — Foundations
-- [ ] chore: Cargo workspace skeleton (`crates/talecraft-{core,protocol,ai,script,tui,godot,cli}`), `rust-toolchain.toml`, `rustfmt.toml`, clippy lints in `[workspace.lints]`
-- [ ] chore: `cargo-deny` config (licenses, advisories), `cargo-nextest`
-- [ ] chore: `scripts/gauntlet.sh` + CI workflow running it on every PR
+- [x] chore: Cargo workspace skeleton (`crates/talecraft-{core,protocol,ai,script,tui,godot,cli}`), `rust-toolchain.toml`, `rustfmt.toml`, clippy lints in `[workspace.lints]`
+- [x] chore: `cargo-deny` config (licenses, advisories, bans, sources)
+- [x] chore: `scripts/gauntlet.sh` + CI workflow running it on every PR
 - [ ] chore: branch protection on `main`, PR template, issue templates
-- [ ] docs: ADR folder (`docs/adr/`) + ADR-0001 "Rust workspace, embedded core, serde protocol"
+- [x] docs: ADR folder (`docs/adr/`) + ADR-0001 "Rust workspace, embedded core, serde protocol"
 
 ## M1 — Core engine (no AI)
 - [ ] feat: state store (typed, serde) with snapshot + restore

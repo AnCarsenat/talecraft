@@ -1,0 +1,19 @@
+[package]
+name = "talecraft-cli"
+description = "The talecraft command-line tool: play, host, join, serve, mcp, new, check and test."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "talecraft"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

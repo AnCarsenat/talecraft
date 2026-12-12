@@ -1,0 +1,11 @@
+[package]
+name = "talecraft-core"
+description = "Talecraft core engine: state, events, scenarios, mechanics, parser, modes and sessions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
