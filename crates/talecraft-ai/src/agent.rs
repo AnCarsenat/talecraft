@@ -90,6 +90,8 @@ pub struct Narrator {
     agents: Vec<SubAgent>,
     /// Every doc, so sub-agents can see the ones in their `sees`.
     all_docs: Vec<Doc>,
+    /// Connected MCP servers, whose tools the narrator may call.
+    mcp: Option<talecraft_mcp::Hub>,
     history: Vec<Message>,
     max_calls: usize,
 }
@@ -104,9 +106,28 @@ impl Narrator {
             docs: docs.iter().filter(|d| readable(d)).cloned().collect(),
             agents: docs.iter().filter_map(sub_agent).collect(),
             all_docs: docs.to_vec(),
+            mcp: None,
             history: Vec::new(),
             max_calls: DEFAULT_MAX_CALLS,
         }
+    }
+
+    /// Gives the narrator the tools of these MCP servers.
+    pub fn with_mcp(mut self, hub: talecraft_mcp::Hub) -> Self {
+        self.mcp = Some(hub);
+        self
+    }
+
+    fn mcp_tools(&self) -> Vec<ToolSpec> {
+        self.mcp
+            .iter()
+            .flat_map(|hub| hub.tools())
+            .map(|t| ToolSpec {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+            })
+            .collect()
     }
 
     /// The provider's label, e.g. `ollama · qwen3:14b`.
@@ -165,6 +186,7 @@ impl Narrator {
             if let Some(spec) = self.agent_run_spec() {
                 tools.push(spec);
             }
+            tools.extend(self.mcp_tools());
         }
         let mut agent_runs = 0;
         let mut checks = Vec::new();
@@ -207,6 +229,26 @@ impl Narrator {
             // E. Run the tools, report results back.
             messages.push(Message::from_response(&response));
             for call in &response.tool_calls {
+                if !read_only && let Some(hub) = self.mcp.as_ref().filter(|h| h.has(&call.name)) {
+                    let args: Value =
+                        serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
+                    let message = match hub.call(&call.name, &args).await {
+                        Ok(text) => {
+                            tool_lines.push(format!(
+                                "⚙ {} → {}",
+                                call.name,
+                                text.lines().next().unwrap_or("")
+                            ));
+                            Message::tool_result(call.id.clone(), text)
+                        }
+                        Err(e) => {
+                            tool_lines.push(format!("⚙ {} ✗ {e}", call.name));
+                            Message::tool_error(call.id.clone(), format!("error: {e}"))
+                        }
+                    };
+                    messages.push(message);
+                    continue;
+                }
                 if call.name == "skill_check" && !read_only {
                     let result = skill_check(game, call, &mut changes, &mut checks);
                     messages.push(if result.starts_with("error:") {
