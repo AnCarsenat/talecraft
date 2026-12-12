@@ -1,0 +1,134 @@
+name: nightly
+
+# Builds main every night on Linux, macOS and Windows, runs the tests on each, and
+# publishes the binaries as a rolling `nightly` pre-release:
+#   https://github.com/AnCarsenat/talecraft/releases/tag/nightly
+#
+# Pull requests that change this file run the build matrix too (without publishing),
+# so the workflow is tested before it lands on main.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # 03:17 UTC daily, off the hour to avoid the scheduler rush
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/nightly.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  changes:
+    name: anything new?
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          nightly=$(git ls-remote --tags origin refs/tags/nightly | cut -f1)
+          if [[ "$EVENT" != "schedule" || "$nightly" != "$GITHUB_SHA" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "main is unchanged since the last nightly ($GITHUB_SHA): nothing to do."
+          fi
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,  target: x86_64-unknown-linux-gnu, archive: tar.gz }
+          - { os: macos-latest,   target: aarch64-apple-darwin,     archive: tar.gz }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc,   archive: zip }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p talecraft-cli --target ${{ matrix.target }}
+
+      - name: Package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          name="talecraft-nightly-$TARGET"
+          bin="target/$TARGET/release/talecraft"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then bin="$bin.exe"; fi
+          mkdir -p "dist/$name"
+          cp "$bin" README.md LICENSE "dist/$name/"
+          cd dist
+          if [[ "$ARCHIVE" == "zip" ]]; then
+            7z a -bd "$name.zip" "$name" > /dev/null
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          rm -rf "$name"
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Move the nightly tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          today=$(date -u +%Y-%m-%d)
+          title="Nightly ($today)"
+          notes="Automated build of \`main\` at ${GITHUB_SHA::7} on $today.
+
+          **Pre-alpha:** expect breakage. Check downloads against \`SHA256SUMS.txt\`.
+          Linux x86_64 and Windows x86_64 builds are \`talecraft-nightly-<target>\` archives; macOS builds are for Apple Silicon."
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release edit nightly --prerelease --title "$title" --notes "$notes"
+          else
+            gh release create nightly --prerelease --verify-tag --title "$title" --notes "$notes"
+          fi
+          gh release upload nightly dist/* --clobber
