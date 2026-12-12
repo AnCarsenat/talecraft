@@ -71,6 +71,9 @@ pub struct ProfileSpec {
     /// when the server says the model doesn't support tools).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<String>,
+    /// `claude_code` only: the Claude Code program (default `claude` on your PATH).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 impl ProfileSpec {
@@ -87,6 +90,7 @@ impl ProfileSpec {
             effort: None,
             fallbacks: None,
             tools: None,
+            command: None,
         }
     }
 }
@@ -115,6 +119,9 @@ pub enum Kind {
     OpenaiCompat,
     /// Anthropic's Messages API (native, not OpenAI-compatible).
     Anthropic,
+    /// Your installed Claude Code, run headless (`claude -p`): uses your Claude
+    /// Code login and plan instead of an API key.
+    ClaudeCode,
     /// No model: a mock narrator that answers `(mock narrator)`. For tests and demos.
     Mock,
 }
@@ -133,6 +140,7 @@ impl Kind {
             Kind::Groq => Some("https://api.groq.com/openai/v1"),
             Kind::OpenaiCompat => None,
             Kind::Anthropic => Some("https://api.anthropic.com/v1"),
+            Kind::ClaudeCode => Some("claude-code://"),
             Kind::Mock => Some("mock://"),
         }
     }
@@ -173,6 +181,7 @@ impl Kind {
             Kind::Groq => "Groq",
             Kind::OpenaiCompat => "OpenAI-compatible server",
             Kind::Anthropic => "Anthropic (Claude)",
+            Kind::ClaudeCode => "Claude Code (your plan)",
             Kind::Mock => "Mock",
         }
     }
@@ -203,6 +212,7 @@ impl Kind {
             Kind::Groq,
             Kind::OpenaiCompat,
             Kind::Anthropic,
+            Kind::ClaudeCode,
             Kind::Mock,
         ]
         .into_iter()
@@ -222,6 +232,7 @@ impl Kind {
             Kind::Groq => "groq",
             Kind::OpenaiCompat => "openai_compat",
             Kind::Anthropic => "anthropic",
+            Kind::ClaudeCode => "claude_code",
             Kind::Mock => "mock",
         }
     }

@@ -23,6 +23,17 @@ pub async fn list_models(
     base_url: &str,
     key: Option<&str>,
 ) -> Result<Vec<ModelInfo>, String> {
+    if kind == Kind::ClaudeCode {
+        // Claude Code takes model aliases; nothing to ask over the network.
+        return Ok(crate::claude_code::MODELS
+            .iter()
+            .map(|id| ModelInfo {
+                id: (*id).to_owned(),
+                free: false,
+                context: None,
+            })
+            .collect());
+    }
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
