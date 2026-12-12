@@ -85,3 +85,25 @@ fn roll_command_shows_the_dice_and_undo_rewinds_the_rng() {
     );
     assert!(say(&mut g, "/roll fish").starts_with("Usage: /roll"));
 }
+
+#[test]
+fn checks_roll_d100_against_the_chance() {
+    let mut state = State::new();
+    state.set("/world/seed", json!(3)).unwrap();
+    let mut successes = 0;
+    for _ in 0..400 {
+        let (check, _) = talecraft_core::dice::check(&mut state, 70).unwrap();
+        assert!((1..=100).contains(&check.roll));
+        assert_eq!(check.success, check.roll <= 70);
+        successes += usize::from(check.success);
+    }
+    assert!(
+        (240..=320).contains(&successes),
+        "about 70% succeed: {successes}"
+    );
+    assert!(
+        talecraft_core::dice::check(&mut state, 0).is_err()
+            && talecraft_core::dice::check(&mut state, 100).is_err(),
+        "1 to 99 only"
+    );
+}

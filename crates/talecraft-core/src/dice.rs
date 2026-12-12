@@ -93,3 +93,49 @@ pub fn roll(state: &mut State, dice: &Dice) -> Result<(Roll, Change), StateError
     let total = faces.iter().map(|&f| i64::from(f)).sum::<i64>() + dice.bonus;
     Ok((Roll { dice: faces, total }, change))
 }
+
+/// A skill check's outcome: a d100 roll against a chance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Check {
+    /// The chance of success, in percent (1 to 99).
+    pub chance: u32,
+    /// The d100 roll.
+    pub roll: u32,
+    /// `roll <= chance`.
+    pub success: bool,
+}
+
+/// Rolls a skill check (SPEC §11.5): d100, success when the roll is at most `chance`.
+pub fn check(state: &mut State, chance: u32) -> Result<(Check, Change), String> {
+    if !(1..=99).contains(&chance) {
+        return Err(format!(
+            "a check's chance must be 1 to 99 percent (got {chance})"
+        ));
+    }
+    let dice = Dice {
+        count: 1,
+        sides: 100,
+        bonus: 0,
+    };
+    let (roll, change) = self::roll(state, &dice).map_err(|e| e.to_string())?;
+    let value = roll.dice[0];
+    Ok((
+        Check {
+            chance,
+            roll: value,
+            success: value <= chance,
+        },
+        change,
+    ))
+}
+
+impl Check {
+    /// `🎲 Sneak 65%: rolled 41 → success`.
+    pub fn describe(&self, skill: &str) -> String {
+        let outcome = if self.success { "success" } else { "failure" };
+        format!(
+            "🎲 {skill} {}%: rolled {} → {outcome}",
+            self.chance, self.roll
+        )
+    }
+}

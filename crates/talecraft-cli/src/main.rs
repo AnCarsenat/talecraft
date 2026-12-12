@@ -982,6 +982,9 @@ impl Session<'_> {
                             entries
                                 .extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
                         }
+                        for line in turn.checks {
+                            entries.push((EntryKind::System, line));
+                        }
                         for (name, text) in turn.voices {
                             let mut chars = name.chars();
                             let name: String = chars

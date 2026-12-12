@@ -57,6 +57,8 @@ pub struct TurnResult {
     pub usage: Usage,
     /// Lines spoken by `speaks: direct` sub-agents, as `(agent name, text)`, in order.
     pub voices: Vec<(String, String)>,
+    /// Skill checks rolled this turn, always shown (`🎲 Sneak 65%: rolled 41 → success`).
+    pub checks: Vec<String>,
 }
 
 /// Sub-agent runs allowed per turn (SPEC §10.6).
@@ -165,6 +167,7 @@ impl Narrator {
             }
         }
         let mut agent_runs = 0;
+        let mut checks = Vec::new();
         let mut voices = Vec::new();
 
         let mut changes: Vec<Change> = Vec::new();
@@ -204,6 +207,15 @@ impl Narrator {
             // E. Run the tools, report results back.
             messages.push(Message::from_response(&response));
             for call in &response.tool_calls {
+                if call.name == "skill_check" && !read_only {
+                    let result = skill_check(game, call, &mut changes, &mut checks);
+                    messages.push(if result.starts_with("error:") {
+                        Message::tool_error(call.id.clone(), result)
+                    } else {
+                        Message::tool_result(call.id.clone(), result)
+                    });
+                    continue;
+                }
                 if call.name == "agent_run" && !read_only && !self.agents.is_empty() {
                     let result = self
                         .agent_run(game, call, &mut agent_runs, &mut voices, &mut tool_lines)
@@ -255,6 +267,7 @@ impl Narrator {
             say_do,
             usage,
             voices,
+            checks,
         })
     }
 
@@ -629,10 +642,55 @@ fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
         .collect()
 }
 
+fn skill_check_spec() -> ToolSpec {
+    ToolSpec {
+        name: "skill_check".to_owned(),
+        description: "Roll a visible skill check when an action could fail: d100 against a \
+                      chance from 1 to 99 percent. The player sees the roll; narrate the \
+                      outcome it gives."
+            .to_owned(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "skill": { "type": "string", "description": "e.g. Sneak, Lockpicking, Persuade" },
+                "chance": { "type": "integer", "minimum": 1, "maximum": 99 },
+            },
+            "required": ["skill", "chance"],
+        }),
+    }
+}
+
+/// The `skill_check` tool: rolls with the game's RNG; the change joins the story turn.
+fn skill_check(
+    game: &mut Game,
+    call: &ToolCall,
+    changes: &mut Vec<Change>,
+    checks: &mut Vec<String>,
+) -> String {
+    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+    let (Some(skill), Some(chance)) = (
+        args.get("skill").and_then(Value::as_str),
+        args.get("chance").and_then(Value::as_u64),
+    ) else {
+        return "error: invalid arguments, expected {\"skill\": \"Sneak\", \"chance\": 65}"
+            .to_owned();
+    };
+    match game.tool_check(u32::try_from(chance).unwrap_or(u32::MAX)) {
+        Ok((check, change)) => {
+            changes.push(change);
+            let line = check.describe(skill);
+            checks.push(line.clone());
+            line
+        }
+        Err(e) => format!("error: {e}"),
+    }
+}
+
 fn tools(read_only: bool) -> Vec<ToolSpec> {
     let mut tools = Vec::new();
     if !read_only {
         tools.push(run_command_spec());
+        tools.push(skill_check_spec());
     }
     tools.extend([get_state_spec(), doc_search_spec(), doc_read_spec()]);
     tools

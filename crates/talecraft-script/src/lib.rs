@@ -467,6 +467,17 @@ impl Inner {
                 })?,
             )?;
             api.set(
+                "check",
+                scope.create_function(|_, (skill, chance): (String, u32)| {
+                    let _ = skill;
+                    let check = cell
+                        .borrow_mut()
+                        .check(chance)
+                        .map_err(mlua::Error::RuntimeError)?;
+                    Ok((check.success, check.roll))
+                })?,
+            )?;
+            api.set(
                 "has",
                 scope.create_function(|_, item: String| Ok(cell.borrow().has(&item)))?,
             )?;

@@ -141,6 +141,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// Rolls a skill check (d100 against `chance` percent), recording the change.
+    pub fn check(&mut self, chance: u32) -> Result<crate::dice::Check, String> {
+        let (check, change) = crate::dice::check(self.state, chance)?;
+        self.changes.push(change);
+        Ok(check)
+    }
+
     /// Rolls dice (e.g. `2d6+1`) with the game's seeded RNG, recording the change.
     pub fn roll(&mut self, expression: &str) -> Result<i64, String> {
         let dice = crate::dice::Dice::parse(expression)?;
