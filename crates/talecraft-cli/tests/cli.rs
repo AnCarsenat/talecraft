@@ -44,7 +44,10 @@ fn check_reports_a_valid_scenario_and_exits_zero() {
     assert!(out.status.success(), "stdout: {stdout}");
     assert!(stdout.contains("lamp-and-key"), "{stdout}");
     assert!(stdout.contains("docs (2)"), "{stdout}");
-    assert!(stdout.contains("map.md"), "{stdout}");
+    assert!(
+        stdout.contains("map.md  map (guessed)  \"Map\""),
+        "{stdout}"
+    );
     assert!(stdout.contains("scripts (1)"), "{stdout}");
     assert!(stdout.contains("cave.webp  image/webp"), "{stdout}");
     assert!(stdout.lines().last().unwrap().starts_with("ok"), "{stdout}");
@@ -85,4 +88,29 @@ fn check_fails_on_a_missing_folder() {
 
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr.contains("no such folder"), "{stderr}");
+}
+
+#[test]
+fn check_fails_with_location_on_a_broken_doc_and_reports_the_rest() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("story.md"), "# Story").unwrap();
+    fs::write(tmp.path().join("map.md"), "---\nkind: mapp\n---\n").unwrap();
+
+    let out = talecraft().arg("check").arg(tmp.path()).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout.contains("error: map.md:2:7: "), "{stdout}");
+    assert!(
+        stdout.contains("story.md  lore (guessed)  \"Story\""),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("FAILED: 1 error"),
+        "{stdout}"
+    );
 }

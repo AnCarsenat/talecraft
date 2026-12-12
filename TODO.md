@@ -19,7 +19,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
 - [x] feat: `talecraft check <scenario>`: report docs, scripts, assets and errors (first usable command)
 - [x] feat: optional `scenario.toml` manifest with defaults; validation errors that point to file:line (`[scenario]` parsed; other sections kept raw until their milestones)
-- [ ] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `keys`, `when`, `for`, `priority`, `data`), kind guessing from path
+- [x] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `keys`, `when`, `for`, `priority`, `data`), kind guessing from path
 - [ ] feat: seed state from doc `data:` blocks (rooms, items, NPCs)
 - [ ] feat: doc index for on-demand docs (`doc.list`, `doc.read`, `doc.search`; BM25 first, embeddings later)
 - [ ] feat: asset registry (path, mime, hash, alt text from docs)
