@@ -74,7 +74,7 @@ Run in order. Stop at the first failure.
 | 1 | Format | `cargo fmt --all --check` | Style drift |
 | 2 | Lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` | Bugs, smells |
 | 3 | Build | `cargo build --workspace --all-targets --locked` | Compile errors, GDExtension build |
-| 4 | Tests | `cargo test --workspace --locked` (unit, integration, doc and snapshot tests, with `INSTA_UPDATE=no`) · `packaging/appimage/test-apprun.sh` | Logic bugs, broken start menu integration |
+| 4 | Tests | `cargo test --workspace --locked` (unit, integration, doc and snapshot tests, with `INSTA_UPDATE=no`) · `packaging/appimage/test-apprun.sh` · `scripts/test-install.sh` | Logic bugs, broken start menu integration, broken installer |
 | 5 | Protocol | `talecraft schema --check protocol/schema.json` (the generated schema is up to date) | Frontend/core drift |
 | 6 | Scenario walkthroughs | `talecraft test scenarios` (`*.walk` files, mock provider) | Puzzles and mechanics regress |
 | 7 | TUI snapshots | No unreviewed `*.snap.new` / `*.pending-snap` files (the tests run in stage 4) | Blindly accepted layout changes |
