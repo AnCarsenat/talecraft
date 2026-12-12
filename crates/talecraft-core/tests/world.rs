@@ -1,0 +1,259 @@
+//! Built-in world mechanics: rooms, items, inventory (SPEC §6.2, §8.1).
+
+use serde_json::json;
+use talecraft_core::doc::Doc;
+use talecraft_core::state::State;
+use talecraft_core::world::{CommandResult, Mechanics, start_player};
+
+const MAP: &str = r#"---
+data:
+  start: cave_mouth
+  rooms:
+    cave_mouth:
+      name: Cave mouth
+      desc: A cold wind blows from the dark.
+      exits: { north: hall, e: ledge }
+      items: [lamp, rock, brass_key]
+    hall:
+      name: The hall
+      desc: Water drips somewhere.
+      exits: { s: cave_mouth }
+      items: [iron_key]
+      dark: true
+    ledge:
+      name: Ledge
+      exits: { west: cave_mouth }
+      items: []
+  items:
+    lamp: { name: brass lamp, aliases: [lantern], light: true, lit: false }
+    rock: { name: big rock, portable: false }
+    brass_key: { name: brass key }
+    iron_key: { name: iron key }
+---
+"#;
+
+fn world() -> (State, Mechanics) {
+    let doc = match Doc::parse("map.md", MAP) {
+        Ok((doc, _)) => doc,
+        Err(e) => panic!("{e}"),
+    };
+    let mut state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
+    start_player(&mut state, "ana").unwrap_or_else(|e| panic!("{e}"));
+    (state, Mechanics::builtin())
+}
+
+fn text(result: &CommandResult) -> &str {
+    match result {
+        CommandResult::Done { text, .. }
+        | CommandResult::Refused { text }
+        | CommandResult::Ask { text, .. } => text,
+        CommandResult::Unknown => "<unknown>",
+    }
+}
+
+#[test]
+fn players_start_in_the_start_room_with_nothing() {
+    let (state, _) = world();
+    assert_eq!(
+        state.get("/players/ana"),
+        Some(&json!({ "location": "cave_mouth", "inventory": [] }))
+    );
+}
+
+#[test]
+fn look_describes_the_room_exits_and_items() {
+    let (mut state, m) = world();
+    let out = m.run(&mut state, "ana", "look", "");
+    let t = text(&out);
+    assert!(
+        t.starts_with("Cave mouth\nA cold wind blows from the dark."),
+        "{t}"
+    );
+    assert!(t.contains("Exits: east, north."), "{t}");
+    assert!(
+        t.contains("You see: big rock, brass key, brass lamp."),
+        "{t}"
+    );
+    assert_eq!(text(&m.run(&mut state, "ana", "l", "")), t, "`l` is `look`");
+}
+
+#[test]
+fn take_and_drop_move_items_and_record_changes() {
+    let (mut state, m) = world();
+    let out = m.run(&mut state, "ana", "take", "the brass lamp");
+    let CommandResult::Done {
+        text: message,
+        changes,
+    } = &out
+    else {
+        panic!("{out:?}")
+    };
+    assert_eq!(message, "Taken: brass lamp.");
+    assert!(!changes.is_empty());
+    assert_eq!(state.get("/players/ana/inventory"), Some(&json!(["lamp"])));
+    assert_eq!(
+        state.get("/world/rooms/cave_mouth/items"),
+        Some(&json!(["rock", "brass_key"]))
+    );
+
+    let out = m.run(&mut state, "ana", "drop", "lantern");
+    assert_eq!(text(&out), "Dropped: brass lamp.");
+    assert_eq!(state.get("/players/ana/inventory"), Some(&json!([])));
+}
+
+#[test]
+fn every_command_can_be_undone_from_its_changes() {
+    let (mut state, m) = world();
+    let before = state.to_json();
+    let CommandResult::Done { changes, .. } = m.run(&mut state, "ana", "take", "lamp") else {
+        panic!()
+    };
+    for change in changes.iter().rev() {
+        state.revert(change).unwrap();
+    }
+    assert_eq!(state.to_json(), before);
+}
+
+#[test]
+fn fixed_items_and_missing_items_are_refused() {
+    let (mut state, m) = world();
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "take", "rock")),
+        "The big rock won't budge."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "take", "sword")),
+        "You see no sword here."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "drop", "lamp")),
+        "You aren't carrying any lamp."
+    );
+    assert_eq!(text(&m.run(&mut state, "ana", "take", "")), "Take what?");
+}
+
+#[test]
+fn ambiguous_nouns_ask_which_one() {
+    let (mut state, m) = world();
+    m.run(&mut state, "ana", "go", "north");
+    m.run(&mut state, "ana", "go", "south");
+    // Put the iron key here too, so "key" matches two items.
+    state
+        .set(
+            "/world/rooms/cave_mouth/items",
+            json!(["lamp", "rock", "brass_key", "iron_key"]),
+        )
+        .unwrap();
+    let out = m.run(&mut state, "ana", "take", "key");
+    let CommandResult::Ask {
+        text: question,
+        choices,
+    } = &out
+    else {
+        panic!("{out:?}")
+    };
+    assert_eq!(
+        question,
+        "Which do you mean, the brass key or the iron key?"
+    );
+    assert_eq!(
+        choices,
+        &vec!["brass_key".to_owned(), "iron_key".to_owned()]
+    );
+}
+
+#[test]
+fn go_follows_exits_by_full_or_short_name() {
+    let (mut state, m) = world();
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "go", "e")),
+        "Ledge\nExits: west."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "w", "")),
+        text(&m.run(&mut state, "ana", "look", ""))
+    );
+    assert_eq!(
+        state.get("/players/ana/location"),
+        Some(&json!("cave_mouth"))
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "go", "south")),
+        "You can't go that way."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "go", "sideways")),
+        "Which way? Try north, south, east, west, up, down, in or out."
+    );
+}
+
+#[test]
+fn dark_rooms_hide_things_until_a_light_is_lit() {
+    let (mut state, m) = world();
+    m.run(&mut state, "ana", "take", "lamp");
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "n", "")),
+        "It is pitch black. You can't see a thing."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "take", "iron key")),
+        "It's too dark to see."
+    );
+
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "light", "lamp")),
+        "The brass lamp is now lit."
+    );
+    let look = m.run(&mut state, "ana", "look", "");
+    assert!(
+        text(&look).starts_with("The hall\nWater drips somewhere."),
+        "{}",
+        text(&look)
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "take", "iron key")),
+        "Taken: iron key."
+    );
+}
+
+#[test]
+fn inventory_and_examine() {
+    let (mut state, m) = world();
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "i", "")),
+        "You are empty-handed."
+    );
+    m.run(&mut state, "ana", "take", "lamp");
+    m.run(&mut state, "ana", "take", "brass key");
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "inventory", "")),
+        "You are carrying: brass key, brass lamp."
+    );
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "x", "rock")),
+        "You see nothing special about the big rock."
+    );
+}
+
+#[test]
+fn unknown_commands_pass_through() {
+    let (mut state, m) = world();
+    assert_eq!(
+        m.run(&mut state, "ana", "dance", ""),
+        CommandResult::Unknown
+    );
+}
+
+#[test]
+fn a_world_without_a_start_room_is_an_error_unless_there_is_one_room() {
+    let mut state = State::new();
+    state.set("/world/rooms/only", json!({})).unwrap();
+    start_player(&mut state, "ana").unwrap();
+    assert_eq!(state.get("/players/ana/location"), Some(&json!("only")));
+
+    let mut state = State::new();
+    state.set("/world/rooms/a", json!({})).unwrap();
+    state.set("/world/rooms/b", json!({})).unwrap();
+    let err = start_player(&mut state, "ana").unwrap_err();
+    assert!(err.contains("start"), "{err}");
+}

@@ -1,0 +1,706 @@
+//! Built-in world mechanics and their commands (SPEC §6.2, §8.1).
+//!
+//! State conventions (seeded from docs' `data:` blocks):
+//!
+//! | Path | Shape |
+//! |---|---|
+//! | `/world/start` | the room players start in (optional if there is only one room) |
+//! | `/world/rooms/<id>` | `{ name?, desc?, exits?: { <direction>: <room id> }, items?: [<item id>], dark? }` |
+//! | `/world/items/<id>` | `{ name?, aliases?: [..], desc?, portable? (default true), light?, lit? }` |
+//! | `/players/<id>` | `{ location: <room id>, inventory: [<item id>] }` |
+//!
+//! Commands are deterministic: the same state and input always give the same result and
+//! the same [`Change`]s, which is what undo, branches and walkthrough tests rely on.
+
+use serde_json::{Value, json};
+
+use crate::state::{Change, State, StateError};
+
+/// What running a command did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommandResult {
+    /// It happened. `changes` undo it when reverted in reverse order.
+    Done {
+        /// The deterministic message to show.
+        text: String,
+        /// The state changes, in order.
+        changes: Vec<Change>,
+    },
+    /// It could not happen. Nothing changed.
+    Refused {
+        /// Why.
+        text: String,
+    },
+    /// The command needs a choice first (disambiguation). Nothing changed.
+    Ask {
+        /// The question.
+        text: String,
+        /// The ids to choose from.
+        choices: Vec<String>,
+    },
+    /// No mechanic has this command.
+    Unknown,
+}
+
+/// A command a mechanic provides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandSpec {
+    /// Canonical name, typed as `/name`.
+    pub name: &'static str,
+    /// Other names (`l` for `look`).
+    pub aliases: &'static [&'static str],
+    /// Usage, e.g. `take <item>`.
+    pub syntax: &'static str,
+    /// One line of help.
+    pub help: &'static str,
+}
+
+/// A bundle of state, rules and commands (SPEC §6). Built-in mechanics implement it
+/// in Rust; scripted mechanics will implement it through Lua (milestone M7).
+pub trait Mechanic: Send + Sync {
+    /// The mechanic's name, e.g. `inventory`.
+    fn name(&self) -> &'static str;
+    /// The commands it provides.
+    fn commands(&self) -> &'static [CommandSpec];
+    /// Runs one of its commands (by canonical name).
+    fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult;
+}
+
+/// What a command may touch: the state, for one player, with every write recorded.
+pub struct Ctx<'a> {
+    /// The game state.
+    pub state: &'a mut State,
+    /// The player running the command.
+    pub player: &'a str,
+    changes: Vec<Change>,
+}
+
+impl Ctx<'_> {
+    /// Writes a value and records the change.
+    pub fn set(&mut self, path: &str, value: Value) -> Result<(), StateError> {
+        let change = self.state.set(path, value)?;
+        self.changes.push(change);
+        Ok(())
+    }
+
+    /// Finishes successfully with a message and the recorded changes.
+    pub fn done(&mut self, text: impl Into<String>) -> CommandResult {
+        CommandResult::Done {
+            text: text.into(),
+            changes: std::mem::take(&mut self.changes),
+        }
+    }
+
+    /// Undoes the changes made so far, then refuses with a message.
+    fn fail(&mut self, text: impl Into<String>) -> CommandResult {
+        for change in self.changes.drain(..).rev() {
+            // Reverting a change this context just applied cannot fail.
+            let _ = self.state.revert(&change);
+        }
+        CommandResult::Refused { text: text.into() }
+    }
+}
+
+/// The set of mechanics in a game, and command dispatch.
+pub struct Mechanics {
+    list: Vec<Box<dyn Mechanic>>,
+}
+
+impl Mechanics {
+    /// The built-in mechanics: `rooms`, `inventory` and `flags`.
+    pub fn builtin() -> Self {
+        Mechanics {
+            list: vec![Box::new(Rooms), Box::new(Inventory), Box::new(Flags)],
+        }
+    }
+
+    /// Every command, with the mechanic that provides it.
+    pub fn commands(&self) -> impl Iterator<Item = (&'static str, &CommandSpec)> {
+        self.list
+            .iter()
+            .flat_map(|m| m.commands().iter().map(move |c| (m.name(), c)))
+    }
+
+    /// Runs a command for a player. Direction shortcuts (`n`, `north`...) mean `go`.
+    pub fn run(&self, state: &mut State, player: &str, command: &str, args: &str) -> CommandResult {
+        let (command, args) = match canonical_direction(command) {
+            Some(direction) if args.is_empty() => ("go", direction),
+            _ => (command, args),
+        };
+        for mechanic in &self.list {
+            if let Some(spec) = mechanic
+                .commands()
+                .iter()
+                .find(|c| c.name == command || c.aliases.contains(&command))
+            {
+                let mut ctx = Ctx {
+                    state,
+                    player,
+                    changes: Vec::new(),
+                };
+                return mechanic.run(&mut ctx, spec.name, args.trim());
+            }
+        }
+        CommandResult::Unknown
+    }
+}
+
+/// Puts a player in the start room with nothing in hand.
+pub fn start_player(state: &mut State, player: &str) -> Result<Vec<Change>, String> {
+    let rooms = state.get("/world/rooms").and_then(Value::as_object);
+    let start = match state.get("/world/start").and_then(Value::as_str) {
+        Some(start) => start.to_owned(),
+        None => match rooms {
+            Some(rooms) if rooms.len() == 1 => rooms.keys().next().cloned().unwrap_or_default(),
+            _ => {
+                return Err(
+                    "no start room: add `start: <room id>` to the `data:` of a map doc".to_owned(),
+                );
+            }
+        },
+    };
+    if state.get(&format!("/world/rooms/{start}")).is_none() {
+        return Err(format!("the start room `{start}` is not in /world/rooms"));
+    }
+    let change = state
+        .set(
+            &format!("/players/{player}"),
+            json!({ "location": start, "inventory": [] }),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(vec![change])
+}
+
+// ---------------------------------------------------------------------------------
+// Reading the world
+
+const DIRECTIONS: [(&str, &str); 12] = [
+    ("n", "north"),
+    ("s", "south"),
+    ("e", "east"),
+    ("w", "west"),
+    ("ne", "northeast"),
+    ("nw", "northwest"),
+    ("se", "southeast"),
+    ("sw", "southwest"),
+    ("u", "up"),
+    ("d", "down"),
+    ("in", "in"),
+    ("out", "out"),
+];
+
+fn canonical_direction(word: &str) -> Option<&'static str> {
+    let word = word.trim().to_lowercase();
+    DIRECTIONS
+        .iter()
+        .find(|(short, long)| word == *short || word == *long)
+        .map(|(_, long)| *long)
+}
+
+fn location(state: &State, player: &str) -> Option<String> {
+    state
+        .get(&format!("/players/{player}/location"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn room<'s>(state: &'s State, room: &str) -> Option<&'s Value> {
+    state.get(&format!("/world/rooms/{room}"))
+}
+
+fn id_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn room_items(state: &State, room_id: &str) -> Vec<String> {
+    id_list(room(state, room_id).and_then(|r| r.get("items")))
+}
+
+fn inventory(state: &State, player: &str) -> Vec<String> {
+    id_list(state.get(&format!("/players/{player}/inventory")))
+}
+
+fn item<'s>(state: &'s State, id: &str) -> Option<&'s Value> {
+    state.get(&format!("/world/items/{id}"))
+}
+
+fn humanize(id: &str) -> String {
+    id.replace(['_', '-'], " ")
+}
+
+fn item_name(state: &State, id: &str) -> String {
+    item(state, id)
+        .and_then(|i| i.get("name"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| humanize(id))
+}
+
+fn flag(value: Option<&Value>, key: &str) -> Option<bool> {
+    value.and_then(|v| v.get(key)).and_then(Value::as_bool)
+}
+
+fn is_lit_light(state: &State, id: &str) -> bool {
+    let item = item(state, id);
+    flag(item, "light") == Some(true) && flag(item, "lit") == Some(true)
+}
+
+/// Whether the player can see: the room is not dark, or a lit light is here or carried.
+fn can_see(state: &State, player: &str) -> bool {
+    let Some(here) = location(state, player) else {
+        return false;
+    };
+    if flag(room(state, &here), "dark") != Some(true) {
+        return true;
+    }
+    inventory(state, player)
+        .iter()
+        .chain(room_items(state, &here).iter())
+        .any(|id| is_lit_light(state, id))
+}
+
+fn sorted_names(state: &State, ids: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = ids.iter().map(|id| item_name(state, id)).collect();
+    names.sort();
+    names
+}
+
+fn describe_room(state: &State, player: &str) -> String {
+    if !can_see(state, player) {
+        return "It is pitch black. You can't see a thing.".to_owned();
+    }
+    let Some(here) = location(state, player) else {
+        return "You are nowhere at all.".to_owned();
+    };
+    let room = room(state, &here);
+    let mut lines = vec![
+        room.and_then(|r| r.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| humanize(&here)),
+    ];
+    if let Some(desc) = room.and_then(|r| r.get("desc")).and_then(Value::as_str) {
+        lines.push(desc.to_owned());
+    }
+    let mut exits: Vec<String> = room
+        .and_then(|r| r.get("exits"))
+        .and_then(Value::as_object)
+        .map(|exits| {
+            exits
+                .keys()
+                .map(|k| canonical_direction(k).map_or_else(|| k.clone(), str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    exits.sort();
+    if !exits.is_empty() {
+        lines.push(format!("Exits: {}.", exits.join(", ")));
+    }
+    let items = room_items(state, &here);
+    if !items.is_empty() {
+        lines.push(format!(
+            "You see: {}.",
+            sorted_names(state, &items).join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
+// ---------------------------------------------------------------------------------
+// Nouns
+
+const ARTICLES: [&str; 4] = ["a", "an", "the", "some"];
+
+fn noun_words(phrase: &str) -> Vec<String> {
+    phrase
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|w| !ARTICLES.contains(&w.as_str()))
+        .collect()
+}
+
+/// The phrase without articles, as the player would recognise it in a message.
+fn noun_phrase(phrase: &str) -> String {
+    noun_words(phrase).join(" ")
+}
+
+enum Match {
+    None,
+    One(String),
+    Many(Vec<String>),
+}
+
+/// Finds the items among `candidates` that `phrase` names. An item matches when every
+/// word of the phrase is in its name, aliases or id; an exact full-name match wins.
+fn resolve(state: &State, candidates: &[String], phrase: &str) -> Match {
+    let words = noun_words(phrase);
+    if words.is_empty() {
+        return Match::None;
+    }
+    let mut found: Vec<String> = candidates
+        .iter()
+        .filter(|id| {
+            let mut vocabulary: Vec<String> = noun_words(&item_name(state, id));
+            vocabulary.extend(noun_words(&humanize(id)));
+            if let Some(aliases) = item(state, id)
+                .and_then(|i| i.get("aliases"))
+                .and_then(Value::as_array)
+            {
+                for alias in aliases.iter().filter_map(Value::as_str) {
+                    vocabulary.extend(noun_words(alias));
+                }
+            }
+            words.iter().all(|w| vocabulary.contains(w))
+        })
+        .cloned()
+        .collect();
+    found.sort();
+    found.dedup();
+    match found.len() {
+        0 => Match::None,
+        1 => Match::One(found.remove(0)),
+        _ => {
+            let wanted = words.join(" ");
+            let exact: Vec<String> = found
+                .iter()
+                .filter(|id| noun_phrase(&item_name(state, id)) == wanted)
+                .cloned()
+                .collect();
+            if exact.len() == 1 {
+                Match::One(exact[0].clone())
+            } else {
+                Match::Many(found)
+            }
+        }
+    }
+}
+
+fn which_one(state: &State, ids: Vec<String>) -> CommandResult {
+    let names: Vec<String> = ids
+        .iter()
+        .map(|id| format!("the {}", item_name(state, id)))
+        .collect();
+    let list = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => names.join(""),
+    };
+    CommandResult::Ask {
+        text: format!("Which do you mean, {list}?"),
+        choices: ids,
+    }
+}
+
+fn write_list(ctx: &mut Ctx<'_>, path: &str, ids: &[String]) -> Result<(), StateError> {
+    ctx.set(path, json!(ids))
+}
+
+// ---------------------------------------------------------------------------------
+// Mechanics
+
+struct Rooms;
+
+const ROOM_COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "look",
+        aliases: &["l"],
+        syntax: "look",
+        help: "Describe where you are.",
+    },
+    CommandSpec {
+        name: "go",
+        aliases: &["walk"],
+        syntax: "go <direction>",
+        help: "Move: north, south, east, west, up, down, in, out (or n, s, e, w, u, d).",
+    },
+];
+
+impl Mechanic for Rooms {
+    fn name(&self) -> &'static str {
+        "rooms"
+    }
+
+    fn commands(&self) -> &'static [CommandSpec] {
+        ROOM_COMMANDS
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
+        match command {
+            "look" => ctx.done(describe_room(ctx.state, ctx.player)),
+            "go" => go(ctx, args),
+            _ => CommandResult::Unknown,
+        }
+    }
+}
+
+fn go(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
+    let Some(here) = location(ctx.state, ctx.player) else {
+        return ctx.fail("You are nowhere at all.");
+    };
+    let exits = room(ctx.state, &here)
+        .and_then(|r| r.get("exits"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let wanted = args.to_lowercase();
+    let direction = canonical_direction(&wanted);
+    if direction.is_none() && !exits.contains_key(&wanted) {
+        return ctx.fail("Which way? Try north, south, east, west, up, down, in or out.");
+    }
+    let target = exits.iter().find_map(|(key, target)| {
+        let key_direction = canonical_direction(key);
+        let matches = match direction {
+            Some(d) => key_direction == Some(d),
+            None => *key == wanted,
+        };
+        matches
+            .then(|| target.as_str().map(str::to_owned))
+            .flatten()
+    });
+    let Some(target) = target else {
+        return ctx.fail("You can't go that way.");
+    };
+    if room(ctx.state, &target).is_none() {
+        return ctx.fail(format!(
+            "That way leads nowhere: the exit points at a missing room `{target}`."
+        ));
+    }
+    let path = format!("/players/{}/location", ctx.player);
+    if let Err(e) = ctx.set(&path, json!(target)) {
+        return ctx.fail(e.to_string());
+    }
+    let description = describe_room(ctx.state, ctx.player);
+    ctx.done(description)
+}
+
+struct Inventory;
+
+const INVENTORY_COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "inventory",
+        aliases: &["i", "inv"],
+        syntax: "inventory",
+        help: "List what you carry.",
+    },
+    CommandSpec {
+        name: "take",
+        aliases: &["get", "pick"],
+        syntax: "take <item>",
+        help: "Pick something up.",
+    },
+    CommandSpec {
+        name: "drop",
+        aliases: &[],
+        syntax: "drop <item>",
+        help: "Put something down.",
+    },
+    CommandSpec {
+        name: "examine",
+        aliases: &["x"],
+        syntax: "examine <item>",
+        help: "Look closely at something.",
+    },
+    CommandSpec {
+        name: "light",
+        aliases: &[],
+        syntax: "light <item>",
+        help: "Light a lamp, torch or candle.",
+    },
+    CommandSpec {
+        name: "extinguish",
+        aliases: &["douse"],
+        syntax: "extinguish <item>",
+        help: "Put a light out.",
+    },
+];
+
+impl Mechanic for Inventory {
+    fn name(&self) -> &'static str {
+        "inventory"
+    }
+
+    fn commands(&self) -> &'static [CommandSpec] {
+        INVENTORY_COMMANDS
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
+        match command {
+            "inventory" => {
+                let carried = inventory(ctx.state, ctx.player);
+                if carried.is_empty() {
+                    ctx.done("You are empty-handed.")
+                } else {
+                    let names = sorted_names(ctx.state, &carried).join(", ");
+                    ctx.done(format!("You are carrying: {names}."))
+                }
+            }
+            "take" => take(ctx, args),
+            "drop" => drop_item(ctx, args),
+            "examine" => examine(ctx, args),
+            "light" => set_lit(ctx, args, true),
+            "extinguish" => set_lit(ctx, args, false),
+            _ => CommandResult::Unknown,
+        }
+    }
+}
+
+fn capitalized(verb: &str) -> String {
+    let mut chars = verb.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Items the player can see: what they carry, plus the room's items if it isn't dark.
+fn visible(state: &State, player: &str) -> Vec<String> {
+    let mut ids = inventory(state, player);
+    if can_see(state, player)
+        && let Some(here) = location(state, player)
+    {
+        ids.extend(room_items(state, &here));
+    }
+    ids
+}
+
+fn take(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
+    if noun_words(args).is_empty() {
+        return ctx.fail("Take what?");
+    }
+    if !can_see(ctx.state, ctx.player) {
+        return ctx.fail("It's too dark to see.");
+    }
+    let Some(here) = location(ctx.state, ctx.player) else {
+        return ctx.fail("You are nowhere at all.");
+    };
+    let mut items = room_items(ctx.state, &here);
+    let id = match resolve(ctx.state, &items, args) {
+        Match::One(id) => id,
+        Match::Many(ids) => return which_one(ctx.state, ids),
+        Match::None => {
+            let carried = inventory(ctx.state, ctx.player);
+            return match resolve(ctx.state, &carried, args) {
+                Match::One(id) => {
+                    let name = item_name(ctx.state, &id);
+                    ctx.fail(format!("You already have the {name}."))
+                }
+                _ => ctx.fail(format!("You see no {} here.", noun_phrase(args))),
+            };
+        }
+    };
+    let name = item_name(ctx.state, &id);
+    if flag(item(ctx.state, &id), "portable") == Some(false) {
+        return ctx.fail(format!("The {name} won't budge."));
+    }
+    items.retain(|i| *i != id);
+    let mut carried = inventory(ctx.state, ctx.player);
+    carried.push(id);
+    let room_path = format!("/world/rooms/{here}/items");
+    let inventory_path = format!("/players/{}/inventory", ctx.player);
+    if let Err(e) = write_list(ctx, &room_path, &items)
+        .and_then(|()| write_list(ctx, &inventory_path, &carried))
+    {
+        return ctx.fail(e.to_string());
+    }
+    ctx.done(format!("Taken: {name}."))
+}
+
+fn drop_item(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
+    if noun_words(args).is_empty() {
+        return ctx.fail("Drop what?");
+    }
+    let Some(here) = location(ctx.state, ctx.player) else {
+        return ctx.fail("You are nowhere at all.");
+    };
+    let mut carried = inventory(ctx.state, ctx.player);
+    let id = match resolve(ctx.state, &carried, args) {
+        Match::One(id) => id,
+        Match::Many(ids) => return which_one(ctx.state, ids),
+        Match::None => {
+            return ctx.fail(format!("You aren't carrying any {}.", noun_phrase(args)));
+        }
+    };
+    let name = item_name(ctx.state, &id);
+    carried.retain(|i| *i != id);
+    let mut items = room_items(ctx.state, &here);
+    items.push(id);
+    let inventory_path = format!("/players/{}/inventory", ctx.player);
+    let room_path = format!("/world/rooms/{here}/items");
+    if let Err(e) = write_list(ctx, &inventory_path, &carried)
+        .and_then(|()| write_list(ctx, &room_path, &items))
+    {
+        return ctx.fail(e.to_string());
+    }
+    ctx.done(format!("Dropped: {name}."))
+}
+
+fn examine(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
+    if noun_words(args).is_empty() {
+        return ctx.fail("Examine what?");
+    }
+    let seen = visible(ctx.state, ctx.player);
+    match resolve(ctx.state, &seen, args) {
+        Match::One(id) => {
+            let name = item_name(ctx.state, &id);
+            let text = item(ctx.state, &id)
+                .and_then(|i| i.get("desc"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("You see nothing special about the {name}."));
+            ctx.done(text)
+        }
+        Match::Many(ids) => which_one(ctx.state, ids),
+        Match::None => ctx.fail(format!("You see no {} here.", noun_phrase(args))),
+    }
+}
+
+fn set_lit(ctx: &mut Ctx<'_>, args: &str, lit: bool) -> CommandResult {
+    let verb = if lit { "light" } else { "extinguish" };
+    if noun_words(args).is_empty() {
+        return ctx.fail(format!("{} what?", capitalized(verb)));
+    }
+    let seen = visible(ctx.state, ctx.player);
+    let id = match resolve(ctx.state, &seen, args) {
+        Match::One(id) => id,
+        Match::Many(ids) => return which_one(ctx.state, ids),
+        Match::None => return ctx.fail(format!("You see no {} here.", noun_phrase(args))),
+    };
+    let name = item_name(ctx.state, &id);
+    if flag(item(ctx.state, &id), "light") != Some(true) {
+        return ctx.fail(format!("You can't {verb} the {name}."));
+    }
+    if flag(item(ctx.state, &id), "lit") == Some(lit) {
+        let already = if lit { "already lit" } else { "not lit" };
+        return ctx.fail(format!("The {name} is {already}."));
+    }
+    if let Err(e) = ctx.set(&format!("/world/items/{id}/lit"), json!(lit)) {
+        return ctx.fail(e.to_string());
+    }
+    let now = if lit { "now lit" } else { "now dark" };
+    ctx.done(format!("The {name} is {now}."))
+}
+
+/// Flags: named values under `/world/flags`, set by scripts and tools. No commands.
+struct Flags;
+
+impl Mechanic for Flags {
+    fn name(&self) -> &'static str {
+        "flags"
+    }
+
+    fn commands(&self) -> &'static [CommandSpec] {
+        &[]
+    }
+
+    fn run(&self, _ctx: &mut Ctx<'_>, _command: &str, _args: &str) -> CommandResult {
+        CommandResult::Unknown
+    }
+}
