@@ -5,8 +5,19 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+/// The binary, kept away from real keys: no keyring, no key variables.
 fn talecraft() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_talecraft"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_talecraft"));
+    command.env("TALECRAFT_KEYRING", "off");
+    for var in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+    ] {
+        command.env_remove(var);
+    }
+    command
 }
 
 #[test]

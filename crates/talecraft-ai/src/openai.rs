@@ -71,7 +71,7 @@ impl OpenAiCompat {
             return Err(ProviderError::Http {
                 url: self.url.clone(),
                 status: status.as_u16(),
-                body: text.chars().take(300).collect(),
+                body: crate::provider::error_body(&text),
                 hint,
             });
         }

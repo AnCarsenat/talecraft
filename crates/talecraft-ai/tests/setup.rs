@@ -142,3 +142,42 @@ fn mcp_servers_are_added_and_removed_in_the_config() {
             .contains("no MCP server named `fs`")
     );
 }
+
+#[test]
+fn a_stored_anthropic_key_alone_gives_a_claude_narrator() {
+    let has = |names: &'static [&'static str]| move |var: &str| names.contains(&var);
+
+    let config = Config::default().with_key_fallback(has(&["ANTHROPIC_API_KEY"]));
+    let profile = config.profile(None).unwrap();
+    assert_eq!(profile.name, "claude");
+    assert_eq!(profile.spec.provider, Kind::Anthropic);
+    assert_eq!(profile.spec.model, "claude-opus-5-5");
+
+    let config = Config::default().with_key_fallback(has(&["ANTHROPIC_AUTH_TOKEN"]));
+    assert_eq!(config.profile(None).unwrap().name, "claude");
+
+    let config = Config::default().with_key_fallback(has(&[]));
+    assert!(config.text.is_empty(), "no key, no narrator");
+
+    let mut mine = Config::default();
+    mine.text.insert(
+        "local".into(),
+        ProfileSpec {
+            provider: Kind::Ollama,
+            model: "qwen3:14b".into(),
+            base_url: None,
+            api_key_env: None,
+            temperature: None,
+            max_tokens: None,
+            timeout_secs: None,
+            effort: None,
+            fallbacks: None,
+        },
+    );
+    let config = mine.with_key_fallback(has(&["ANTHROPIC_API_KEY"]));
+    assert_eq!(
+        config.text.keys().collect::<Vec<_>>(),
+        vec!["local"],
+        "your profiles win"
+    );
+}

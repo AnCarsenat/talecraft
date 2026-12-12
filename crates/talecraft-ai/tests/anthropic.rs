@@ -321,3 +321,26 @@ fn the_anthropic_preset_and_missing_credentials() {
         "{err}"
     );
 }
+
+#[tokio::test]
+async fn api_errors_show_the_message_not_raw_json() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400).set_body_string(
+            r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."},"request_id":"req_1"}"#,
+        ))
+        .mount(&server)
+        .await;
+    let err = provider(
+        &server,
+        "claude-opus-5-5",
+        "",
+        &[("ANTHROPIC_API_KEY", "k")],
+    )
+    .chat(&request())
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("Your credit balance is too low"), "{err}");
+    assert!(!err.contains("\"type\""), "no raw JSON: {err}");
+}

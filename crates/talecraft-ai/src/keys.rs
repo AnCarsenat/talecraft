@@ -30,18 +30,32 @@ impl OsKeyring {
     }
 }
 
+/// `TALECRAFT_KEYRING=off` makes the keyring look empty (tests, CI, scripts).
+fn keyring_off() -> bool {
+    std::env::var("TALECRAFT_KEYRING").is_ok_and(|v| v == "off")
+}
+
 impl KeyStore for OsKeyring {
     fn get(&self, name: &str) -> Option<String> {
+        if keyring_off() {
+            return None;
+        }
         Self::entry(name).ok()?.get_password().ok()
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), String> {
+        if keyring_off() {
+            return Err("the system keyring is turned off (TALECRAFT_KEYRING=off)".to_owned());
+        }
         Self::entry(name)?
             .set_password(value)
             .map_err(|e| format!("could not store the key: {e}"))
     }
 
     fn remove(&self, name: &str) -> Result<(), String> {
+        if keyring_off() {
+            return Err("the system keyring is turned off (TALECRAFT_KEYRING=off)".to_owned());
+        }
         Self::entry(name)?
             .delete_credential()
             .map_err(|e| format!("could not remove the key: {e}"))
