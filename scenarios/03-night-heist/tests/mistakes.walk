@@ -1,0 +1,11 @@
+# Wrong codes and wrong places are refused without changing anything.
+> /enter 123
+expect output contains "no keypad"
+> /n
+> /n
+> /n
+> /enter 123
+expect output contains "Wrong code"
+expect flag vault_open is false
+> /enter
+expect output contains "Enter what"

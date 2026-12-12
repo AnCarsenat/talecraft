@@ -174,7 +174,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: `00-hello-cave` (one `story.md`)
 - [x] feat: `01-lamp-and-key` (docs + `data:` frontmatter, dark rooms, hints, two walkthroughs)
 - [x] feat: `02-locked-tower` (script commands, mixins, win flag, two walkthroughs)
-- [ ] feat: `03-night-heist` (stealth mechanic, lockpick minigame, Vex as a specified sub-agent, images)
+- [x] feat: `03-night-heist` (Vex as a specified sub-agent, keyed lore, keypad script, `raise_alarm` narrator tool, hints, walkthroughs)
+- [ ] feat: night-heist extras: stealth mechanic, lockpick minigame, images
 - [ ] feat: `04-shared-campaign` (`extends` a base world, MCP dice, 2–4 players, round turns)
 - [ ] test: replay test for each example with the mock provider
 
