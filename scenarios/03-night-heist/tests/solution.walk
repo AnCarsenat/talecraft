@@ -1,0 +1,20 @@
+# The heist, step by step (the narrator and Vex are mocked).
+> /n
+> /n
+> /w
+> /take ledger
+> /x ledger
+expect output contains "7, 4 and 1"
+> /e
+> /n
+> /n
+expect output contains "keypad waits"
+> /enter 7-4-1
+expect flag vault_open is true
+> /n
+> /take crown
+expect inventory has crown
+> /travel docks
+expect room is docks
+expect flag won is true
+expect output contains "got away"
