@@ -263,3 +263,21 @@ fn scripts_roll_dice_through_ctx() {
         .unwrap_or_else(|_| panic!("{out}"));
     assert!((1..=6).contains(&n));
 }
+
+#[test]
+fn scripts_make_checks() {
+    let (mut g, errors) = game(&[(
+        "scripts/pick.lua",
+        r#"tc.command { name = "jimmy", syntax = "jimmy", help = "",
+          run = function(ctx)
+            local ok, roll = ctx.check("Lockpicking", 50)
+            return (ok and "success " or "failure ") .. roll
+          end }"#,
+    )]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let out = say(&mut g, "/jimmy");
+    assert!(
+        out.starts_with("success ") || out.starts_with("failure "),
+        "{out}"
+    );
+}

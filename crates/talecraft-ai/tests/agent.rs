@@ -676,3 +676,53 @@ async fn without_agent_docs_there_is_no_agent_run_tool() {
             .all(|t| t.name != "agent_run")
     );
 }
+
+#[tokio::test]
+async fn the_narrator_rolls_visible_skill_checks() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call(
+            "c1",
+            "skill_check",
+            json!({ "skill": "Sneak", "chance": 65 }),
+        ),
+        ChatResponse::text("You slip past."),
+    ]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I sneak past the guard"))
+        .await
+        .unwrap();
+
+    assert!(
+        mock.requests()[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "skill_check")
+    );
+    assert_eq!(turn.checks.len(), 1);
+    assert!(
+        turn.checks[0].starts_with("🎲 Sneak 65%: rolled "),
+        "{:?}",
+        turn.checks
+    );
+    let result = mock.requests()[1]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Tool)
+        .unwrap()
+        .content
+        .clone();
+    assert!(
+        result.contains("success") || result.contains("failure"),
+        "{result}"
+    );
+    assert!(
+        game.state().get("/world/rng").is_some(),
+        "the roll used the game's RNG"
+    );
+    game.submit("ana", "/undo");
+    assert!(
+        game.state().get("/world/rng").is_none(),
+        "and undo rewinds it"
+    );
+}

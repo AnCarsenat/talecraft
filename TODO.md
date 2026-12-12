@@ -121,7 +121,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: mixins on `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`; `append`, overrides, `priority`
 - [ ] feat: mixin-only scenarios as mods via `extends`
 - [ ] feat: built-ins: `stats`, `clock`, `journal`, `relationships`, `score`, `achievements`
-- [ ] feat: `dice` checks: visible odds, retryable vs one-shot, `check.show`
+- [x] feat: visible skill checks: narrator `skill_check` tool and `ctx.check` (always shown, undoable)
+- [ ] feat: odds shown on choices before rolling; retryable vs one-shot checks
 - [ ] feat: `canon` mechanic (`canon.add`, keyed canon in context)
 - [ ] feat: `beats` docs + director nudging
 - [x] feat: tiered `hints` docs + `/hint` (seen tiers in state: saved and undoable; completion of puzzle titles)
