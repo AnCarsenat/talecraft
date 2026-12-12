@@ -109,10 +109,17 @@ pub fn pick_model(
     }
 }
 
+/// Whether `program` is on the PATH.
+pub fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
 /// The model to suggest first.
 fn recommended(kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Anthropic => Some("claude-opus-5-5"),
+        Kind::ClaudeCode => Some("default"),
         _ => None,
     }
 }
@@ -187,6 +194,16 @@ fn setup(
                     base_url: found.base_url,
                 })
                 .collect();
+            if on_path("claude") {
+                choices.push(Choice {
+                    kind: Kind::ClaudeCode,
+                    base_url: Kind::ClaudeCode
+                        .default_base_url()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    note: "your Claude Code login and plan, no API key".to_owned(),
+                });
+            }
             for kind in Kind::hosted() {
                 choices.push(Choice {
                     kind,
@@ -200,7 +217,7 @@ fn setup(
             }
             println!("Who should narrate?");
             for (i, c) in choices.iter().enumerate() {
-                println!("  {:>2}. {:<22} {}", i + 1, c.kind.label(), c.note);
+                println!("  {:>2}. {:<24} {}", i + 1, c.kind.label(), c.note);
             }
             if !choices
                 .iter()
