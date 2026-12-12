@@ -459,6 +459,14 @@ impl Inner {
                 scope.create_function(|_, ()| Ok(cell.borrow().location()))?,
             )?;
             api.set(
+                "roll",
+                scope.create_function(|_, expression: String| {
+                    cell.borrow_mut()
+                        .roll(&expression)
+                        .map_err(mlua::Error::RuntimeError)
+                })?,
+            )?;
+            api.set(
                 "has",
                 scope.create_function(|_, item: String| Ok(cell.borrow().has(&item)))?,
             )?;

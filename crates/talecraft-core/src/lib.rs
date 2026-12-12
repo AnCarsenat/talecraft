@@ -4,6 +4,7 @@
 /// The engine version (the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod dice;
 pub mod doc;
 pub mod game;
 pub mod hints;

@@ -141,6 +141,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// Rolls dice (e.g. `2d6+1`) with the game's seeded RNG, recording the change.
+    pub fn roll(&mut self, expression: &str) -> Result<i64, String> {
+        let dice = crate::dice::Dice::parse(expression)?;
+        let (roll, change) = crate::dice::roll(self.state, &dice).map_err(|e| e.to_string())?;
+        self.changes.push(change);
+        Ok(roll.total)
+    }
+
     /// Where the player is.
     pub fn location(&self) -> Option<String> {
         location(self.state, self.player)

@@ -247,3 +247,19 @@ fn scripts_give_the_narrator_tools() {
             .contains("unknown tool")
     );
 }
+
+#[test]
+fn scripts_roll_dice_through_ctx() {
+    let (mut g, errors) = game(&[(
+        "scripts/luck.lua",
+        r#"tc.command { name = "luck", syntax = "luck", help = "",
+          run = function(ctx) local n = ctx.roll("1d6"); return "rolled " .. n end }"#,
+    )]);
+    assert!(errors.is_empty(), "{errors:?}");
+    let out = say(&mut g, "/luck");
+    let n: i64 = out
+        .trim_start_matches("rolled ")
+        .parse()
+        .unwrap_or_else(|_| panic!("{out}"));
+    assert!((1..=6).contains(&n));
+}
