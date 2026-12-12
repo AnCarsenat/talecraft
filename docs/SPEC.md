@@ -758,7 +758,11 @@ Gate 3:
 - As built: `/roll [dice]` (`2d6+1`, default `1d20`) and `ctx.roll("1d20")` in scripts. The
   RNG is `/world/seed` (fresh for each new game unless the scenario sets one) plus
   `/world/rng` (numbers drawn), so every roll is a state change: saved, and rewound by
-  `/undo`. Visible checks with odds come next.
+  `/undo`.
+- Checks as built: the narrator's `skill_check(skill, chance)` tool and `ctx.check(skill,
+  chance)` in scripts roll d100 against 1–99 %. The result is always shown
+  (`🎲 Sneak 65%: rolled 41 → success`) and is part of the turn's undo. Odds shown on
+  choices before rolling come with `choice.offer`.
 
 ## 12. Playing with friends
 

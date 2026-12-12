@@ -689,6 +689,15 @@ impl Game {
         }
     }
 
+    /// A skill check for the narrator's `skill_check` tool: not logged on its own (it
+    /// belongs to the story turn). Returns the check and its change.
+    pub fn tool_check(
+        &mut self,
+        chance: u32,
+    ) -> Result<(crate::dice::Check, crate::state::Change), String> {
+        crate::dice::check(&mut self.state, chance)
+    }
+
     /// Logs a story turn (all its changes as one undo step).
     pub fn record_turn(
         &mut self,
