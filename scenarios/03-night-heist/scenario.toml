@@ -1,0 +1,6 @@
+[scenario]
+title = "Night Heist"
+summary = "Rob the Duke's vault before dawn, with a smuggler who may or may not be on your side."
+tags = ["heist", "stealth", "agents", "scripts"]
+length = "30m"
+rating = "teen"
