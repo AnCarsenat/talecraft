@@ -30,6 +30,9 @@ pub struct Config {
     /// Text generation profiles, by name.
     #[serde(default)]
     pub text: BTreeMap<String, ProfileSpec>,
+    /// MCP servers whose tools the narrator may use, by name (SPEC §16).
+    #[serde(default)]
+    pub mcp: BTreeMap<String, talecraft_mcp::ServerSpec>,
 }
 
 /// One text profile, as written in the file.

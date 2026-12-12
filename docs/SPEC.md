@@ -914,6 +914,16 @@ capabilities (tool calling, streaming, context size, images) and adapts.
 MCP tools appear as `mcp.<server>.<tool>` under the usual mode and agent allowlists. MCP
 resources can be read like docs.
 
+**As built (client):**
+- `[mcp.<name>] command = "...", args = [...]` in the config starts a stdio server when
+  a game starts.
+- Its tools are offered to the narrator as `mcp_<server>_<tool>`, with the server's
+  description and input schema. They are called inside the turn loop, and shown as
+  ⚙ lines with `--show-tools`. A server that fails to start is reported at game start
+  and skipped.
+- Not yet: HTTP servers, scenario `[mcp] wants` with per-scenario approval, resources
+  as docs, and sub-agent access.
+
 **As a server (`talecraft mcp`):** an external agent can play, run or author a session:
 - **Tools:** `submit_input`, `get_state`, `list_docs`, `read_doc`, `edit_doc`,
   `edit_script`, `run_walkthroughs`...

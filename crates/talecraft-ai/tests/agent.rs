@@ -732,3 +732,46 @@ async fn the_narrator_rolls_visible_skill_checks() {
         "and undo rewinds it"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mcp_tools_are_offered_and_called() {
+    let spec = talecraft_mcp::ServerSpec {
+        command: Some("python3".into()),
+        args: vec![
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../talecraft-mcp/tests/fixtures/dice_server.py"
+            )
+            .into(),
+        ],
+        url: None,
+    };
+    let (hub, errors) = talecraft_mcp::Hub::connect(vec![("dice".into(), spec)]).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let (mut game, narrator, mock) = setup(vec![
+        ChatResponse::tool_call("c1", "mcp_dice_roll_d6", json!({ "times": 1 })),
+        ChatResponse::text("The die says four."),
+    ]);
+    let mut narrator = narrator.with_mcp(hub);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I roll the bone die"))
+        .await
+        .unwrap();
+    assert!(
+        mock.requests()[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "mcp_dice_roll_d6")
+    );
+    assert_eq!(turn.tool_lines, vec!["⚙ mcp_dice_roll_d6 → rolled 4"]);
+    let result = mock.requests()[1]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Tool)
+        .unwrap()
+        .content
+        .clone();
+    assert_eq!(result, "rolled 4");
+}
