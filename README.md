@@ -352,7 +352,9 @@ url = "http://127.0.0.1:8188"
 command = "dice-mcp"            # MCP servers: scenarios can ask, you approve
 ```
 
-Store a key once with `talecraft key set ANTHROPIC_API_KEY` (typed hidden). It goes
+Store a key once with `talecraft key set ANTHROPIC_API_KEY` (asked for hidden, like
+`sudo`), or directly with `talecraft key set sk-ant-...` (the name is guessed from the
+key's prefix; the key then stays in your shell history). It goes
 into your system's encrypted keyring: Secret Service on Linux, Keychain on macOS,
 Credential Manager on Windows. `talecraft key status` shows where each key comes from,
 without printing it. An environment variable with the same name wins over the
