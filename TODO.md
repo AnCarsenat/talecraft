@@ -151,8 +151,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: MCP over HTTP
 - [ ] feat: scenario `[mcp] wants` matching + one-time per-scenario user approval
 - [ ] feat: MCP tools as `mcp.<server>.<tool>` under mode/agent allowlists; MCP resources readable as docs
-- [ ] feat: `talecraft mcp` server: play/author tools and resources, filtered by mode; author edits still diffs
-- [ ] test: mock MCP server in tests
+- [ ] feat: `talecraft mcp serve` server: play/author tools and resources, filtered by mode; author edits still diffs
+- [x] test: mock MCP server in tests (Python stdio fixture)
+- [x] feat: `talecraft mcp add|list|remove` (checks the server starts before saving)
+- [ ] chore: keep comments when writing the config (`toml_edit`)
 
 ## M10 — Playing with friends
 - [ ] feat: session model: players, roles (`host`, `player`, `spectator`, `gm`), characters, seats + reconnect

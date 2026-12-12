@@ -215,6 +215,55 @@ impl Config {
         std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Adds or replaces (`Some`) or removes (`None`) the MCP server `name` in the
+    /// config file at `path`, keeping everything else. Comments are not kept.
+    pub fn write_mcp(
+        path: &std::path::Path,
+        name: &str,
+        spec: Option<&talecraft_mcp::ServerSpec>,
+    ) -> Result<(), String> {
+        let mut table: toml::Table = match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map_err(|e| format!("{}: {}", path.display(), e.message()))?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let servers = table
+            .entry("mcp")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let toml::Value::Table(servers) = servers else {
+            return Err(format!(
+                "{}: `mcp` must be a table of servers",
+                path.display()
+            ));
+        };
+        match spec {
+            Some(spec) => {
+                let value = toml::Value::try_from(spec)
+                    .map_err(|e| format!("could not encode the server: {e}"))?;
+                servers.insert(name.to_owned(), value);
+            }
+            None => {
+                if servers.remove(name).is_none() {
+                    return Err(format!(
+                        "no MCP server named `{name}` in {}",
+                        path.display()
+                    ));
+                }
+                if servers.is_empty() {
+                    table.remove("mcp");
+                }
+            }
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let out =
+            toml::to_string(&table).map_err(|e| format!("could not write the config: {e}"))?;
+        std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
     /// Loads the config file at `path`. A missing file is an empty config.
     pub fn load(path: &std::path::Path) -> Result<Config, String> {
         match std::fs::read_to_string(path) {
