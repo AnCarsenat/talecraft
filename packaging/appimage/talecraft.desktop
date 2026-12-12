@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Talecraft
+GenericName=Text adventure
+Comment=AI-narrated text adventures where the story is free and the rules are real
+Exec=talecraft
+Icon=talecraft
+Terminal=false
+Categories=Game;AdventureGame;
+Keywords=interactive fiction;IF;AI;story;Zork;
