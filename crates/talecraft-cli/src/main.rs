@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+
+mod setup;
 use serde_json::Value;
 use talecraft_ai::agent::Narrator;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
@@ -52,6 +54,19 @@ enum McpAction {
         name: String,
     },
 }
+
+/// Details for `talecraft setup --help`.
+const SETUP_HELP: &str = "\
+Examples:
+  talecraft setup
+      Asks everything: provider, key (if missing), model.
+  talecraft setup openrouter
+      OpenRouter; free models are listed first.
+  talecraft setup anthropic --model claude-opus-5-5
+      No questions, if your key is already stored.
+
+The key is checked with the provider before it's stored in your system keyring.
+The choice is saved as the default profile in ~/.config/talecraft/config.toml.";
 
 /// Details for `talecraft models --help`.
 const MODELS_HELP: &str = "\
@@ -224,6 +239,19 @@ enum Command {
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
+    /// Choose who narrates: a provider, its key (asked for hidden) and a model.
+    /// Makes it your default narrator.
+    #[command(after_help = SETUP_HELP)]
+    Setup {
+        /// anthropic, openrouter, openai, gemini, groq, ollama, ... Left out: asked.
+        provider: Option<String>,
+        /// The model id. Left out: picked from the provider's live list.
+        #[arg(long)]
+        model: Option<String>,
+        /// A server URL, for `openai_compat` or a local server on another port.
+        #[arg(long)]
+        base_url: Option<String>,
+    },
     /// List the models a provider offers (e.g. `talecraft models openrouter --free`).
     #[command(after_help = MODELS_HELP)]
     Models {
@@ -276,6 +304,17 @@ fn main() -> ExitCode {
         Some(Command::Key { action }) => key(action),
         Some(Command::Mcp { action }) => mcp(action),
         Some(Command::Models { provider, free }) => models(provider, free),
+        Some(Command::Setup {
+            provider,
+            model,
+            base_url,
+        }) => match Config::default_path() {
+            Some(path) => setup::run(&path, provider, model, base_url),
+            None => {
+                eprintln!("error: no config location (HOME is not set)");
+                ExitCode::FAILURE
+            }
+        },
         None => main_menu(PlayOptions {
             profile: None,
             config: None,
@@ -285,7 +324,7 @@ fn main() -> ExitCode {
 }
 
 /// Reads a line without echoing it, when stdin is a terminal.
-fn read_secret(prompt: &str) -> io::Result<String> {
+pub(crate) fn read_secret(prompt: &str) -> io::Result<String> {
     use ratatui::crossterm::event::{
         DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
         read,
@@ -657,8 +696,8 @@ fn narrator_for(
     let config = Config::load(&path)?.with_key_fallback(has_key);
     if config.text.is_empty() && profile.is_none() {
         return Err(format!(
-            "no narrator configured: store a key with `talecraft key set ANTHROPIC_API_KEY`, \
-             or add a [text.<name>] profile to {} (see the README)",
+            "no narrator configured: run `talecraft setup` to choose one (a provider, its \
+             key and a model), or add a [text.<name>] profile to {} (see the README)",
             path.display()
         ));
     }
@@ -777,7 +816,7 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
     })
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime, String> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Runtime::new().map_err(|e| format!("could not start the async runtime: {e}"))
 }
 
