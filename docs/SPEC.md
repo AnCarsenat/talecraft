@@ -820,6 +820,15 @@ docs in its `sees`, its memory, and the task; see §10.4.)
 Each layer has a token budget. `/context [agent]` shows exactly what will be sent, with
 token counts per layer. No hidden prompts.
 
+As built so far:
+- **System prompt:** the `system` + `instructions` + `scenario` layers. It is the same
+  on every turn, which keeps prompt caching effective and satisfies providers that check
+  the conversation history. It also lists the on-demand docs by title.
+- **Per-turn message:** the `lore` layer (keyed docs whose keys appear in the input or
+  the last few messages), then the situation (room, inventory) and the input.
+- **`doc_search` / `doc_read`** let the narrator read on-demand and long docs. Author
+  `notes`, agent definitions and character templates are never readable.
+
 ## 15. Providers
 
 **Text:** local (Ollama, llama.cpp server, KoboldCpp, LM Studio, any OpenAI-compatible

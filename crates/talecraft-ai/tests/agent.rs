@@ -171,7 +171,10 @@ async fn context_holds_the_scenario_the_situation_and_the_tools() {
     );
     assert!(user.content.contains("hello?"));
     let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, vec!["run_command", "get_state"]);
+    assert_eq!(
+        tools,
+        vec!["run_command", "get_state", "doc_search", "doc_read"]
+    );
 }
 
 #[tokio::test]
@@ -213,7 +216,11 @@ async fn questions_get_read_only_tools_and_change_nothing() {
         .iter()
         .map(|t| t.name.clone())
         .collect();
-    assert_eq!(tools, vec!["get_state"]);
+    assert_eq!(
+        tools,
+        vec!["get_state", "doc_search", "doc_read"],
+        "read-only tools"
+    );
     assert_eq!(game.state().get("/players/ana/inventory"), Some(&json!([])));
     assert!(game.log().is_empty(), "questions are not story turns");
 }
@@ -268,4 +275,146 @@ async fn after_a_load_the_narrator_remembers_the_logged_turns() {
             .iter()
             .any(|m| m.role == Role::User && m.content == "ana: I hum")
     );
+}
+
+fn lore_setup(replies: Vec<ChatResponse>) -> (Game, Narrator, MockProvider) {
+    let docs = vec![
+        Doc::parse("map.md", MAP).unwrap_or_else(|e| panic!("{e}")).0,
+        Doc::parse("characters/vex.md", "---\nkeys: [vex, smuggler]\n---\n# Vex\nVex owes you a favour and hates the guard captain.\n")
+            .unwrap_or_else(|e| panic!("{e}")).0,
+        Doc::parse("history.md", "---\nload: on_demand\n---\n# The old war\nThe lighthouse burned in the war of the two tides.\n")
+            .unwrap_or_else(|e| panic!("{e}")).0,
+        Doc::parse("notes.md", "---\nkind: notes\n---\nAuthor-only: the twist is that Vex is the captain's sister.\n")
+            .unwrap_or_else(|e| panic!("{e}")).0,
+    ];
+    let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut game = Game::new(state);
+    game.join("ana").unwrap_or_else(|e| panic!("{e}"));
+    let mock = MockProvider::new(replies);
+    let narrator = Narrator::new(Provider::Mock(mock.clone()), "The Lamp", &docs);
+    (game, narrator, mock)
+}
+
+fn last_user(mock: &MockProvider, request: usize) -> String {
+    mock.requests()[request]
+        .messages
+        .last()
+        .map(|m| m.content.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn keyed_lore_comes_in_only_when_its_keys_come_up() {
+    let (mut game, mut narrator, mock) = lore_setup(vec![
+        ChatResponse::text("Quiet."),
+        ChatResponse::text("A smuggler, yes."),
+    ]);
+    narrator
+        .turn(&mut game, "ana", &story("I look around"))
+        .await
+        .unwrap();
+    narrator
+        .turn(&mut game, "ana", &story("I ask the barman about Vex"))
+        .await
+        .unwrap();
+
+    assert!(!last_user(&mock, 0).contains("hates the guard captain"));
+    let second = last_user(&mock, 1);
+    assert!(
+        second.contains("[Lore]") && second.contains("hates the guard captain"),
+        "{second}"
+    );
+    let system = &mock.requests()[1].messages[0].content;
+    assert!(
+        !system.contains("hates the guard captain"),
+        "lore stays out of the stable system prompt"
+    );
+}
+
+#[tokio::test]
+async fn on_demand_docs_are_listed_and_read_with_doc_read() {
+    let (mut game, mut narrator, mock) = lore_setup(vec![
+        ChatResponse::tool_call("c1", "doc_read", json!({ "path": "history.md" })),
+        ChatResponse::tool_call("c2", "doc_read", json!({ "path": "notes.md" })),
+        ChatResponse::tool_call("c3", "doc_read", json!({ "path": "nope.md" })),
+        ChatResponse::text("The tides remember."),
+    ]);
+    narrator
+        .turn(&mut game, "ana", &story("I study the scorch marks"))
+        .await
+        .unwrap();
+
+    let requests = mock.requests();
+    let system = &requests[0].messages[0].content;
+    assert!(
+        system.contains("history.md") && system.contains("The old war"),
+        "listed by title"
+    );
+    assert!(
+        !system.contains("war of the two tides"),
+        "not loaded until read"
+    );
+    assert!(
+        !system.contains("Vex is the captain's sister"),
+        "notes are never sent"
+    );
+    let results: Vec<String> = requests[3]
+        .messages
+        .iter()
+        .filter(|m| m.role == Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        results[0].contains("war of the two tides"),
+        "{}",
+        results[0]
+    );
+    assert!(
+        results[1].starts_with("error:"),
+        "notes are author-only: {}",
+        results[1]
+    );
+    assert!(results[2].starts_with("error:"), "{}", results[2]);
+}
+
+#[tokio::test]
+async fn doc_search_finds_docs_by_their_words() {
+    let (mut game, mut narrator, mock) = lore_setup(vec![
+        ChatResponse::tool_call("c1", "doc_search", json!({ "query": "lighthouse war" })),
+        ChatResponse::text("ok"),
+    ]);
+    narrator
+        .turn(&mut game, "ana", &story("what happened here?"))
+        .await
+        .unwrap();
+    let result = mock.requests()[1]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Tool)
+        .map(|m| m.content.clone())
+        .unwrap();
+    assert!(result.contains("history.md"), "{result}");
+    assert!(!result.contains("notes.md"), "{result}");
+}
+
+#[tokio::test]
+async fn the_context_preview_shows_every_layer() {
+    let (mut game, mut narrator, _) = lore_setup(vec![ChatResponse::text("ok")]);
+    narrator
+        .turn(&mut game, "ana", &story("I ask about the smuggler"))
+        .await
+        .unwrap();
+    let preview = narrator.preview(&mut game, "ana");
+    for layer in ["system", "scenario", "lore", "recent", "situation", "tools"] {
+        assert!(
+            preview.contains(&format!("[{layer}]")),
+            "missing {layer} in:\n{preview}"
+        );
+    }
+    assert!(
+        preview.contains("characters/vex.md"),
+        "the triggered lore is named: {preview}"
+    );
+    assert!(preview.contains("tokens"), "{preview}");
 }
