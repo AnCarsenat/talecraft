@@ -9,6 +9,7 @@ pub mod game;
 pub mod input;
 pub mod library;
 pub mod log;
+pub mod save;
 pub mod scenario;
 pub mod state;
 pub mod walk;

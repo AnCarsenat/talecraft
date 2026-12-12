@@ -220,6 +220,11 @@ Everything goes through one input line:
 | `~` | Write a line of narration yourself | `~ Thunder rolls over the docks.` |
 | `#` | Chat with other players | `# brb` |
 
+Your game saves itself after every turn: **Continue** on the main menu picks up where you
+left off. `/save before-the-hall` keeps a named save, `/load` lists your saves, and
+`/load before-the-hall` loads one. Every branch of the story is saved, so `/undo` keeps
+working after a load.
+
 Like Claude Code, typing `/` opens a menu of commands under the input box, and after a
 command it suggests what fits: items here for `/take`, what you carry for `/drop`, exits
 for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Ctrl+Z` runs `/undo`, `F1` is

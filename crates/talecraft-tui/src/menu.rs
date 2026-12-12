@@ -15,8 +15,12 @@ use crate::render_header;
 /// What the player chose on the main menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuChoice {
+    /// Resume the latest autosave.
+    Continue,
     /// Start a new game: open the library, or the scenario named (`/new lamp`).
     NewGame(Option<String>),
+    /// Load a save: open the list, or the save named (`/load before-the-hall`).
+    Load(Option<String>),
     /// Leave Talecraft.
     Quit,
 }
@@ -25,48 +29,18 @@ pub enum MenuChoice {
 struct Item {
     label: &'static str,
     command: &'static str,
-    detail: &'static str,
+    detail: String,
     ready: bool,
 }
 
-const ITEMS: [Item; 6] = [
+fn item(label: &'static str, command: &'static str, detail: &str, ready: bool) -> Item {
     Item {
-        label: "New game",
-        command: "/new",
-        detail: "Pick a scenario and play",
-        ready: true,
-    },
-    Item {
-        label: "Load game",
-        command: "/load",
-        detail: "coming soon",
-        ready: false,
-    },
-    Item {
-        label: "Join game",
-        command: "/join",
-        detail: "coming soon",
-        ready: false,
-    },
-    Item {
-        label: "Create",
-        command: "/create",
-        detail: "coming soon",
-        ready: false,
-    },
-    Item {
-        label: "Settings",
-        command: "/settings",
-        detail: "coming soon",
-        ready: false,
-    },
-    Item {
-        label: "Quit",
-        command: "/quit",
-        detail: "Leave Talecraft",
-        ready: true,
-    },
-];
+        label,
+        command,
+        detail: detail.to_owned(),
+        ready,
+    }
+}
 
 /// The main menu's state.
 #[derive(Debug, Clone)]
@@ -74,6 +48,7 @@ pub struct MainMenu {
     version: String,
     status: String,
     scenarios: Vec<String>,
+    continue_label: Option<String>,
     selected: usize,
     line: InputLine,
     message: Option<String>,
@@ -87,10 +62,33 @@ impl MainMenu {
             version: version.to_owned(),
             status: status.to_owned(),
             scenarios,
+            continue_label: None,
             selected: 0,
             line: InputLine::new(false),
             message: None,
         }
+    }
+
+    /// Offers Continue (first), for the latest autosave described by `label`.
+    pub fn with_continue(mut self, label: &str) -> Self {
+        self.continue_label = Some(label.to_owned());
+        self
+    }
+
+    fn items(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        if let Some(label) = &self.continue_label {
+            items.push(item("Continue", "/continue", label, true));
+        }
+        items.extend([
+            item("New game", "/new", "Pick a scenario and play", true),
+            item("Load game", "/load", "Resume a saved game", true),
+            item("Join game", "/join", "coming soon", false),
+            item("Create", "/create", "coming soon", false),
+            item("Settings", "/settings", "coming soon", false),
+            item("Quit", "/quit", "Leave Talecraft", true),
+        ]);
+        items
     }
 
     /// The last message shown under the items (e.g. "Load game is coming soon.").
@@ -119,23 +117,23 @@ impl MainMenu {
             return Vec::new();
         };
         match rest.split_once(' ') {
-            None => ITEMS
-                .iter()
+            None => self
+                .items()
+                .into_iter()
                 .map(|i| (i.command, i.detail))
-                .chain([("/help", "Show the menu commands")])
+                .chain([("/help", "Show the menu commands".to_owned())])
                 .filter(|(command, _)| command[1..].starts_with(&rest.to_lowercase()))
-                .map(|(command, detail)| Completion {
-                    text: if command == "/new" {
-                        "/new ".to_owned()
-                    } else {
-                        command.to_owned()
-                    },
-                    label: if command == "/new" {
-                        "/new [scenario]".to_owned()
-                    } else {
-                        command.to_owned()
-                    },
-                    detail: detail.to_owned(),
+                .map(|(command, detail)| {
+                    let (text, label) = match command {
+                        "/new" => ("/new ".to_owned(), "/new [scenario]".to_owned()),
+                        "/load" => ("/load".to_owned(), "/load [save]".to_owned()),
+                        other => (other.to_owned(), other.to_owned()),
+                    };
+                    Completion {
+                        text,
+                        label,
+                        detail,
+                    }
                 })
                 .collect(),
             Some(("new", partial)) => {
@@ -170,7 +168,7 @@ impl MainMenu {
                     None
                 }
                 KeyCode::Down => {
-                    self.selected = (self.selected + 1).min(ITEMS.len() - 1);
+                    self.selected = (self.selected + 1).min(self.items().len() - 1);
                     None
                 }
                 KeyCode::Enter => self.activate(self.selected),
@@ -180,14 +178,17 @@ impl MainMenu {
     }
 
     fn activate(&mut self, index: usize) -> Option<MenuChoice> {
-        let item = &ITEMS[index];
+        let items = self.items();
+        let item = &items[index];
         if !item.ready {
             self.message = Some(format!("{} is coming soon.", item.label));
             return None;
         }
         self.message = None;
         match item.command {
+            "/continue" => Some(MenuChoice::Continue),
             "/new" => Some(MenuChoice::NewGame(None)),
+            "/load" => Some(MenuChoice::Load(None)),
             _ => Some(MenuChoice::Quit),
         }
     }
@@ -203,14 +204,22 @@ impl MainMenu {
                 (!args.is_empty()).then(|| args.to_owned()),
             ));
         }
+        if name == "/load" && !args.is_empty() {
+            self.message = None;
+            return Some(MenuChoice::Load(Some(args.to_owned())));
+        }
+        if name == "/continue" && self.continue_label.is_none() {
+            self.message = Some("There is nothing to continue yet.".to_owned());
+            return None;
+        }
         if name == "/help" {
             self.message = Some(
-                "Commands: /new [scenario], /load, /join, /create, /settings, /quit. ↑↓ and Enter work too."
+                "Commands: /continue, /new [scenario], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
                     .to_owned(),
             );
             return None;
         }
-        match ITEMS.iter().position(|i| i.command == name) {
+        match self.items().iter().position(|i| i.command == name) {
             Some(index) => self.activate(index),
             None => {
                 self.message = Some(format!(
@@ -245,7 +254,7 @@ pub fn render_menu(frame: &mut Frame, menu: &MainMenu) {
         Line::styled("the story is free, the rules are real", dim()).centered(),
         Line::raw(""),
     ];
-    for (i, item) in ITEMS.iter().enumerate() {
+    for (i, item) in menu.items().iter().enumerate() {
         let selected = i == menu.selected;
         let marker = if selected { "▸ " } else { "  " };
         let label_style = match (selected, item.ready) {
@@ -259,7 +268,7 @@ pub fn render_menu(frame: &mut Frame, menu: &MainMenu) {
             Line::from(vec![
                 Span::styled(format!("{marker}{:<12}", item.label), label_style),
                 Span::styled(format!("{:<11}", item.command), dim()),
-                Span::styled(format!("{:<24}", item.detail), dim()),
+                Span::styled(format!("{:<34}", item.detail), dim()),
             ])
             .centered(),
         );
@@ -302,6 +311,8 @@ pub struct LibraryItem {
 /// The library screen's state: a list filtered by what is typed.
 #[derive(Debug, Clone)]
 pub struct LibraryScreen {
+    title: String,
+    verb: String,
     items: Vec<LibraryItem>,
     selected: usize,
     line: InputLine,
@@ -311,7 +322,14 @@ pub struct LibraryScreen {
 impl LibraryScreen {
     /// A library of `items`.
     pub fn new(items: Vec<LibraryItem>) -> Self {
+        Self::titled("Library", "play", items)
+    }
+
+    /// The same list screen for something else, e.g. `("Load game", "load", saves)`.
+    pub fn titled(title: &str, verb: &str, items: Vec<LibraryItem>) -> Self {
         LibraryScreen {
+            title: title.to_owned(),
+            verb: verb.to_owned(),
             items,
             selected: 0,
             line: InputLine::new(false),
@@ -361,7 +379,8 @@ impl LibraryScreen {
                 KeyCode::Enter => {
                     let item = (*self.visible().get(self.selected)?).clone();
                     if let Some(problem) = &item.problem {
-                        self.message = Some(format!("Can't play {}: {problem}", item.name));
+                        self.message =
+                            Some(format!("Can't {} {}: {problem}", self.verb, item.name));
                         return None;
                     }
                     Some(Some(item.name))
@@ -383,7 +402,7 @@ pub fn render_library(frame: &mut Frame, library: &LibraryScreen) {
         Constraint::Length(1),
     ])
     .areas(area);
-    render_header(frame, header, "Library", " type to filter ");
+    render_header(frame, header, &library.title, " type to filter ");
 
     let visible = library.visible();
     let [list, detail] = if body.width >= 70 {
@@ -393,7 +412,7 @@ pub fn render_library(frame: &mut Frame, library: &LibraryScreen) {
     };
     let mut lines = vec![Line::raw("")];
     if visible.is_empty() {
-        lines.push(Line::styled("  No scenario matches.", dim()));
+        lines.push(Line::styled("  Nothing here matches.", dim()));
     }
     for (i, item) in visible.iter().enumerate() {
         let selected = i == library.selected;
@@ -441,8 +460,10 @@ pub fn render_library(frame: &mut Frame, library: &LibraryScreen) {
                 Style::default().fg(Color::Red),
             ));
         }
-        text.push(Line::raw(""));
-        text.push(Line::styled(format!("talecraft play {}", item.name), dim()));
+        if library.verb == "play" {
+            text.push(Line::raw(""));
+            text.push(Line::styled(format!("talecraft play {}", item.name), dim()));
+        }
         let block = Block::default()
             .borders(Borders::LEFT)
             .border_style(dim())
@@ -454,10 +475,9 @@ pub fn render_library(frame: &mut Frame, library: &LibraryScreen) {
     }
 
     library.line.render_box(frame, input);
-    crate::line::render_footer(
-        frame,
-        below,
-        ("↑↓ choose · Enter play · Esc back · type to filter", dim()),
-        &[String::new()],
+    let keys = format!(
+        "↑↓ choose · Enter {} · Esc back · type to filter",
+        library.verb
     );
+    crate::line::render_footer(frame, below, (&keys, dim()), &[String::new()]);
 }
