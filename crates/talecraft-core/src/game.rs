@@ -32,6 +32,9 @@ pub enum Reply {
     Load(Option<String>),
     /// `/context`: the frontend shows what the narrator receives (SPEC §14).
     Context,
+    /// `/model [profile | provider model]`: the frontend lists the narrator profiles, or
+    /// switches the narrator, keeping the story so far.
+    Model(Option<String>),
 }
 
 /// One autocompletion suggestion for the input line.
@@ -46,7 +49,12 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 12] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 13] = [
+    (
+        "model",
+        "model [profile]",
+        "Switch the narrator's model, keeping the story.",
+    ),
     (
         "roll",
         "roll [dice]",
@@ -105,7 +113,11 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 12] = [
+const GAME_COMMANDS: [(&str, &str); 13] = [
+    (
+        "/model [profile]",
+        "List narrator profiles, or switch to one (or `/model <provider> <model>`).",
+    ),
     ("/roll [dice]", "Roll dice, e.g. 2d6+1 (default 1d20)."),
     ("/hint [puzzle]", "Get a hint, gentle first."),
     ("/context", "Show exactly what the narrator receives."),
@@ -245,6 +257,9 @@ impl Game {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
             "quit" | "menu" => Reply::Quit,
             "context" => Reply::Context,
+            "model" | "narrator" => {
+                Reply::Model((!args.trim().is_empty()).then(|| args.trim().to_owned()))
+            }
             "save" => Reply::Save((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "load" => Reply::Load((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "help" => Reply::Text(self.help()),

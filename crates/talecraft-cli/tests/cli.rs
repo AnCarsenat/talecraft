@@ -636,3 +636,42 @@ fn setup_saves_nothing_when_the_provider_refuses() {
     );
     assert!(!home.path().join("talecraft/config.toml").exists());
 }
+
+#[test]
+fn model_lists_profiles_and_switches_in_the_middle_of_a_game() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "default = \"first\"\n[text.first]\nprovider = \"mock\"\nmodel = \"one\"\n[text.second]\nprovider = \"mock\"\nmodel = \"two\"\n",
+    )
+    .unwrap();
+    let mut child = talecraft()
+        .args([
+            "play",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/00-hello-cave"),
+            "--plain",
+            "--config",
+        ])
+        .arg(&config)
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/model\n/model second\n/model nope\n/model\n/quit\n")
+        .unwrap();
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("* first") && out.contains("  second"), "{out}");
+    assert!(out.contains("Now narrating with profile `second`"), "{out}");
+    assert!(out.contains("no profile or provider `nope`"), "{out}");
+    assert!(
+        out.contains("* second"),
+        "the list marks the new one: {out}"
+    );
+}

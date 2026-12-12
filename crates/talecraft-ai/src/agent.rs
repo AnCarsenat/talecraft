@@ -130,6 +130,12 @@ impl Narrator {
             .collect()
     }
 
+    /// Switches the model behind the narrator. The story so far is kept, so the new
+    /// model picks up where the old one stopped.
+    pub fn set_provider(&mut self, provider: Provider) {
+        self.provider = provider;
+    }
+
     /// The provider's label, e.g. `ollama · qwen3:14b`.
     pub fn label(&self) -> String {
         self.provider.label()

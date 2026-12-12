@@ -901,3 +901,25 @@ async fn the_director_cannot_replace_a_whole_collection() {
         "nothing replaced"
     );
 }
+
+#[tokio::test]
+async fn switching_the_provider_keeps_the_story_so_far() {
+    let (mut game, mut narrator, _first) =
+        setup(vec![ChatResponse::text("You stand in the hall.")]);
+    narrator
+        .turn(&mut game, "ana", &story("look"))
+        .await
+        .unwrap();
+    let second = MockProvider::new(vec![ChatResponse::text("Still the hall.")]);
+    narrator.set_provider(Provider::Mock(second.clone()));
+    narrator
+        .turn(&mut game, "ana", &story("look again"))
+        .await
+        .unwrap();
+    let sent = &second.requests()[0].messages;
+    assert!(
+        sent.iter()
+            .any(|m| m.content.contains("You stand in the hall.")),
+        "history carried over"
+    );
+}

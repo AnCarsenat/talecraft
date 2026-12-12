@@ -121,6 +121,11 @@ impl App {
         self.scroll_back = 0;
     }
 
+    /// Changes the footer status, e.g. after switching the narrator's model.
+    pub fn set_status(&mut self, status: &str) {
+        status.clone_into(&mut self.status);
+    }
+
     /// Replaces the side panels.
     pub fn set_panels(&mut self, panels: Vec<Panel>) {
         self.panels = panels;

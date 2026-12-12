@@ -510,6 +510,7 @@ lists everything available right now, grouped like this:
 | **Game** | `/save [name]`, `/load [name]`, `/transcript [md\|html]`, `/settings`, `/menu`, `/quit` |
 | **Table** | `/who`, `/w <player> <text>` (whisper), `/ready`, `/kick <player>` (host) |
 | **Modes** | `/mode play\|context\|author\|debug`, `/context [agent]`, `/debug <what>` |
+| **Narrator** | `/model` lists the narrator profiles (`*` marks the one in use); `/model <profile>` or `/model <provider> <model>` (e.g. `/model claude_code sonnet`) switches mid-game, keeping the story; the footer shows the new model |
 
 IF conveniences apply to world commands: `all` and `except` (`/take all except sword`),
 pronouns (`/x it`), `/g` repeats the last command, `/oops <word>` fixes a typo, and
