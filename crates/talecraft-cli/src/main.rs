@@ -543,10 +543,11 @@ fn narrator_for(
     let path = config
         .or_else(Config::default_path)
         .ok_or("no config location (HOME is not set)")?;
-    let config = Config::load(&path)?;
+    let config = Config::load(&path)?.with_key_fallback(has_key);
     if config.text.is_empty() && profile.is_none() {
         return Err(format!(
-            "no narrator configured: add a [text.<name>] profile to {} (see the README)",
+            "no narrator configured: store a key with `talecraft key set ANTHROPIC_API_KEY`, \
+             or add a [text.<name>] profile to {} (see the README)",
             path.display()
         ));
     }
@@ -871,6 +872,11 @@ fn ago(saved_at: u64) -> String {
     }
 }
 
+/// Whether a key is available (environment or keyring), for the built-in profile.
+fn has_key(name: &str) -> bool {
+    talecraft_ai::keys::lookup(name).is_some()
+}
+
 /// The label for the menu's status: the default profile's model, or why there is none.
 fn profile_label(options: &PlayOptions) -> String {
     let config = options
@@ -879,7 +885,8 @@ fn profile_label(options: &PlayOptions) -> String {
         .or_else(Config::default_path)
         .map(|path| Config::load(&path))
         .and_then(Result::ok)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .with_key_fallback(has_key);
     if config.text.is_empty() && options.profile.is_none() {
         return "no narrator configured".to_owned();
     }
