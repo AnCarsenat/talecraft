@@ -491,14 +491,14 @@ fn mcp_add_checks_the_server_then_list_and_remove() {
 }
 
 #[test]
-fn key_set_with_the_key_as_the_name_explains_without_echoing_it() {
+fn key_set_with_an_unknown_key_explains_without_echoing_it() {
     let out = talecraft()
-        .args(["key", "set", "sk-ant-api03-not-a-real-key-0123456789"])
+        .args(["key", "set", "zz-not-a-real-key-0123456789"])
         .output()
         .unwrap();
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(!out.status.success());
-    assert!(stderr.contains("looks like the key itself"), "{stderr}");
+    assert!(stderr.contains("can't tell which provider"), "{stderr}");
     assert!(
         !stderr.contains("not-a-real-key"),
         "never echo a key: {stderr}"
