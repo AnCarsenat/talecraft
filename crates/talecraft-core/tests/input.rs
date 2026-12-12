@@ -170,3 +170,20 @@ fn everything_else_is_left_to_the_narrator() {
         SayDo::Unsure
     );
 }
+
+#[test]
+fn the_input_line_hint_follows_the_prefix() {
+    use talecraft_core::input::hint;
+    assert_eq!(
+        hint(""),
+        "say or do something · / command · @ narrator · ? ask"
+    );
+    assert_eq!(hint("I cower"), "say/do");
+    assert_eq!(hint("/ta"), "command");
+    assert_eq!(hint("@ more rain"), "talk to the narrator");
+    assert_eq!(hint("@director faster"), "talk to an agent");
+    assert_eq!(hint("? where"), "ask (changes nothing)");
+    assert_eq!(hint("~ Thunder"), "narrate");
+    assert_eq!(hint("# brb"), "table chat");
+    assert_eq!(hint("\\/shrug"), "say/do (escaped)");
+}
