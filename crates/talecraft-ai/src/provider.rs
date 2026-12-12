@@ -20,6 +20,20 @@ pub enum Provider {
     Mock(MockProvider),
 }
 
+/// The readable part of an error body: `error.message` (Anthropic and OpenAI
+/// style), else `message`, else the start of the raw text.
+pub(crate) fn error_body(text: &str) -> String {
+    let parsed: Option<serde_json::Value> = serde_json::from_str(text).ok();
+    let message = parsed.as_ref().and_then(|v| {
+        v.pointer("/error/message")
+            .or_else(|| v.get("message"))
+            .or_else(|| v.get("error").filter(|e| e.is_string()))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
+    message.unwrap_or_else(|| text.chars().take(300).collect())
+}
+
 /// Why a call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {

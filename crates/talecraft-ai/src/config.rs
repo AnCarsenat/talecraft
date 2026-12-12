@@ -264,6 +264,31 @@ impl Config {
         std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// With no text profiles, adds a `claude` profile (native Anthropic, Opus 5.5)
+    /// when an Anthropic key or token is available (`has_key` checks the environment
+    /// and the keyring), so a stored key is enough to play. Your own profiles always
+    /// win: with any profile configured, nothing changes.
+    pub fn with_key_fallback(mut self, has_key: impl Fn(&str) -> bool) -> Self {
+        if self.text.is_empty() && (has_key("ANTHROPIC_API_KEY") || has_key("ANTHROPIC_AUTH_TOKEN"))
+        {
+            self.text.insert(
+                "claude".to_owned(),
+                ProfileSpec {
+                    provider: Kind::Anthropic,
+                    model: "claude-opus-5-5".to_owned(),
+                    base_url: None,
+                    api_key_env: None,
+                    temperature: None,
+                    max_tokens: None,
+                    timeout_secs: None,
+                    effort: None,
+                    fallbacks: None,
+                },
+            );
+        }
+        self
+    }
+
     /// Loads the config file at `path`. A missing file is an empty config.
     pub fn load(path: &std::path::Path) -> Result<Config, String> {
         match std::fs::read_to_string(path) {
