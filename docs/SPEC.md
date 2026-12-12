@@ -528,9 +528,12 @@ if something interrupts.
   Talking out of character to an NPC agent (`@vex ...`) is allowed only in debug mode,
   so NPC secrets stay secret in play.
 - What `@` can change depends on the **mode** (§17):
-  - **play:** the story's direction and tone, retcons of narration, pacing. Game state
-    still changes only through validated tools. "Give me 1000 gold" is refused unless
-    the scenario allows it.
+  - **play:** **you are the director, and your word is final.** `@` can change anything,
+    rules included: "give me a gun" gives you a gun. The narrator may warn in one short
+    sentence when a change spoils the scenario (its tone, a puzzle), then does it
+    anyway. The narrator's director-only `edit_state` tool makes changes real in the game:
+    set, append or remove on JSON Pointers under `/world/` or `/players/`, all or nothing
+    per call, shown as a ✎ line with `--show-tools`, and undone with the turn.
   - **context:** also edits context layers (memory, summary, steer).
   - **author:** also edits docs and scripts, as diffs you approve.
 - In multiplayer, `@` is limited to the host (or GM) by default. The host can allow it
