@@ -151,7 +151,11 @@ fn main() -> ExitCode {
 
 /// Reads a line without echoing it, when stdin is a terminal.
 fn read_secret(prompt: &str) -> io::Result<String> {
-    use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
+    use ratatui::crossterm::event::{
+        DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+        read,
+    };
+    use ratatui::crossterm::execute;
     use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
     if !io::stdin().is_terminal() {
         let mut line = String::new();
@@ -161,7 +165,12 @@ fn read_secret(prompt: &str) -> io::Result<String> {
     print!("{prompt}");
     io::stdout().flush()?;
     enable_raw_mode()?;
+    // Terminals send a paste as one event when bracketed paste is on (and some turn it
+    // on regardless), so pastes must be read too, not only key presses.
+    let _ = execute!(io::stdout(), EnableBracketedPaste);
     let mut secret = String::new();
+    // One dot per character, so you can see a paste arrived without showing the key.
+    let mut out = io::stdout();
     let result = loop {
         match read() {
             Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
@@ -170,16 +179,26 @@ fn read_secret(prompt: &str) -> io::Result<String> {
                     secret.clear();
                     break Ok(());
                 }
-                KeyCode::Char(c) => secret.push(c),
-                KeyCode::Backspace => {
-                    secret.pop();
+                KeyCode::Char(c) => {
+                    secret.push(c);
+                    let _ = write!(out, "•");
+                }
+                KeyCode::Backspace if secret.pop().is_some() => {
+                    let _ = write!(out, "\u{8} \u{8}");
                 }
                 _ => {}
             },
+            Ok(Event::Paste(text)) => {
+                let text = text.trim();
+                secret.push_str(text);
+                let _ = write!(out, "{}", "•".repeat(text.chars().count()));
+            }
             Ok(_) => {}
             Err(e) => break Err(e),
         }
+        let _ = out.flush();
     };
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     disable_raw_mode()?;
     println!();
     result.map(|()| secret.trim().to_owned())
@@ -277,7 +296,18 @@ fn key(action: KeyAction) -> ExitCode {
     };
     match action {
         KeyAction::Set { name } | KeyAction::Remove { name } if !check(&name) => {
-            eprintln!("error: `{name}` should look like ANTHROPIC_API_KEY (capitals, digits, _)");
+            if name.starts_with("sk-") || name.len() > 40 {
+                // Never echo it: this looks like the key itself.
+                eprintln!(
+                    "error: that looks like the key itself. Give the variable name instead, \
+                     e.g. `talecraft key set ANTHROPIC_API_KEY`; you'll be asked for the key \
+                     next (hidden).\nIt's now in your shell history: consider removing it there."
+                );
+            } else {
+                eprintln!(
+                    "error: `{name}` should look like ANTHROPIC_API_KEY (capitals, digits, _)"
+                );
+            }
             ExitCode::FAILURE
         }
         KeyAction::Set { name } => {
