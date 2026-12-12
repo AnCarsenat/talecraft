@@ -45,27 +45,52 @@ pub enum CommandResult {
 }
 
 /// A command a mechanic provides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     /// Canonical name, typed as `/name`.
-    pub name: &'static str,
+    pub name: String,
     /// Other names (`l` for `look`).
-    pub aliases: &'static [&'static str],
+    pub aliases: Vec<String>,
     /// Usage, e.g. `take <item>`.
-    pub syntax: &'static str,
+    pub syntax: String,
     /// One line of help.
-    pub help: &'static str,
+    pub help: String,
+}
+
+impl CommandSpec {
+    /// A spec from plain strings.
+    pub fn new(name: &str, aliases: &[&str], syntax: &str, help: &str) -> Self {
+        CommandSpec {
+            name: name.to_owned(),
+            aliases: aliases.iter().map(|a| (*a).to_owned()).collect(),
+            syntax: syntax.to_owned(),
+            help: help.to_owned(),
+        }
+    }
+
+    fn answers_to(&self, command: &str) -> bool {
+        self.name == command || self.aliases.iter().any(|a| a == command)
+    }
 }
 
 /// A bundle of state, rules and commands (SPEC §6). Built-in mechanics implement it
-/// in Rust; scripted mechanics will implement it through Lua (milestone M7).
-pub trait Mechanic: Send + Sync {
+/// in Rust; scenario scripts implement it through Lua (`talecraft-script`).
+pub trait Mechanic {
     /// The mechanic's name, e.g. `inventory`.
     fn name(&self) -> &'static str;
     /// The commands it provides.
-    fn commands(&self) -> &'static [CommandSpec];
+    fn commands(&self) -> Vec<CommandSpec>;
     /// Runs one of its commands (by canonical name).
     fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult;
+}
+
+/// Mixins on commands (SPEC §6.3): code that runs around every command.
+pub trait CommandHooks {
+    /// Runs before a command (by canonical name). `Some(result)` stops it: a refusal
+    /// blocks it, a `Done` replaces it.
+    fn before(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> Option<CommandResult>;
+    /// Runs after a command that happened, and may rewrite its reply.
+    fn after(&self, ctx: &mut Ctx<'_>, command: &str, args: &str, text: String) -> String;
 }
 
 /// What a command may touch: the state, for one player, with every write recorded.
@@ -95,8 +120,18 @@ impl Ctx<'_> {
         }
     }
 
+    /// Where the player is.
+    pub fn location(&self) -> Option<String> {
+        location(self.state, self.player)
+    }
+
+    /// Whether the player carries the item with this id.
+    pub fn has(&self, item: &str) -> bool {
+        inventory(self.state, self.player).iter().any(|i| i == item)
+    }
+
     /// Undoes the changes made so far, then refuses with a message.
-    fn fail(&mut self, text: impl Into<String>) -> CommandResult {
+    pub fn fail(&mut self, text: impl Into<String>) -> CommandResult {
         for change in self.changes.drain(..).rev() {
             // Reverting a change this context just applied cannot fail.
             let _ = self.state.revert(&change);
@@ -108,52 +143,90 @@ impl Ctx<'_> {
 /// The set of mechanics in a game, and command dispatch.
 pub struct Mechanics {
     list: Vec<Box<dyn Mechanic>>,
+    hooks: Option<Box<dyn CommandHooks>>,
 }
 
 impl Mechanics {
     /// The built-in mechanics: `rooms`, `inventory` and `flags`.
     pub fn builtin() -> Self {
-        Mechanics {
-            list: vec![Box::new(Rooms), Box::new(Inventory), Box::new(Flags)],
-        }
+        Self::with(Vec::new(), None)
+    }
+
+    /// The built-in mechanics, then `extra` ones (e.g. from scripts), with optional
+    /// command hooks (mixins). Built-in commands win a name clash.
+    pub fn with(extra: Vec<Box<dyn Mechanic>>, hooks: Option<Box<dyn CommandHooks>>) -> Self {
+        let mut list: Vec<Box<dyn Mechanic>> =
+            vec![Box::new(Rooms), Box::new(Inventory), Box::new(Flags)];
+        list.extend(extra);
+        Mechanics { list, hooks }
     }
 
     /// Every command, with the mechanic that provides it.
-    pub fn commands(&self) -> impl Iterator<Item = (&'static str, &CommandSpec)> {
+    pub fn commands(&self) -> Vec<(&'static str, CommandSpec)> {
         self.list
             .iter()
-            .flat_map(|m| m.commands().iter().map(move |c| (m.name(), c)))
+            .flat_map(|m| m.commands().into_iter().map(move |c| (m.name(), c)))
+            .collect()
     }
 
     /// The spec of a command, by name or alias.
-    pub fn spec(&self, command: &str) -> Option<&'static CommandSpec> {
-        self.list.iter().find_map(|m| {
-            m.commands()
-                .iter()
-                .find(|c| c.name == command || c.aliases.contains(&command))
-        })
+    pub fn spec(&self, command: &str) -> Option<CommandSpec> {
+        self.list
+            .iter()
+            .find_map(|m| m.commands().into_iter().find(|c| c.answers_to(command)))
     }
 
-    /// Runs a command for a player. Direction shortcuts (`n`, `north`...) mean `go`.
+    /// Runs a command for a player, with the hooks around it. Direction shortcuts
+    /// (`n`, `north`...) mean `go`.
     pub fn run(&self, state: &mut State, player: &str, command: &str, args: &str) -> CommandResult {
         let (command, args) = match canonical_direction(command) {
             Some(direction) if args.is_empty() => ("go", direction),
             _ => (command, args),
         };
+        let args = args.trim();
         for mechanic in &self.list {
-            if let Some(spec) = mechanic
+            let Some(spec) = mechanic
                 .commands()
-                .iter()
-                .find(|c| c.name == command || c.aliases.contains(&command))
+                .into_iter()
+                .find(|c| c.answers_to(command))
+            else {
+                continue;
+            };
+            let mut ctx = Ctx {
+                state,
+                player,
+                changes: Vec::new(),
+                subject: None,
+            };
+            if let Some(hooks) = &self.hooks
+                && let Some(result) = hooks.before(&mut ctx, &spec.name, args)
             {
-                let mut ctx = Ctx {
-                    state,
-                    player,
-                    changes: Vec::new(),
-                    subject: None,
-                };
-                return mechanic.run(&mut ctx, spec.name, args.trim());
+                return result;
             }
+            return match mechanic.run(&mut ctx, &spec.name, args) {
+                CommandResult::Done {
+                    text,
+                    changes,
+                    subject,
+                } => match &self.hooks {
+                    None => CommandResult::Done {
+                        text,
+                        changes,
+                        subject,
+                    },
+                    Some(hooks) => {
+                        // The hook may record more changes: keep them with the command's.
+                        ctx.changes = changes;
+                        let text = hooks.after(&mut ctx, &spec.name, args, text);
+                        CommandResult::Done {
+                            text,
+                            changes: std::mem::take(&mut ctx.changes),
+                            subject,
+                        }
+                    }
+                },
+                other => other,
+            };
         }
         CommandResult::Unknown
     }
@@ -503,34 +576,31 @@ fn write_list(ctx: &mut Ctx<'_>, path: &str, ids: &[String]) -> Result<(), State
 
 struct Rooms;
 
-const ROOM_COMMANDS: &[CommandSpec] = &[
-    CommandSpec {
-        name: "look",
-        aliases: &["l"],
-        syntax: "look",
-        help: "Describe where you are.",
-    },
-    CommandSpec {
-        name: "go",
-        aliases: &["walk"],
-        syntax: "go <direction>",
-        help: "Move: north, south, east, west, up, down, in, out (or n, s, e, w, u, d).",
-    },
-    CommandSpec {
-        name: "travel",
-        aliases: &[],
-        syntax: "travel <place>",
-        help: "Walk a known route to a place you have visited.",
-    },
-];
+fn room_commands() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new("look", &["l"], "look", "Describe where you are."),
+        CommandSpec::new(
+            "go",
+            &["walk"],
+            "go <direction>",
+            "Move: north, south, east, west, up, down, in, out (or n, s, e, w, u, d).",
+        ),
+        CommandSpec::new(
+            "travel",
+            &[],
+            "travel <place>",
+            "Walk a known route to a place you have visited.",
+        ),
+    ]
+}
 
 impl Mechanic for Rooms {
     fn name(&self) -> &'static str {
         "rooms"
     }
 
-    fn commands(&self) -> &'static [CommandSpec] {
-        ROOM_COMMANDS
+    fn commands(&self) -> Vec<CommandSpec> {
+        room_commands()
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
@@ -706,52 +776,49 @@ fn route(state: &State, known: &[String], from: &str, to: &str) -> Option<Vec<St
 
 struct Inventory;
 
-const INVENTORY_COMMANDS: &[CommandSpec] = &[
-    CommandSpec {
-        name: "inventory",
-        aliases: &["i", "inv"],
-        syntax: "inventory",
-        help: "List what you carry.",
-    },
-    CommandSpec {
-        name: "take",
-        aliases: &["get", "pick"],
-        syntax: "take <item>",
-        help: "Pick something up.",
-    },
-    CommandSpec {
-        name: "drop",
-        aliases: &[],
-        syntax: "drop <item>",
-        help: "Put something down.",
-    },
-    CommandSpec {
-        name: "examine",
-        aliases: &["x"],
-        syntax: "examine <item>",
-        help: "Look closely at something.",
-    },
-    CommandSpec {
-        name: "light",
-        aliases: &[],
-        syntax: "light <item>",
-        help: "Light a lamp, torch or candle.",
-    },
-    CommandSpec {
-        name: "extinguish",
-        aliases: &["douse"],
-        syntax: "extinguish <item>",
-        help: "Put a light out.",
-    },
-];
+fn inventory_commands() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new(
+            "inventory",
+            &["i", "inv"],
+            "inventory",
+            "List what you carry.",
+        ),
+        CommandSpec::new(
+            "take",
+            &["get", "pick"],
+            "take <item>",
+            "Pick something up.",
+        ),
+        CommandSpec::new("drop", &[], "drop <item>", "Put something down."),
+        CommandSpec::new(
+            "examine",
+            &["x"],
+            "examine <item>",
+            "Look closely at something.",
+        ),
+        CommandSpec::new(
+            "light",
+            &[],
+            "light <item>",
+            "Light a lamp, torch or candle.",
+        ),
+        CommandSpec::new(
+            "extinguish",
+            &["douse"],
+            "extinguish <item>",
+            "Put a light out.",
+        ),
+    ]
+}
 
 impl Mechanic for Inventory {
     fn name(&self) -> &'static str {
         "inventory"
     }
 
-    fn commands(&self) -> &'static [CommandSpec] {
-        INVENTORY_COMMANDS
+    fn commands(&self) -> Vec<CommandSpec> {
+        inventory_commands()
     }
 
     fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
@@ -1008,8 +1075,8 @@ impl Mechanic for Flags {
         "flags"
     }
 
-    fn commands(&self) -> &'static [CommandSpec] {
-        &[]
+    fn commands(&self) -> Vec<CommandSpec> {
+        Vec::new()
     }
 
     fn run(&self, _ctx: &mut Ctx<'_>, _command: &str, _args: &str) -> CommandResult {
