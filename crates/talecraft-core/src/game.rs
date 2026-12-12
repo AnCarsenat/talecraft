@@ -49,7 +49,12 @@ pub struct Completion {
 }
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 13] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 14] = [
+    (
+        "choices",
+        "choices [on|off]",
+        "Directed story: numbered choices every turn.",
+    ),
     (
         "model",
         "model [profile]",
@@ -113,7 +118,11 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 13] = [
+const GAME_COMMANDS: [(&str, &str); 14] = [
+    (
+        "/choices [on|off]",
+        "Directed story: the narrator offers numbered choices every turn (type the number).",
+    ),
     (
         "/model [profile]",
         "List narrator profiles, or switch to one (or `/model <provider> <model>`).",
@@ -270,6 +279,7 @@ impl Game {
             }),
             "rewind" => Reply::Text(self.rewind(args)),
             "hint" | "hints" => self.hint(player, typed, args),
+            "choices" | "directed" => self.choices(player, typed, args),
             "roll" => {
                 let expression = if args.trim().is_empty() {
                     "1d20"
@@ -759,6 +769,45 @@ impl Game {
         chance: u32,
     ) -> Result<(crate::dice::Check, crate::state::Change), String> {
         crate::dice::check(&mut self.state, chance)
+    }
+
+    /// Whether the story is directed: the narrator offers numbered choices every turn
+    /// (`/world/settings/choices`, so scenarios can start directed and saves keep it).
+    pub fn directed(&self) -> bool {
+        self.state
+            .get("/world/settings/choices")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    fn choices(&mut self, player: &str, typed: &str, args: &str) -> Reply {
+        let on = match args.trim() {
+            "" => {
+                return Reply::Text(format!(
+                    "Directed story is {}. Use /choices on or /choices off.",
+                    if self.directed() { "on" } else { "off" }
+                ));
+            }
+            "on" | "yes" => true,
+            "off" | "no" => false,
+            _ => return Reply::Text("Usage: /choices [on|off]".to_owned()),
+        };
+        let text = if on {
+            "Directed story on: the narrator ends each turn with numbered choices. Type a \
+             number to pick one, or anything else to go your own way."
+        } else {
+            "Directed story off: free play."
+        };
+        match self
+            .state
+            .set("/world/settings/choices", serde_json::Value::Bool(on))
+        {
+            Ok(change) => {
+                self.log.record(player, typed, text, vec![change]);
+                Reply::Text(text.to_owned())
+            }
+            Err(e) => Reply::Text(format!("Could not change it: {e}")),
+        }
     }
 
     /// Logs a story turn (all its changes as one undo step).
