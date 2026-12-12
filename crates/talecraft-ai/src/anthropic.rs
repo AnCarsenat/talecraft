@@ -73,8 +73,8 @@ impl AnthropicClient {
             (None, Some(token)) => Credential::Token(token),
             (None, None) => {
                 return Err(format!(
-                    "profile `{}` needs Anthropic credentials: set {var} to an API key from the \
-                     Claude Console, or set ANTHROPIC_AUTH_TOKEN (for example from \
+                    "profile `{}` needs Anthropic credentials: run `talecraft key set {var}` or \
+                     set {var} to an API key from the Claude Console, or set ANTHROPIC_AUTH_TOKEN (for example from \
                      `ant auth print-credentials --access-token`). Credentials are read from \
                      the environment and never stored",
                     profile.name

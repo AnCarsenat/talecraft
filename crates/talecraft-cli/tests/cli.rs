@@ -426,3 +426,22 @@ fn check_reports_broken_scripts() {
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     assert!(stdout.contains("error: scripts/bad.lua:"), "{stdout}");
 }
+
+#[test]
+fn key_status_says_where_keys_come_from_without_showing_them() {
+    let out = talecraft()
+        .args(["key", "status"])
+        .env("OPENAI_API_KEY", "sk-secret-value")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("OPENAI_API_KEY") && stdout.contains("environment"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("sk-secret-value"),
+        "never print a key: {stdout}"
+    );
+}

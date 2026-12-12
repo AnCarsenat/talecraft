@@ -188,8 +188,8 @@ Talecraft works with whatever you have:
 | You have | Do this |
 |---|---|
 | A decent GPU, want free and offline | Install [Ollama](https://ollama.com), then `ollama pull qwen3:14b` (or any model that fits your hardware) |
-| A Claude account | `ant auth login`, then `export ANTHROPIC_AUTH_TOKEN=$(ant auth print-credentials --access-token)`; or an API key: `export ANTHROPIC_API_KEY=...` |
-| Another API key | `export OPENAI_API_KEY=...` or `OPENROUTER_API_KEY=...` |
+| A Claude account | `ant auth login`, then `export ANTHROPIC_AUTH_TOKEN=$(ant auth print-credentials --access-token)`; or an API key: `talecraft key set ANTHROPIC_API_KEY` |
+| Another API key | `talecraft key set OPENAI_API_KEY` (or `OPENROUTER_API_KEY`); stored encrypted in your system keyring |
 | Nothing yet | 🚧 Play the demo without AI: the parser and scripts still run |
 
 On first launch, `talecraft` looks for model servers on this computer (Ollama, LM Studio,
@@ -342,8 +342,11 @@ url = "http://127.0.0.1:8188"
 command = "dice-mcp"            # MCP servers: scenarios can ask, you approve
 ```
 
-Keys are read from environment variables only. They are never stored in the config,
-scenarios, saves or logs.
+Store a key once with `talecraft key set ANTHROPIC_API_KEY` (typed hidden). It goes
+into your system's encrypted keyring: Secret Service on Linux, Keychain on macOS,
+Credential Manager on Windows. `talecraft key status` shows where each key comes from,
+without printing it. An environment variable with the same name wins over the
+keyring. Keys are never stored in the config, scenarios, saves or logs.
 
 ## Status
 
