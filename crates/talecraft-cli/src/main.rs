@@ -18,6 +18,7 @@ use talecraft_core::save::{self, AUTOSAVE, SaveFile, SaveInfo, saves_root};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
+use talecraft_mcp::Hub;
 use talecraft_script::Scripts;
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
@@ -203,6 +204,29 @@ fn narrator_for(
     Ok(Narrator::new(provider, &scenario.title(), &scenario.docs))
 }
 
+/// Starts the MCP servers from the config and gives their tools to the narrator.
+/// Returns a note for the player when some could not start.
+fn attach_mcp(
+    prepared: &mut Prepared,
+    runtime: &tokio::runtime::Runtime,
+    options: &PlayOptions,
+) -> Option<String> {
+    let narrator = prepared.narrator.take()?;
+    let config = options
+        .config
+        .clone()
+        .or_else(Config::default_path)
+        .and_then(|path| Config::load(&path).ok())
+        .unwrap_or_default();
+    if config.mcp.is_empty() {
+        prepared.narrator = Some(narrator);
+        return None;
+    }
+    let (hub, errors) = runtime.block_on(Hub::connect(config.mcp.into_iter().collect()));
+    prepared.narrator = Some(narrator.with_mcp(hub));
+    (!errors.is_empty()).then(|| format!("(Some MCP servers are off: {})", errors.join("; ")))
+}
+
 /// Settings shared by every way of starting a game.
 #[derive(Debug, Clone)]
 struct PlayOptions {
@@ -304,8 +328,10 @@ fn play_in_tui(
     tui: &mut Tui,
     prepared: &mut Prepared,
     runtime: &tokio::runtime::Runtime,
-    show_tools: bool,
+    options: &PlayOptions,
 ) -> io::Result<GameExit> {
+    let show_tools = options.show_tools;
+    let mcp_note = attach_mcp(prepared, runtime, options);
     let label = match &prepared.narrator {
         Some(narrator) => narrator.label(),
         None => "no narrator: /commands only".to_owned(),
@@ -322,6 +348,9 @@ fn play_in_tui(
                 prepared.narrator_note
             ),
         );
+    }
+    if let Some(note) = mcp_note {
+        app.push(EntryKind::System, &note);
     }
     app.set_panels(prepared.game.panels(PLAYER));
     let mut session = Session {
@@ -406,7 +435,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let result = play_in_tui(&mut tui, &mut prepared, &runtime, options.show_tools);
+        let result = play_in_tui(&mut tui, &mut prepared, &runtime, &options);
         drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
@@ -428,7 +457,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
 
     if !plain && is_terminal() {
         let mut tui = Tui::start();
-        let result = play_in_tui(&mut tui, &mut prepared, &runtime, options.show_tools);
+        let result = play_in_tui(&mut tui, &mut prepared, &runtime, &options);
         drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
@@ -437,6 +466,9 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if let Some(note) = attach_mcp(&mut prepared, &runtime, &options) {
+        println!("{note}");
+    }
     match &prepared.narrator {
         Some(_) => println!("(narrator: {})", prepared.narrator_note),
         None => println!(
@@ -822,7 +854,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 continue;
             }
         };
-        match play_in_tui(&mut tui, &mut prepared, &runtime, options.show_tools) {
+        match play_in_tui(&mut tui, &mut prepared, &runtime, &options) {
             Ok(GameExit::Left) => continue,
             Ok(GameExit::Quit) => return ExitCode::SUCCESS,
             Err(e) => {

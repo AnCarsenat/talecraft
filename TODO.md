@@ -145,7 +145,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] test: knowledge isolation (a sub-agent sees only its doc, `sees`, memory and task)
 
 ## M9 — MCP
-- [ ] feat: MCP client (`rmcp`): stdio + HTTP servers from user config
+- [x] feat: MCP client (`rmcp`): stdio servers from user config, tools offered as `mcp_<server>_<tool>`
+- [ ] feat: MCP over HTTP
 - [ ] feat: scenario `[mcp] wants` matching + one-time per-scenario user approval
 - [ ] feat: MCP tools as `mcp.<server>.<tool>` under mode/agent allowlists; MCP resources readable as docs
 - [ ] feat: `talecraft mcp` server: play/author tools and resources, filtered by mode; author edits still diffs
