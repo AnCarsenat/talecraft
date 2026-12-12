@@ -97,8 +97,9 @@ impl Provider {
                 Some(key) if !key.trim().is_empty() => Some(key),
                 _ => {
                     return Err(format!(
-                        "profile `{}` needs an API key: set the environment variable {var} \
-                         (the key is read from the environment and never stored)",
+                        "profile `{}` needs an API key: run `talecraft key set {var}` (stored \
+                         encrypted in your system keyring) or set the environment variable {var} \
+                         (keys are never stored in files)",
                         profile.name
                     ));
                 }

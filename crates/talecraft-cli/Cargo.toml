@@ -20,6 +20,7 @@ talecraft-core.workspace = true
 talecraft-mcp.workspace = true
 talecraft-script.workspace = true
 talecraft-tui.workspace = true
+ratatui.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
