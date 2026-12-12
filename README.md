@@ -118,7 +118,7 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
 
 **Your hardware, your models**
 - **Local**: Ollama, llama.cpp, KoboldCpp, LM Studio. **API**: Anthropic, OpenAI,
-  OpenRouter, any OpenAI-compatible endpoint. Mix them, e.g. a local model for NPCs and
+  OpenRouter, Google Gemini, Groq, any OpenAI-compatible endpoint. Mix them, e.g. a local model for NPCs and
   an API model for the narrator.
 - **Images** when you have an image model (ComfyUI, Forge, APIs, MCP). Without one,
   everything still works in text.
@@ -331,8 +331,9 @@ provider = "ollama"             # also: lmstudio, llamacpp, koboldcpp (local pre
 model = "qwen3:14b"
 
 [text.cloud]
-provider = "openrouter"         # also: openai, or openai_compat with base_url = "..."
-model = "some/model"            # key from OPENROUTER_API_KEY (api_key_env to change it)
+provider = "openrouter"         # also: openai, gemini, groq, or openai_compat with base_url
+model = "some/model:free"       # `talecraft models openrouter --free` lists them
+                                # key from OPENROUTER_API_KEY (api_key_env to change it)
 
 [text.claude]
 provider = "anthropic"          # Anthropic's native Messages API

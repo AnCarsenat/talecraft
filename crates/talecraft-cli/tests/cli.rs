@@ -537,3 +537,21 @@ fn key_set_help_has_examples_and_fits_80_columns() {
         );
     }
 }
+
+#[test]
+fn models_needs_a_known_provider_and_says_where_to_get_a_key() {
+    let out = talecraft().args(["models", "nope"]).output().unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !out.status.success() && err.contains("unknown provider") && err.contains("openrouter"),
+        "{err}"
+    );
+
+    let out = talecraft().args(["models", "groq"]).output().unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("console.groq.com") && err.contains("talecraft key set GROQ_API_KEY"),
+        "{err}"
+    );
+}

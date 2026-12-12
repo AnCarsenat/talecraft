@@ -53,6 +53,95 @@ enum McpAction {
     },
 }
 
+/// Details for `talecraft models --help`.
+const MODELS_HELP: &str = "\
+Examples:
+  talecraft models anthropic
+  talecraft models openrouter --free
+
+Uses the provider's key (`talecraft key set ...`). To narrate with a model, run
+`talecraft setup`.";
+
+fn models(provider: Option<String>, free: bool) -> ExitCode {
+    let kind = match provider.as_deref() {
+        Some(name) => match Kind::parse(name) {
+            Some(kind) => kind,
+            None => {
+                let known: Vec<&str> = Kind::hosted().iter().map(|k| k.as_str()).collect();
+                eprintln!(
+                    "error: unknown provider `{name}` (try {}, ollama, lmstudio)",
+                    known.join(", ")
+                );
+                return ExitCode::FAILURE;
+            }
+        },
+        None => match Config::default_path()
+            .and_then(|p| Config::load(&p).ok())
+            .map(|c| c.with_key_fallback(has_key))
+            .and_then(|c| c.profile(None).ok())
+        {
+            Some(profile) => profile.spec.provider,
+            None => {
+                eprintln!("error: name a provider, e.g. `talecraft models openrouter`");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let Some(base) = kind.default_base_url() else {
+        eprintln!("error: {} has no preset URL", kind.label());
+        return ExitCode::FAILURE;
+    };
+    let key = kind
+        .default_key_env()
+        .and_then(talecraft_ai::keys::lookup)
+        .or_else(|| {
+            (kind == Kind::Anthropic)
+                .then(|| talecraft_ai::keys::lookup("ANTHROPIC_AUTH_TOKEN"))
+                .flatten()
+        });
+    if key.is_none()
+        && let Some(var) = kind.default_key_env()
+    {
+        eprintln!(
+            "error: no key for {}. Get one at {} and run `talecraft key set {var}`.",
+            kind.label(),
+            kind.key_url().unwrap_or("the provider's site")
+        );
+        return ExitCode::FAILURE;
+    }
+    let result = runtime().and_then(|rt| {
+        rt.block_on(talecraft_ai::models::list_models(
+            kind,
+            base,
+            key.as_deref(),
+        ))
+    });
+    match result {
+        Ok(list) => {
+            let shown: Vec<_> = list.into_iter().filter(|m| !free || m.free).collect();
+            if shown.is_empty() {
+                println!("No models{}.", if free { " that are free" } else { "" });
+            }
+            for model in &shown {
+                let mut notes = Vec::new();
+                if model.free {
+                    notes.push("free".to_owned());
+                }
+                if let Some(context) = model.context {
+                    notes.push(format!("{}k context", context / 1000));
+                }
+                let line = format!("{:<48} {}", model.id, notes.join(" · "));
+                println!("{}", line.trim_end());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Examples and details for `talecraft key set --help`.
 const KEY_SET_HELP: &str = "\
 Examples:
@@ -69,6 +158,8 @@ Names guessed from the key:
   sk-ant-api...   ANTHROPIC_API_KEY      (Claude Console API key)
   sk-ant-oat...   ANTHROPIC_AUTH_TOKEN   (Claude account login token)
   sk-or-...       OPENROUTER_API_KEY
+  AIza...         GEMINI_API_KEY
+  gsk_...         GROQ_API_KEY
   sk-...          OPENAI_API_KEY
 
 Keys go into your system keyring (Secret Service on Linux, Keychain on
@@ -133,6 +224,16 @@ enum Command {
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
+    /// List the models a provider offers (e.g. `talecraft models openrouter --free`).
+    #[command(after_help = MODELS_HELP)]
+    Models {
+        /// anthropic, openrouter, openai, gemini, groq, ollama, ... Left out: the
+        /// provider of your default narrator.
+        provider: Option<String>,
+        /// Only models that cost nothing (OpenRouter marks them).
+        #[arg(long)]
+        free: bool,
+    },
     /// Add, list or remove MCP servers whose tools the narrator may use.
     Mcp {
         #[command(subcommand)]
@@ -174,6 +275,7 @@ fn main() -> ExitCode {
         Some(Command::List) => list(),
         Some(Command::Key { action }) => key(action),
         Some(Command::Mcp { action }) => mcp(action),
+        Some(Command::Models { provider, free }) => models(provider, free),
         None => main_menu(PlayOptions {
             profile: None,
             config: None,
@@ -326,6 +428,10 @@ fn guess_key_name(key: &str) -> Option<&'static str> {
         Some("ANTHROPIC_API_KEY")
     } else if key.starts_with("sk-or-") {
         Some("OPENROUTER_API_KEY")
+    } else if key.starts_with("AIza") {
+        Some("GEMINI_API_KEY")
+    } else if key.starts_with("gsk_") {
+        Some("GROQ_API_KEY")
     } else if key.starts_with("sk-") {
         Some("OPENAI_API_KEY")
     } else {
@@ -418,9 +524,14 @@ fn key(action: KeyAction) -> ExitCode {
             let mut names = vec![
                 "ANTHROPIC_API_KEY".to_owned(),
                 "ANTHROPIC_AUTH_TOKEN".to_owned(),
-                "OPENAI_API_KEY".to_owned(),
-                "OPENROUTER_API_KEY".to_owned(),
             ];
+            for kind in Kind::hosted() {
+                if let Some(var) = kind.default_key_env()
+                    && !names.iter().any(|n| n == var)
+                {
+                    names.push(var.to_owned());
+                }
+            }
             if let Some(config) = Config::default_path().and_then(|p| Config::load(&p).ok()) {
                 for spec in config.text.values() {
                     if let Some(var) = &spec.api_key_env
@@ -953,6 +1064,8 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Koboldcpp => "KoboldCpp",
         Kind::Openai => "OpenAI",
         Kind::Openrouter => "OpenRouter",
+        Kind::Gemini => "Gemini",
+        Kind::Groq => "Groq",
         Kind::OpenaiCompat => "OpenAI-compatible",
         Kind::Anthropic => "Anthropic",
         Kind::Mock => "Stand-in",
@@ -1693,6 +1806,8 @@ mod key_tests {
             ("sk-ant-api03-xyz", "ANTHROPIC_API_KEY"),
             ("sk-ant-oat01-xyz", "ANTHROPIC_AUTH_TOKEN"),
             ("sk-or-v1-xyz", "OPENROUTER_API_KEY"),
+            ("AIzaSyXyz", "GEMINI_API_KEY"),
+            ("gsk_xyz", "GROQ_API_KEY"),
             ("sk-proj-xyz", "OPENAI_API_KEY"),
         ] {
             assert_eq!(

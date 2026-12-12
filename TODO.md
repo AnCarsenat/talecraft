@@ -54,7 +54,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 
 ## M3 — AI layer
 - [x] feat: provider layer over `reqwest`: chat with tools (streaming and capability probe later)
-- [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter)
+- [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter, Gemini, Groq)
+- [x] feat: `talecraft models <provider>` lists models live (OpenRouter free ones marked)
+- [ ] feat: `talecraft setup`: pick provider, key (hidden), model; writes the profile
+- [ ] feat: the same setup in the TUI Settings screen
 - [x] feat: provider: Anthropic (native Messages API: raw block replay, grouped tool results, effort, refusal fallbacks, caching, retries)
 - [x] feat: mock provider (scripted replies, records requests) for tests
 - [x] feat: config file + profiles + keys from env (never written to disk by us)
