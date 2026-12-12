@@ -46,8 +46,9 @@ main ──●────────────●─────────
    - Title is a conventional-commit line. Body: *what*, *why*, *how tested*, linked
      TODO item or issue, and screenshots or snapshots for UI changes.
 6. **CI** must pass (it runs the same gauntlet).
-7. **Review:** at least one approval. An AI agent never approves its own PR and
-   **never merges**. A human merges.
+7. **Review:** at least one approval. An AI agent never approves its own PR. It
+   **merges only when the repository owner explicitly asks it to** in the conversation,
+   and then only PRs whose CI passes. Otherwise, a human merges.
 8. **Squash-merge** and delete the branch.
 9. **Rebase, don't merge**, to update a branch: `git fetch && git rebase origin/main`.
 
@@ -155,5 +156,5 @@ docs/                   SPEC.md, adr/, NAMES.md
   including failures.
 - Stay inside the TODO item's scope. Note other issues you find in the PR description
   or as new TODO lines instead of fixing them on the side.
-- Do not merge, force-push to `main`, change branch protection, or edit CI to bypass a
-  stage.
+- Do not merge unless the repository owner explicitly asks you to (§2.7). Never
+  force-push to `main`, change branch protection, or edit CI to bypass a stage.
