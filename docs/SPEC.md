@@ -26,7 +26,10 @@ Companion documents:
 - A **scenario is a folder** containing any number of **markdown docs** (story, map,
   items, instructions for the AI...), **scripts** (commands, tools, **mixins** that
   change existing behaviour) and any **assets** (png, webp...).
-- **MCP server** support. **Multiple agent** support.
+- **MCP server** support. **Multiple agent** support, **like Claude Code**: one agent
+  that can run other agents. By default the main agent plays the NPCs itself. Other
+  agents run only when you explicitly specify them. The turn loop is spelled out step
+  by step.
 - **Playing with friends**, where either **everyone sees everyone's decisions and
   chat**, or **everyone has their own story**.
 - **Everything goes through the terminal**: you type. No prefix means *saying or
@@ -55,8 +58,8 @@ Companion documents:
    Godot are thin renderers of the same protocol, solo or with friends.
 7. **You own your setup.** Run fully offline with a local model, or use any API. Plug in
    any MCP server. No vendor lock-in, and no keys ever stored in scenarios.
-8. **AI is a cast, not a single voice.** A narrator, NPCs, a referee and an artist can
-   each be their own agent with their own model, memory and tools.
+8. **One agent, like Claude Code.** A single main agent runs the game with tools and
+   plays every NPC. It can run sub-agents, but only the ones you specify (§10).
 9. **Proven ideas over novelty.** When parser IF, AI story games, tabletop RPGs or VTTs
    have already solved a problem well, we reuse the solution (see `INSPIRATION.md`).
 
@@ -75,7 +78,7 @@ Companion documents:
 | **Command** | A player input handled deterministically by the engine (`take lamp`, `/save`). |
 | **Minigame** | A self-contained sub-loop with its own input and rendering. It returns a result. |
 | **Tool** | A function an agent may call. Validated, permissioned and logged. |
-| **Agent** | An AI role with its own provider, context, memory and tool allowlist (§10). |
+| **Agent** | The **main agent** runs the game (and plays NPCs). **Sub-agents** are extra agents that run only when specified (§10). |
 | **Context** | Everything sent to one agent on one call, built from named, editable layers (§14). |
 | **Branch** | One path through the story. Retry, alternatives and rewinds create branches (§9). |
 | **Mode** | A permission set that decides what players and agents may change (§17). |
@@ -248,7 +251,7 @@ Rules:
   `load: keys` without keys, or `load: when` without a condition, is an error. Keys or a
   condition next to a different explicit `load` produce a warning.
 - **Frontmatter is strict:** an unknown field is an error that names the file, line and
-  column, so typos never pass silently. The agent fields (`name`, `profile`, `speaks`,
+  column, so typos never pass silently. The agent fields (`name`, `description`, `profile`, `speaks`,
   `tools`, `sees`) are only allowed in agent docs.
 - **The title** is the doc's first `# heading`, or else its file name.
 - A doc with an error is reported, and the rest of the scenario still loads, so
@@ -513,49 +516,136 @@ The player is always in control of the AI's output:
 In multiplayer, only the host (or GM) can retry, edit or rewind in a shared view. In a
 private view, each player can retry their own last narration if the host allows it.
 
-## 10. Multiple agents
+## 10. Agents: one main agent, like Claude Code
 
-### 10.1 Roles
+### 10.1 The model
 
-| Agent | Default | Job |
+Talecraft works like Claude Code: **one main agent** runs the game. It reads your
+input, looks at the scenario and the state, uses tools, and writes the narration. It
+plays **every NPC itself** by default, the way a human game master voices all the
+characters. Like a GM, it knows everything, and it keeps secrets because its
+instructions say so.
+
+**Other agents (sub-agents) run only when you specify them.** Nothing is spawned on its
+own.
+
+In this spec, "the narrator" means the main agent.
+
+### 10.2 The turn loop, step by step
+
+When an input arrives, the core does exactly this, in this order:
+
+- **A. Parse the prefix** (§8). `#` is table chat: deliver it, and the turn ends. `/` goes
+  to B. Everything else goes to C.
+- **B. Run the command** deterministically, and record its state changes in the event
+  log. If the command doesn't ask for narration, the turn ends here. Otherwise the
+  command result becomes part of the input, and the turn continues at C.
+- **C. Build the main agent's context** from its layers (§14).
+- **D. Call the model** with that context and the tools allowed in the current mode
+  (§13).
+- **E. If the model calls tools,** handle each call in order:
+  1. check permission (mode, scenario locks, allowlist);
+  2. validate the arguments against the tool's schema;
+  3. run `before` mixins (they may block the call, with a reason);
+  4. run the tool, recording every state `Change` in the event log;
+  5. run `after` mixins;
+  6. give the result, or the error and its reason, back to the model.
+
+  Then go back to D, with the results added to the conversation.
+- **F. Stop** when the model replies with narration and no tool calls. If the turn
+  reaches its budget (by default 8 model calls, or the token limit), the core makes one
+  last call with no tools, asking for narration only.
+- **G. Finish:** store the say/do classification (§8.0), stream the narration to each
+  view (filtered by visibility), append the turn to the event log, and autosave.
+
+Variants of the same loop:
+- `?` questions use read-only tools and change nothing.
+- `@` directions in play mode use story tools only: steer, retcon narration, pacing.
+- `~` narration is stored as written, then the loop runs from C to continue it.
+
+Every step is visible in debug mode. Tool calls can also be shown in the transcript as
+compact lines (`⚙ inventory.add lamp`), the way Claude Code shows its tool use
+(`/tools on|off`; off by default in play).
+
+### 10.3 NPCs
+
+By default, every NPC is played by the main agent. Character docs (§5.1) go into its
+context like any other doc. Keyed docs (`load: keys`) come in when the NPC comes up.
+This is the cheapest and most coherent option, and it's how most scenes should work.
+
+### 10.4 Sub-agents: only when specified
+
+A sub-agent is a separate run with its own instructions, context, tools and,
+optionally, its own model. It does one task and returns the result to the main agent,
+which decides what to do with it, like Claude Code's subagents.
+
+Sub-agents exist only when one of these specifies them:
+
+| Who | How | Example |
 |---|---|---|
-| `narrator` | Always on | Leads each turn: describes, routes, calls tools, delegates |
-| `npc:<id>` | Opt-in per character | Speaks and decides as one character, with private memory |
-| `referee` | Opt-in | Checks flagged state changes against rules and docs |
-| `director` | Opt-in | Watches pacing and `beats`; sends private notes to the narrator |
-| `artist` | On if an image provider exists | Picks existing assets first, then writes image prompts |
-| `author` | Author mode only | Edits docs and scripts with you |
-| *(custom)* | Via `kind: agent` docs | Anything, e.g. inner voices (`speaks: aside`) |
+| The scenario | A `kind: agent` doc (§10.5), or `[agents] enable = [...]` for a built-in one | Vex runs as her own agent, so she truly doesn't know the vault code |
+| The host or player | Settings → Agents, or `/agents enable <name>` | Try a different model for one character |
+| The mode | Author mode adds the built-in `author` sub-agent | Scenario edits with diffs |
 
-### 10.2 Defining agents
+The main agent uses a sub-agent with the tool `agent.run(name, task)`. It cannot create
+new sub-agents itself, unless the scenario sets `[agents] allow_create = true`.
+
+Each sub-agent:
+- sees only its own agent doc (as instructions), the docs listed in its `sees`, its own
+  memory, and the task text the main agent sends;
+- can use only the tools in its `tools` list, and never more than the main agent may
+  use in the current mode;
+- returns its result to the main agent. It never writes to the transcript itself,
+  unless its doc says `speaks: direct`, in which case its line appears under its name;
+- counts against the turn budget.
+
+Specify a sub-agent when:
+- a character must not know what the GM knows (secrets, bluffing, deception games);
+- a character should use another model or a very different voice;
+- a side task is large (image prompts, writing a handout, reviewing a scenario edit).
+
+### 10.5 Defining a sub-agent
+
+An agent doc has the same shape as a Claude Code subagent file: markdown with
+frontmatter.
 
 ```markdown
 ---
 kind: agent
 name: vex
-profile: local-small
-speaks: dialogue           # dialogue | narration | aside | silent
-tools: [agent.say, memory.add, relationships.adjust]
+description: Plays Vex whenever she speaks or acts. Use it for every Vex line.
+profile: local-small       # optional provider profile (default: the main agent's)
+speaks: via_main           # via_main (default) | direct
+tools: [memory.add, relationships.adjust]
 sees: [characters/vex.md, story.md]
 ---
-You are Vex. Speak in short, clipped sentences. You never mention the vault code...
+You are Vex. Speak in short, clipped sentences. You don't know the vault code...
 ```
 
-### 10.3 Orchestration
+`description` tells the main agent **when** to use it, exactly as in Claude Code.
 
-- The **narrator** handles each turn and calls `agent.ask("npc:vex", ...)` or lets an NPC
-  speak directly with `agent.say`.
-- **Budget:** a maximum number of agent calls and tokens per turn.
-- **Mix models:** cheap local models for NPCs, a strong API model for the narrator.
-- **Isolation:** each agent sees only its layers and the docs addressed to it.
-- Every agent call is in the event log and visible in `debug` mode.
+**Built-in sub-agents** are available but off until specified:
+
+| Name | Job | Enabled by |
+|---|---|---|
+| `author` | Edits docs and scripts as diffs | Author mode |
+| `referee` | Checks flagged state changes against `rules` docs | `[agents] enable = ["referee"]` |
+| `director` | Watches pacing and `beats`; sends private notes to the main agent | `[agents] enable = ["director"]` |
+| `artist` | Turns scenes into image prompts; picks existing assets first | `[agents] enable = ["artist"]` (otherwise the main agent calls `image.generate` itself) |
+
+### 10.6 Budgets and logs
+
+- A per-turn budget covers model calls (default 8), sub-agent runs (default 3) and
+  tokens. The host can change it.
+- Every main and sub-agent call is logged with its context and result. `/debug agents`
+  shows them.
 
 ## 11. Story systems
 
 ### 11.1 Beats
 
 `kind: beats` docs list plot points the story *can* hit, with optional conditions. The
-director (or the narrator, if there is no director) nudges toward the next open beat
+the main agent (or the `director` sub-agent, if specified) nudges toward the next open beat
 without forcing it:
 
 ```markdown
@@ -676,7 +766,7 @@ Each mode and agent allows a subset. Every call is validated, logged and can be 
 | display | `scene.draw`, `scene.show_asset`, `panel.show`, `transcript.style` | Always allowed |
 | media | `image.generate`, `sound.play` | Only if a capable provider exists |
 | flow | `minigame.start`, `choice.offer`, `check.roll`, `game.end` | Allowed in play |
-| agents | `agent.ask`, `agent.say` | Delegation (§10) |
+| agents | `agent.run(name, task)` | Run a specified sub-agent (§10.4) |
 | players | `player.whisper`, `player.list`, `narrate.to(player, text)` | Multiplayer and private views |
 | mcp | `mcp.<server>.<tool>` | Approved servers only (§16) |
 | script | anything from `tc.tool` | Same rules |
@@ -686,8 +776,9 @@ retry.
 
 ## 14. Context, made explicit
 
-Each agent's context is built from **named layers**, in order. You can view and edit
-each one in context mode:
+The main agent's context is built from **named layers**, in order. You can view and
+edit each one in context mode. (A sub-agent's context is smaller: its agent doc, the
+docs in its `sees`, its memory, and the task; see §10.4.)
 
 1. `system`: engine rules and tool instructions (core-owned; read-only unless in debug)
 2. `instructions`: `kind: instructions` and `rules` docs for this agent, plus its agent doc
