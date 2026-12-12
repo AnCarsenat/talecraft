@@ -13,15 +13,23 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M1 — Core engine (no AI)
 - [ ] feat: state store (typed, serde) with snapshot + restore
 - [ ] feat: append-only event log + undo
-- [ ] feat: scenario pack loader (`scenario.toml`, `state.yaml`, `lore/`) with validation errors that point to file:line
+- [ ] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
+- [ ] feat: optional `scenario.toml` manifest with defaults; validation errors that point to file:line
+- [ ] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `when`, `for`, `priority`, `data`), kind guessing from path
+- [ ] feat: seed state from doc `data:` blocks (rooms, items, NPCs)
+- [ ] feat: doc index for on-demand docs (`doc.list`, `doc.read`, `doc.search`; BM25 first, embeddings later)
+- [ ] feat: asset registry (path, mime, hash, alt text from docs)
+- [ ] feat: `extends` (scenario inheritance, later wins)
 - [ ] feat: mechanic interface (state schema, commands, tools, hooks, panels, context snippet)
-- [ ] feat: built-in mechanics: `rooms`, `inventory`, `flags`
+- [ ] feat: built-in mechanics: `rooms`, `inventory`, `flags`, with scopes (`player`, `shared`, `world`)
 - [ ] feat: command parser with verbs, synonyms, objects (`take`, `get`, `drop`, `go`, `look`)
 - [ ] feat: meta commands: `/help`, `/save`, `/load`, `/undo`, `/mode`, `/context`
 - [ ] feat: seeded RNG + `dice` mechanic
 
 ## M2 — Protocol
 - [ ] feat: protocol message types in `talecraft-protocol` (serde) + generated `protocol/schema.json` (schemars)
+- [ ] feat: player ids, speaker and per-line visibility in messages from day one (multiplayer-ready even when solo)
+- [ ] feat: asset transfer (`asset.offer`, `asset.get`, hash cache)
 - [ ] feat: in-process transport (tokio channels)
 - [ ] feat: WebSocket transport (`talecraft serve`, tokio-tungstenite)
 - [ ] test: protocol conformance suite, reusable by any frontend
@@ -37,6 +45,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: context builder with named layers + per-layer token budgets
 - [ ] feat: rolling summary + `memory.add` journal
 - [ ] feat: input routing (meta, then command, then narrator)
+- [ ] feat: per-agent context (layers filtered by agent: docs `for`, visibility)
 
 ## M4 — TUI (ratatui)
 - [ ] feat: layout: transcript, panels, input, status bar
@@ -58,36 +67,65 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] chore: CI builds the GDExtension for Linux, Windows, macOS
 
 ## M6 — Authoring & modes
-- [ ] feat: `author` mode: scenario tools (`scenario.read`, `scenario.edit_file`, `scenario.add_mechanic`)
+- [ ] feat: `author` mode: scenario tools (`scenario.edit_doc`, `scenario.edit_script`, `scenario.add_asset`)
 - [ ] feat: diff proposal, accept, reject flow; edits saved as snapshots
 - [ ] feat: hot reload of scenario files
-- [ ] feat: `debug` mode: state inspector, event log viewer, raw prompt viewer
+- [ ] feat: `debug` mode: state inspector, event log viewer, raw prompt viewer per agent, `/debug mixins <target>`
 - [ ] feat: scenario mode locks (`[modes] allowed = [...]`)
 - [ ] feat: `talecraft new <name> --level N` scaffolder
 
-## M7 — Advanced mechanics & minigames
-- [ ] feat: YAML-declared custom mechanics
-- [ ] feat: Lua-scripted mechanics (`mlua`, sandboxed: no io/os, memory + instruction limits; API `ctx.state`, `ctx.emit`, `ctx.roll`)
+## M7 — Scripts, mixins & minigames
+- [ ] feat: Lua runtime (`mlua`): sandbox (no io/os/net, memory + instruction limits), error isolation
+- [ ] feat: script API: `tc.command`, `tc.tool`, `tc.mechanic`, `tc.minigame`, `tc.on(hook)`; `ctx.state`, `ctx.player`, `ctx.emit`, `ctx.roll`
+- [ ] feat: mixin registry: targets (`command:`, `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`), ops (`before`, `after`, `replace`, `append`, overrides), ordering + `priority`
+- [ ] feat: mixin-only scenarios as mods via `extends`
 - [ ] feat: built-ins: `stats`, `clock`, `journal`, `relationships`
 - [ ] feat: minigame runner (pause main loop, own input mode + canvas, return `{outcome, data}`)
-- [ ] feat: example minigames: lockpick (keys), riddle (text), dice duel (choice)
+- [ ] feat: example minigames in Lua: lockpick (keys), riddle (text), dice duel (choice)
 - [ ] feat: world tools: `room.create`, `npc.create`, `item.create` (author mode, or `allow_improvise`)
 
-## M8 — Media
+## M8 — Multiple agents
+- [ ] feat: agent model (profile, layers, memory, tool allowlist); `kind: agent` docs + `[agents]` overrides
+- [ ] feat: orchestrator: narrator leads; `agent.ask`, `agent.say`; per-turn call + token budget
+- [ ] feat: NPC agents with private memory and knowledge filtering
+- [ ] feat: `referee` (validates flagged state changes) and `director` (periodic private notes)
+- [ ] feat: `artist` agent (prefers existing assets, then `image.generate`)
+- [ ] test: knowledge isolation (an NPC agent cannot see docs/memory not addressed to it)
+
+## M9 — MCP
+- [ ] feat: MCP client (`rmcp`): stdio + HTTP servers from user config
+- [ ] feat: scenario `[mcp] wants` matching + one-time per-scenario user approval
+- [ ] feat: MCP tools as `mcp.<server>.<tool>` under mode/agent allowlists; MCP resources readable as docs
+- [ ] feat: `talecraft mcp` server: play/author tools and resources, filtered by mode; author edits still diffs
+- [ ] test: mock MCP server in tests
+
+## M10 — Playing with friends
+- [ ] feat: session model: players, roles (`host`, `player`, `spectator`, `gm`), characters, seats + reconnect
+- [ ] feat: `talecraft host` / `talecraft join` (WebSocket + TLS, short-lived join codes)
+- [ ] feat: per-player render state and visibility filtering (whispers, perception, `ai` docs never sent)
+- [ ] feat: turn styles: `free` (batching window), `round` (with timer), `gm` (human approves narration)
+- [ ] feat: `/ooc`, `/w`, `/who`; party panel
+- [ ] feat: host controls: mode changes, kick, per-session token/cost budget, rate limits
+- [ ] feat: TUI + Godot lobby screens (host, join, pick character)
+- [ ] test: leak tests (keys, hidden docs, whispers never reach other clients)
+
+## M11 — Media
 - [ ] feat: image provider interface + capability gating of `image.generate`
-- [ ] feat: providers: ComfyUI, AUTOMATIC1111/Forge, OpenAI images
-- [ ] feat: image cache in the save folder, with prompts stored for reproducibility
+- [ ] feat: providers: ComfyUI, AUTOMATIC1111/Forge, OpenAI images, any image MCP server
+- [ ] feat: generated images saved as session assets, with prompts stored for reproducibility
 - [ ] feat: optional community Perchance adapter (off by default, ToS-respecting)
 - [ ] feat: `sound.play` (Godot first, terminal bell / no-op in TUI)
 
-## M9 — Example scenarios (one per level)
-- [ ] feat: `00-hello-cave` (lore only)
-- [ ] feat: `01-lamp-and-key` (rooms + inventory)
-- [ ] feat: `02-locked-tower` (custom commands, win flag)
-- [ ] feat: `03-night-heist` (stats, lockpick minigame, images)
+## M12 — Example scenarios (one per level)
+- [ ] feat: `00-hello-cave` (one `story.md`)
+- [ ] feat: `01-lamp-and-key` (docs + `data:` frontmatter, dark-room mixin)
+- [ ] feat: `02-locked-tower` (script commands, win flag)
+- [ ] feat: `03-night-heist` (stealth mechanic, lockpick minigame, NPC agents, images)
+- [ ] feat: `04-shared-campaign` (`extends` a base world, MCP dice, 2–4 players, round turns)
 - [ ] test: replay test for each example with the mock provider
 
 ## Later / ideas
 - [ ] Scenario sharing format (zip + manifest + signature)
 - [ ] Voice narration via TTS providers
-- [ ] Multiplayer (shared core, many frontends)
+- [ ] Relay/matchmaking service for internet play without port forwarding
+- [ ] "Living world" ticks: NPC agents acting between player inputs
