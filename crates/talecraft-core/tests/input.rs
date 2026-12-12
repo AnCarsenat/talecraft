@@ -187,3 +187,29 @@ fn the_input_line_hint_follows_the_prefix() {
     assert_eq!(hint("# brb"), "table chat");
     assert_eq!(hint("\\/shrug"), "say/do (escaped)");
 }
+
+#[test]
+fn bang_is_a_developer_command() {
+    assert_eq!(
+        parse("!usage"),
+        Input::Dev {
+            name: "usage".into(),
+            args: String::new()
+        }
+    );
+    assert_eq!(
+        parse("!Open saves"),
+        Input::Dev {
+            name: "open".into(),
+            args: "saves".into()
+        }
+    );
+    assert_eq!(
+        parse("!"),
+        Input::Dev {
+            name: String::new(),
+            args: String::new()
+        }
+    );
+    assert_eq!(talecraft_core::input::hint("!lo"), "developer command");
+}

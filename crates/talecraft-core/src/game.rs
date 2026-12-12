@@ -32,6 +32,13 @@ pub enum Reply {
     Load(Option<String>),
     /// `/context`: the frontend shows what the narrator receives (SPEC §14).
     Context,
+    /// `!name args`: a developer command for the frontend (usage, logs, folders).
+    Dev {
+        /// The command, lowercased.
+        name: String,
+        /// Its arguments.
+        args: String,
+    },
     /// `/model [profile | provider model]`: the frontend lists the narrator profiles, or
     /// switches the narrator, keeping the story so far.
     Model(Option<String>),
@@ -47,6 +54,38 @@ pub struct Completion {
     /// A short description, e.g. `Pick something up.` or `here`.
     pub detail: String,
 }
+
+/// Developer commands (`!`): (completion, usage, help). `state` and `history` are
+/// answered by the core; the frontend answers the rest.
+pub const DEV_COMMANDS: [(&str, &str, &str); 7] = [
+    ("!usage", "!usage", "Tokens used this session, per model."),
+    (
+        "!logs ",
+        "!logs [n]",
+        "The narrator's last turns: tools, tokens, time, errors.",
+    ),
+    (
+        "!open ",
+        "!open [scenario|saves|config|data]",
+        "Open a folder (default: the scenario).",
+    ),
+    (
+        "!paths",
+        "!paths",
+        "Where the scenario, saves, config and data live.",
+    ),
+    (
+        "!state ",
+        "!state [pointer]",
+        "The raw game state, or the part at a JSON Pointer.",
+    ),
+    (
+        "!history",
+        "!history",
+        "The event log of this branch, oldest first.",
+    ),
+    ("!help", "!help", "This list."),
+];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
 const GAME_COMPLETIONS: [(&str, &str, &str); 14] = [
@@ -252,6 +291,7 @@ impl Game {
         match input {
             Input::Empty => Reply::Empty,
             Input::TableChat { text } => Reply::Chat(text),
+            Input::Dev { name, args } => self.dev(&name, &args),
             Input::Command { name, args } => self.command(player, line.trim(), &name, &args),
             other => Reply::NeedsAgent(other),
         }
@@ -495,6 +535,17 @@ impl Game {
                 None => self.complete_command(&rest.to_lowercase()),
                 Some((command, partial)) => self.complete_argument(player, command, partial),
             }
+        } else if text.starts_with('!') && !text.contains(' ') {
+            let typed = text.to_lowercase();
+            DEV_COMMANDS
+                .iter()
+                .filter(|(name, _, _)| name.trim_end().starts_with(typed.as_str()))
+                .map(|(name, usage, help)| Completion {
+                    text: (*name).to_owned(),
+                    label: (*usage).to_owned(),
+                    detail: (*help).to_owned(),
+                })
+                .collect()
         } else if text.starts_with('@') && !text.contains(' ') {
             vec![Completion {
                 text: "@ ".to_owned(),
@@ -769,6 +820,52 @@ impl Game {
         chance: u32,
     ) -> Result<(crate::dice::Check, crate::state::Change), String> {
         crate::dice::check(&mut self.state, chance)
+    }
+
+    /// `!state` and `!history` here; other developer commands go to the frontend.
+    fn dev(&self, name: &str, args: &str) -> Reply {
+        match name {
+            "state" => {
+                let pointer = args.trim();
+                let whole = self.state.to_json();
+                let value = if pointer.is_empty() {
+                    Some(&whole)
+                } else {
+                    self.state.get(pointer)
+                };
+                Reply::Text(match value {
+                    Some(value) => serde_json::to_string_pretty(value)
+                        .unwrap_or_else(|e| format!("(could not show it: {e})")),
+                    None => format!("Nothing at {pointer}."),
+                })
+            }
+            "history" => {
+                let turns = self.log.current_branch();
+                if turns.is_empty() {
+                    return Reply::Text("No turns yet.".to_owned());
+                }
+                Reply::Text(
+                    turns
+                        .iter()
+                        .map(|t| {
+                            format!(
+                                "#{} {}: {} ({} change{})",
+                                t.id,
+                                t.player,
+                                t.input,
+                                t.changes.len(),
+                                if t.changes.len() == 1 { "" } else { "s" }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            }
+            _ => Reply::Dev {
+                name: name.to_owned(),
+                args: args.to_owned(),
+            },
+        }
     }
 
     /// Whether the story is directed: the narrator offers numbered choices every turn

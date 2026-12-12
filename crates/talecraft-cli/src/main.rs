@@ -865,6 +865,7 @@ fn play_in_tui(
         switched_to: None,
         start_profile: options.profile.clone(),
         choices: Vec::new(),
+        dev: DevLog::default(),
     };
     tui.game(&mut app, &mut session)
 }
@@ -996,6 +997,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         switched_to: None,
         start_profile: options.profile.clone(),
         choices: Vec::new(),
+        dev: DevLog::default(),
     };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -1457,9 +1459,119 @@ struct Session<'a> {
     start_profile: Option<String>,
     /// The narrator's numbered choices for the next move; a typed number picks one.
     choices: Vec<String>,
+    /// Developer info for `!usage` and `!logs`.
+    dev: DevLog,
+}
+
+/// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
+#[derive(Debug, Default)]
+struct DevLog {
+    /// Model label to (turns, input tokens, output tokens).
+    usage: std::collections::BTreeMap<String, (u32, u64, u64)>,
+    /// The last narrator turns, newest last.
+    turns: std::collections::VecDeque<String>,
+}
+
+impl DevLog {
+    const KEEP: usize = 200;
+
+    fn record(&mut self, line: String) {
+        if self.turns.len() == Self::KEEP {
+            self.turns.pop_front();
+        }
+        self.turns.push_back(line);
+    }
 }
 
 impl Session<'_> {
+    /// The folders `!open` and `!paths` know, by name.
+    fn folders(&self) -> Vec<(&'static str, Option<PathBuf>)> {
+        let config = self.config.clone().or_else(Config::default_path);
+        vec![
+            ("scenario", self.saves.map(|s| s.path.clone())),
+            ("saves", self.saves.map(|s| s.dir.clone())),
+            (
+                "config",
+                config.and_then(|p| p.parent().map(Path::to_path_buf)),
+            ),
+            ("data", data_dir()),
+        ]
+    }
+
+    /// `!` commands the frontend answers (the core answers `!state` and `!history`).
+    fn dev_command(&mut self, name: &str, args: &str) -> String {
+        match name {
+            "" | "help" => talecraft_core::game::DEV_COMMANDS
+                .iter()
+                .map(|(_, usage, help)| format!("{usage:<38} {help}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            "usage" => {
+                if self.dev.usage.is_empty() {
+                    return "No narrator turns yet this session.".to_owned();
+                }
+                let mut lines = vec!["Tokens this session (reported by the provider):".to_owned()];
+                let (mut turns, mut input, mut output) = (0, 0, 0);
+                for (label, (t, i, o)) in &self.dev.usage {
+                    lines.push(format!("  {label}: {t} turns, {i} in, {o} out"));
+                    turns += t;
+                    input += i;
+                    output += o;
+                }
+                if self.dev.usage.len() > 1 {
+                    lines.push(format!("  total: {turns} turns, {input} in, {output} out"));
+                }
+                lines.join("\n")
+            }
+            "logs" | "log" => {
+                let n = args.trim().parse().unwrap_or(10).max(1);
+                if self.dev.turns.is_empty() {
+                    return "No narrator turns yet this session.".to_owned();
+                }
+                let skip = self.dev.turns.len().saturating_sub(n);
+                self.dev
+                    .turns
+                    .iter()
+                    .skip(skip)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            "paths" => self
+                .folders()
+                .into_iter()
+                .map(|(name, path)| {
+                    format!(
+                        "{name:<9} {}",
+                        path.map_or("(none)".to_owned(), |p| p.display().to_string())
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            "open" => {
+                let which = if args.trim().is_empty() {
+                    "scenario"
+                } else {
+                    args.trim()
+                };
+                let Some((_, path)) = self.folders().into_iter().find(|(n, _)| *n == which) else {
+                    return format!("No folder `{which}`: try scenario, saves, config or data.");
+                };
+                let Some(path) = path else {
+                    return format!("This game has no {which} folder.");
+                };
+                if let Err(e) = fs::create_dir_all(&path) {
+                    return format!("{}: {e}", path.display());
+                }
+                match open_folder(&path) {
+                    Ok(program) => format!("Opening {} (with {program}).", path.display()),
+                    Err(e) => format!("Could not open {}: {e}", path.display()),
+                }
+            }
+            other => format!("Unknown developer command `!{other}`. Type !help for the list."),
+        }
+    }
+
     /// `/model`: lists the profiles (`*` marks the one in use), or switches to a
     /// profile, or to `<provider> <model>` without one.
     fn switch_model(&mut self, choice: Option<String>) -> String {
@@ -1638,6 +1750,7 @@ impl Session<'_> {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => vec![(EntryKind::System, self.load(name))],
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
+            Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
             Reply::Context => vec![(
                 EntryKind::System,
                 match self.narrator.as_deref() {
@@ -1654,48 +1767,104 @@ impl Session<'_> {
                     EntryKind::System,
                     "(No narrator configured: only /commands work. /help lists them.)".to_owned(),
                 )],
-                Some(narrator) => match self
-                    .runtime
-                    .block_on(narrator.turn(self.game, PLAYER, &input))
-                {
-                    Ok(turn) => {
-                        let mut entries = Vec::new();
-                        if self.show_tools {
+                Some(narrator) => {
+                    match logged_turn(narrator, self.game, self.runtime, &mut self.dev, &input) {
+                        Ok(turn) => {
+                            let mut entries = Vec::new();
+                            if self.show_tools {
+                                entries.extend(
+                                    turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)),
+                                );
+                            }
+                            for line in turn.checks {
+                                entries.push((EntryKind::System, line));
+                            }
+                            for (name, text) in turn.voices {
+                                let mut chars = name.chars();
+                                let name: String = chars
+                                    .next()
+                                    .map(|c| c.to_uppercase().chain(chars).collect())
+                                    .unwrap_or_default();
+                                entries.push((EntryKind::Narration, format!("{name}: {text}")));
+                            }
+                            entries.push((EntryKind::Narration, turn.narration));
+                            if !turn.choices.is_empty() {
+                                let list: Vec<String> = turn
+                                    .choices
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, c)| format!("  {}. {c}", i + 1))
+                                    .collect();
+                                entries.push((
+                                    EntryKind::System,
+                                    format!(
+                                        "{}\n(type a number, or anything else)",
+                                        list.join("\n")
+                                    ),
+                                ));
+                                self.choices = turn.choices;
+                            }
                             entries
-                                .extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
                         }
-                        for line in turn.checks {
-                            entries.push((EntryKind::System, line));
-                        }
-                        for (name, text) in turn.voices {
-                            let mut chars = name.chars();
-                            let name: String = chars
-                                .next()
-                                .map(|c| c.to_uppercase().chain(chars).collect())
-                                .unwrap_or_default();
-                            entries.push((EntryKind::Narration, format!("{name}: {text}")));
-                        }
-                        entries.push((EntryKind::Narration, turn.narration));
-                        if !turn.choices.is_empty() {
-                            let list: Vec<String> = turn
-                                .choices
-                                .iter()
-                                .enumerate()
-                                .map(|(i, c)| format!("  {}. {c}", i + 1))
-                                .collect();
-                            entries.push((
-                                EntryKind::System,
-                                format!("{}\n(type a number, or anything else)", list.join("\n")),
-                            ));
-                            self.choices = turn.choices;
-                        }
-                        entries
+                        Err(e) => vec![(EntryKind::System, format!("(narrator error: {e})"))],
                     }
-                    Err(e) => vec![(EntryKind::System, format!("(narrator error: {e})"))],
-                },
+                }
             },
         })
     }
+}
+
+/// One narrator turn, recorded for `!usage` and `!logs` (time, tokens, tools, errors).
+fn logged_turn(
+    narrator: &mut Narrator,
+    game: &mut Game,
+    runtime: &tokio::runtime::Runtime,
+    dev: &mut DevLog,
+    input: &talecraft_core::input::Input,
+) -> Result<talecraft_ai::agent::TurnResult, talecraft_ai::provider::ProviderError> {
+    let started = std::time::Instant::now();
+    let label = narrator.label();
+    let result = runtime.block_on(narrator.turn(game, PLAYER, input));
+    let seconds = started.elapsed().as_secs_f32();
+    match &result {
+        Ok(turn) => {
+            let entry = dev.usage.entry(label.clone()).or_default();
+            entry.0 += 1;
+            entry.1 += turn.usage.input;
+            entry.2 += turn.usage.output;
+            let mut line = format!(
+                "{label} · {seconds:.1} s · {} in / {} out tokens · {:?}",
+                turn.usage.input, turn.usage.output, turn.kind
+            );
+            for tool in &turn.tool_lines {
+                line.push_str(&format!("\n    {tool}"));
+            }
+            dev.record(line);
+        }
+        Err(e) => dev.record(format!("{label} · {seconds:.1} s · error: {e}")),
+    }
+    result
+}
+
+/// Opens a folder in the system's file manager (`TALECRAFT_OPEN` overrides the
+/// program). Returns the program used.
+fn open_folder(path: &Path) -> io::Result<String> {
+    let program = std::env::var("TALECRAFT_OPEN").unwrap_or_else(|_| {
+        if cfg!(target_os = "macos") {
+            "open".to_owned()
+        } else if cfg!(windows) {
+            "explorer".to_owned()
+        } else {
+            "xdg-open".to_owned()
+        }
+    });
+    std::process::Command::new(&program)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    Ok(program)
 }
 
 /// The choice a typed number picks (`2` is the second), if it is one.

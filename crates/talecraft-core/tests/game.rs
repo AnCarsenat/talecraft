@@ -374,3 +374,29 @@ fn choices_mode_is_a_saved_undoable_setting() {
     assert!(!g.directed(), "undo turns it back off");
     assert!(matches!(g.submit("ana", "/choices maybe"), Reply::Text(t) if t.contains("Usage")));
 }
+
+#[test]
+fn developer_commands_show_state_and_history_and_pass_the_rest_on() {
+    let mut g = game();
+    match g.submit("ana", "!state /players/ana") {
+        Reply::Text(t) => assert!(t.contains("\"location\""), "{t}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        matches!(g.submit("ana", "!state /nope"), Reply::Text(t) if t.contains("Nothing at /nope"))
+    );
+    g.submit("ana", "/roll 1d6");
+    assert!(matches!(g.submit("ana", "!history"), Reply::Text(t) if t.contains("/roll 1d6")));
+    assert_eq!(
+        g.submit("ana", "!usage"),
+        Reply::Dev {
+            name: "usage".into(),
+            args: String::new()
+        }
+    );
+    let names: Vec<String> = g.complete("ana", "!").into_iter().map(|c| c.text).collect();
+    assert!(
+        names.contains(&"!usage".to_owned()) && names.contains(&"!state ".to_owned()),
+        "{names:?}"
+    );
+}
