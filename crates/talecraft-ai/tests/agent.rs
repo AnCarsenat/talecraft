@@ -775,3 +775,129 @@ async fn mcp_tools_are_offered_and_called() {
         .clone();
     assert_eq!(result, "rolled 4");
 }
+
+#[tokio::test]
+async fn the_director_can_change_anything_and_undo_takes_it_back() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call(
+            "c1",
+            "edit_state",
+            json!({ "ops": [
+                { "op": "set", "path": "/world/items/gun", "value": { "name": "revolver" } },
+                { "op": "append", "path": "/players/ana/inventory", "value": "gun" },
+            ]}),
+        ),
+        ChatResponse::text(
+            "A note first: this breaks the cave's quiet tone. A revolver is in your hand.",
+        ),
+        ChatResponse::text("You keep walking."),
+    ]);
+    let direct = Input::Direct {
+        agent: None,
+        text: "give me a gun".into(),
+    };
+    let turn = narrator.turn(&mut game, "ana", &direct).await.unwrap();
+    assert!(turn.narration.contains("revolver"));
+
+    let first = &mock.requests()[0];
+    assert!(
+        first.tools.iter().any(|t| t.name == "edit_state"),
+        "offered to the director"
+    );
+    let prompt = &first.messages.last().unwrap().content;
+    assert!(
+        prompt.contains("director") && prompt.contains("final"),
+        "{prompt}"
+    );
+    let inventory = game.state().get("/players/ana/inventory").unwrap().clone();
+    assert!(
+        inventory.as_array().unwrap().iter().any(|i| i == "gun"),
+        "{inventory}"
+    );
+    assert_eq!(
+        game.state().get("/world/items/gun/name").unwrap(),
+        "revolver"
+    );
+
+    // A story turn doesn't get the director's tool.
+    narrator
+        .turn(&mut game, "ana", &story("walk on"))
+        .await
+        .unwrap();
+    assert!(
+        !mock.requests()[2]
+            .tools
+            .iter()
+            .any(|t| t.name == "edit_state")
+    );
+
+    // Undo the story turn, then the director's turn: the gun is gone.
+    game.submit("ana", "/undo");
+    game.submit("ana", "/undo");
+    assert!(game.state().get("/world/items/gun").is_none());
+}
+
+#[tokio::test]
+async fn the_director_cannot_touch_paths_outside_the_world() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call(
+            "c1",
+            "edit_state",
+            json!({ "ops": [{ "op": "set", "path": "/meta/x", "value": 1 }] }),
+        ),
+        ChatResponse::text("Done."),
+    ]);
+    let direct = Input::Direct {
+        agent: None,
+        text: "hack".into(),
+    };
+    narrator.turn(&mut game, "ana", &direct).await.unwrap();
+    let result = mock.requests()[1]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Tool)
+        .unwrap()
+        .content
+        .clone();
+    assert!(
+        result.contains("/world") && result.starts_with("error"),
+        "{result}"
+    );
+    assert!(game.state().get("/meta/x").is_none());
+}
+
+#[tokio::test]
+async fn the_director_cannot_replace_a_whole_collection() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::tool_call(
+            "c1",
+            "edit_state",
+            json!({ "ops": [{ "op": "set", "path": "/world/items", "value": { "gun": { "name": "revolver" } } }] }),
+        ),
+        ChatResponse::text("Done."),
+    ]);
+    let items_before = game.state().get("/world/items").cloned();
+    let direct = Input::Direct {
+        agent: None,
+        text: "give me a gun".into(),
+    };
+    narrator.turn(&mut game, "ana", &direct).await.unwrap();
+    let result = mock.requests()[1]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Tool)
+        .unwrap()
+        .content
+        .clone();
+    assert!(
+        result.starts_with("error") && result.contains("/world/items/<id>"),
+        "{result}"
+    );
+    assert_eq!(
+        game.state().get("/world/items").cloned(),
+        items_before,
+        "nothing replaced"
+    );
+}

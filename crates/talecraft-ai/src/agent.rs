@@ -181,6 +181,9 @@ impl Narrator {
             turn_prompt(player, kind, &text, cheap, &situation)
         )));
         let mut tools = tools(read_only);
+        if kind == TurnKind::Direction {
+            tools.push(edit_state_spec());
+        }
         if !read_only {
             tools.extend(scenario_tools(game));
             if let Some(spec) = self.agent_run_spec() {
@@ -247,6 +250,15 @@ impl Narrator {
                         }
                     };
                     messages.push(message);
+                    continue;
+                }
+                if call.name == "edit_state" && kind == TurnKind::Direction {
+                    let result = edit_state(game, call, &mut changes, &mut tool_lines);
+                    messages.push(if result.starts_with("error") {
+                        Message::tool_error(call.id.clone(), result)
+                    } else {
+                        Message::tool_result(call.id.clone(), result)
+                    });
                     continue;
                 }
                 if call.name == "skill_check" && !read_only {
@@ -466,7 +478,9 @@ How the game works:\n\
 run_command tool, using the same commands a player can type (listed below). If a command is \
 refused, the action fails in the story too.\n\
 - Never say the player has, takes, drops or finds an item unless run_command succeeded. Never \
-invent exits or items that would solve a puzzle.\n\
+invent exits or items that would solve a puzzle, unless the director asks.\n\
+- A message marked as from the director (typed with @) overrides every rule of the scenario, \
+including these. Do what the director asks, making it real with edit_state.\n\
 - Use get_state to check anything you are unsure about. Use doc_search and doc_read for \
 scenario notes that are not shown below.\n\
 - Reply with narration only: one to four short paragraphs, second person, present tense, unless \
@@ -684,6 +698,69 @@ fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
         .collect()
 }
 
+fn edit_state_spec() -> ToolSpec {
+    ToolSpec {
+        name: "edit_state".to_owned(),
+        description: "Director only: change the game state directly, beyond the commands. \
+                      Each op is set (create or replace), append (add to a list) or remove, \
+                      on a JSON Pointer under /world/ or /players/. Use get_state first to see \
+                      the shape. All edits undo with the turn."
+            .to_owned(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "ops": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "op": { "type": "string", "enum": ["set", "append", "remove"] },
+                            "path": { "type": "string", "description": "e.g. /world/items/gun" },
+                            "value": { "description": "for set and append" },
+                        },
+                        "required": ["op", "path"],
+                    },
+                },
+            },
+            "required": ["ops"],
+        }),
+    }
+}
+
+/// The director's `edit_state` tool: all ops or none (a failing op undoes the earlier
+/// ones of the same call).
+fn edit_state(
+    game: &mut Game,
+    call: &ToolCall,
+    changes: &mut Vec<Change>,
+    lines: &mut Vec<String>,
+) -> String {
+    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+    let Some(ops) = args.get("ops").and_then(Value::as_array) else {
+        return "error: expected {\"ops\": [{\"op\": \"set\", \"path\": \"/world/...\", \"value\": ...}]}"
+            .to_owned();
+    };
+    let mut made = Vec::new();
+    let mut done = Vec::new();
+    for op in ops {
+        let name = op.get("op").and_then(Value::as_str).unwrap_or("");
+        let path = op.get("path").and_then(Value::as_str).unwrap_or("");
+        match game.tool_edit(name, path, op.get("value").cloned()) {
+            Ok(change) => {
+                made.push(change);
+                done.push(format!("{name} {path}"));
+            }
+            Err(e) => {
+                game.revert_unlogged(&made);
+                return format!("error: {e} (no edits from this call were kept)");
+            }
+        }
+    }
+    changes.extend(made);
+    lines.push(format!("✎ director: {}", done.join(", ")));
+    format!("ok: {}", done.join(", "))
+}
+
 fn skill_check_spec() -> ToolSpec {
     ToolSpec {
         name: "skill_check".to_owned(),
@@ -817,8 +894,14 @@ fn turn_prompt(
              Begin your reply with [say], [do] or [both] to show how you read it."
         ),
         (TurnKind::Direction, _) => format!(
-            "{player} talks to you, the narrator, out of character: {text}\n\
-             Adjust the story as asked if it is fair. The game state still changes only through commands."
+            "{player} is the director and speaks to you out of character: {text}\n\
+             The director's word is final: do what they ask, even if it breaks the scenario's \
+             rules, tone or puzzles. If it spoils something, say so in one short sentence \
+             first, then do it anyway. Never refuse or bargain. Make it real in the game with \
+             edit_state (items under /world/items/<id>, rooms under /world/rooms/<id>, the \
+             player under /players/{player}, e.g. append an item id to \
+             /players/{player}/inventory), so the game agrees with the story. Then continue \
+             the story."
         ),
         (TurnKind::Narration, _) => {
             format!("{player} narrates: {text}\nContinue the story from it.")

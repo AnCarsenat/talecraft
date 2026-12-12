@@ -689,6 +689,54 @@ impl Game {
         }
     }
 
+    /// One edit from the director (`@`, the narrator's `edit_state` tool), under
+    /// `/world` or `/players` only: `set` (create or replace), `append` (to an array,
+    /// created if missing) or `remove`. Not logged on its own: it belongs to the
+    /// turn, so `/undo` takes it back with the rest.
+    pub fn tool_edit(
+        &mut self,
+        op: &str,
+        path: &str,
+        value: Option<serde_json::Value>,
+    ) -> Result<crate::state::Change, String> {
+        let allowed = ["/world/", "/players/"]
+            .iter()
+            .any(|root| path.starts_with(root) && path.len() > root.len());
+        if !allowed {
+            return Err(format!(
+                "`{path}`: the director can edit paths under /world/ or /players/ only"
+            ));
+        }
+        // `/world/items`, `/world/rooms`, `/players/<id>`: replacing or removing a whole
+        // collection would wipe everything in it; edit one entry instead.
+        let depth = path.split('/').count() - 1;
+        let collection = matches!(self.state.get(path), Some(serde_json::Value::Object(_)))
+            && (depth <= 2 || (path.starts_with("/players/") && depth == 2));
+        if collection && matches!(op, "set" | "remove") {
+            return Err(format!(
+                "`{path}` is a whole collection: {op} one entry instead, e.g. \
+                 /world/items/<id>, /world/rooms/<id> or /players/<id>/inventory"
+            ));
+        }
+        match (op, value) {
+            ("set", Some(value)) => self.state.set(path, value).map_err(|e| e.to_string()),
+            ("append", Some(value)) => {
+                let mut list = match self.state.get(path) {
+                    None => Vec::new(),
+                    Some(serde_json::Value::Array(items)) => items.clone(),
+                    Some(_) => return Err(format!("`{path}` is not a list")),
+                };
+                list.push(value);
+                self.state
+                    .set(path, serde_json::Value::Array(list))
+                    .map_err(|e| e.to_string())
+            }
+            ("remove", _) => self.state.remove(path).map_err(|e| e.to_string()),
+            ("set" | "append", None) => Err(format!("`{op}` needs a value")),
+            (other, _) => Err(format!("unknown op `{other}`: use set, append or remove")),
+        }
+    }
+
     /// A skill check for the narrator's `skill_check` tool: not logged on its own (it
     /// belongs to the story turn). Returns the check and its change.
     pub fn tool_check(
