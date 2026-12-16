@@ -21,6 +21,7 @@ use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile, SaveInfo, saves_r
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
+use talecraft_core::world::start_player;
 use talecraft_mcp::Hub;
 use talecraft_script::{LuaHost, Scripts};
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
@@ -2823,7 +2824,12 @@ fn check(path: PathBuf) -> ExitCode {
             let mut errors = scenario.errors.clone();
             errors.extend(scripts_for(&scenario).errors().iter().cloned());
             let world = match State::seed(&scenario.docs) {
-                Ok(state) => Some(state),
+                Ok(state) => {
+                    // Nobody can play a game they can't start.
+                    let mut trial = state.clone();
+                    errors.extend(start_player(&mut trial, PLAYER).err());
+                    Some(state)
+                }
                 Err(seed_errors) => {
                     errors.extend(seed_errors.iter().map(ToString::to_string));
                     None
@@ -2907,10 +2913,13 @@ fn report(s: &Scenario, world: Option<&State>, errors: &[String]) -> String {
         let _ = writeln!(out, "  world: {}", world_summary(world));
     }
 
-    let world_warnings = world
-        .and_then(|w| w.get("/world"))
+    let world = world.and_then(|w| w.get("/world"));
+    let mut world_warnings = world
         .map(talecraft_core::world::warnings)
         .unwrap_or_default();
+    if let (Some(world), true) = (world, s.scripts.is_empty()) {
+        world_warnings.extend(talecraft_core::world::loose_ends(world));
+    }
     for warning in s.warnings.iter().chain(&world_warnings) {
         let _ = writeln!(out, "warning: {warning}");
     }
