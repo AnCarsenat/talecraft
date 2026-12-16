@@ -1054,7 +1054,14 @@ Scenarios can lock modes.
 - `Game::submit` returns `Reply::Save` / `Reply::Load`: the core decides what the
   command means, and the frontend does the file input/output with the core's `save`
   module.
-- After a load, the narrator's memory of recent turns is rebuilt from the log.
+- After a load, the narrator's memory of recent turns is rebuilt from the log, and so
+  is the transcript on screen (line mode repeats the last three turns). Numbered choices
+  are saved and offered again.
+- The autosave follows every turn **and every undo**. Loading writes nothing. The first
+  autosave of a new game, or after loading another save, first moves the old one to
+  `previous`, so starting over or going back never destroys the longer game.
+- **Continue** (the menu, or `talecraft continue`) takes the newest save whose scenario
+  still exists. Saves of missing scenarios are listed with that reason.
 - Mechanics, scripts and commands are deterministic given a seed, so walkthroughs and
   replays are reproducible with a **mock provider**.
 

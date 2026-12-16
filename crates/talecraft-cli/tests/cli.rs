@@ -5,10 +5,21 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-/// The binary, kept away from real keys: no keyring, no key variables.
+/// The binary, kept away from the real you: no keyring, no key variables, and a
+/// throwaway home (tests that look at files set their own).
 fn talecraft() -> Command {
+    static HOME: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
+    let home = HOME
+        .get_or_init(|| {
+            TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap_or_else(|e| panic!("{e}"))
+        })
+        .path();
     let mut command = Command::new(env!("CARGO_BIN_EXE_talecraft"));
-    command.env("TALECRAFT_KEYRING", "off");
+    command
+        .env("TALECRAFT_KEYRING", "off")
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("config"));
     for var in [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
@@ -928,4 +939,129 @@ fn images_are_opt_in_and_saved_in_the_config() {
             .unwrap()
             .contains("[image]")
     );
+}
+
+fn continue_lines(home: &std::path::Path, lines: &str) -> String {
+    use std::io::Write;
+    let mut child = talecraft()
+        .args(["continue", "--plain"])
+        .env("HOME", home)
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    if let Some(mut stdin) = child.stdin.take() {
+        // A failed start closes its end early.
+        let _ = stdin.write_all(lines.as_bytes());
+    }
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn saves_dir(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(".local/share/talecraft/saves/lamp-and-key")
+}
+
+#[test]
+fn continue_picks_up_the_last_game_with_its_story_and_undo() {
+    let home = TempDir::new().unwrap();
+    assert!(continue_lines(home.path(), "").contains("no saved game yet"));
+
+    play_lines(home.path(), "/take lamp\n/light lamp\n/undo\n/quit\n");
+    let out = continue_lines(home.path(), "/i\n/undo\n/i\n/quit\n");
+    assert!(
+        out.contains("> /take lamp") && out.contains("Taken: brass lamp."),
+        "{out}"
+    );
+    assert!(
+        !out.contains("> /light lamp"),
+        "the undo was saved too: {out}"
+    );
+    assert!(out.contains("(Loaded: turn 1.)"), "{out}");
+    assert!(out.contains("You are carrying: brass lamp."), "{out}");
+    assert!(out.contains("Undone: /take lamp"), "{out}");
+}
+
+#[test]
+fn continue_skips_saves_that_cannot_be_played() {
+    let home = TempDir::new().unwrap();
+    play_lines(home.path(), "/take lamp\n/quit\n");
+    // A newer save of a scenario that no longer exists, and one in a hidden folder.
+    let good = fs::read_to_string(saves_dir(home.path()).join("autosave.json")).unwrap();
+    let mut gone: serde_json::Value = serde_json::from_str(&good).unwrap();
+    gone["scenario"] = "gone".into();
+    gone["scenario_path"] = "/nowhere/gone".into();
+    gone["saved_at"] = 99_999_999_999_u64.into();
+    for folder in ["gone", ".tmp1234"] {
+        let dir = home
+            .path()
+            .join(".local/share/talecraft/saves")
+            .join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("autosave.json"), gone.to_string()).unwrap();
+    }
+    let out = continue_lines(home.path(), "/i\n/quit\n");
+    assert!(out.contains("You are carrying: brass lamp."), "{out}");
+}
+
+#[test]
+fn a_new_game_or_a_load_never_destroys_the_last_autosave() {
+    let home = TempDir::new().unwrap();
+    let carrying = |name: &str| {
+        let text = fs::read_to_string(saves_dir(home.path()).join(name)).unwrap();
+        let save: serde_json::Value = serde_json::from_str(&text).unwrap();
+        save["turns"].as_u64().unwrap()
+    };
+    play_lines(
+        home.path(),
+        "/take lamp\n/save start\n/light lamp\n/n\n/quit\n",
+    );
+    assert_eq!(carrying("autosave.json"), 3);
+
+    // Loading an older save writes nothing by itself...
+    play_lines(home.path(), "/load start\n/i\n/quit\n");
+    assert_eq!(carrying("autosave.json"), 3);
+    // ...and playing on from it keeps the longer game.
+    play_lines(home.path(), "/load start\n/drop lamp\n/quit\n");
+    assert_eq!(carrying("autosave.json"), 2);
+    assert_eq!(carrying("previous.json"), 3);
+
+    // So does starting over.
+    play_lines(home.path(), "/take lamp\n/quit\n");
+    assert_eq!(carrying("autosave.json"), 1);
+    assert_eq!(carrying("previous.json"), 2);
+}
+
+#[test]
+fn choices_survive_a_save_and_other_commands() {
+    let home = TempDir::new().unwrap();
+    play_lines(home.path(), "/take lamp\n/save a\n/quit\n");
+    let file = saves_dir(home.path()).join("a.json");
+    let mut save: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    save["choices"] = serde_json::json!(["/drop lamp", "/light lamp"]);
+    fs::write(&file, save.to_string()).unwrap();
+
+    let out = play_lines(home.path(), "/load a\n/look\n/save b\n1\n2\n/quit\n");
+    assert!(
+        out.contains("  2. /light lamp"),
+        "shown again after loading: {out}"
+    );
+    assert!(
+        out.contains("> /drop lamp") && out.contains("Dropped"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("> /light lamp"),
+        "gone once the story moves on: {out}"
+    );
+    let b = fs::read_to_string(saves_dir(home.path()).join("b.json")).unwrap();
+    assert!(b.contains("/light lamp"), "saved with the game");
 }

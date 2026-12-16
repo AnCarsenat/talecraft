@@ -230,6 +230,7 @@ talecraft play ./my-world                   # or by folder
 talecraft improvise a haunted lighthouse    # no scenario: the narrator builds one, then you play it
 talecraft improvise                         # ... or invents the premise too
 talecraft play                              # no name: pick one in the library
+talecraft continue                          # go on with your last game
 talecraft play --plain lamp-and-key         # plain line mode (automatic when piped)
 talecraft play --show-tools lamp-and-key   # also show the narrator's ⚙ tool calls
 talecraft check path/to/scenario            # validate a scenario: docs, scripts, assets

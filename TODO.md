@@ -18,6 +18,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M1 — Core engine (no AI)
 - [x] feat: state store (JSON tree, JSON Pointer paths, reversible changes, snapshot via serde)
 - [x] feat: append-only event log as a branch tree + undo/rewind + branch switching (`Game`)
+- [x] fix: loading restores the story on screen and the choices; undo is autosaved; a new game or a load keeps the last autosave as `previous`; `talecraft continue`
 - [x] feat: crash-safe autosave every turn; named saves with recap (`/save`, `/load`); Continue and Load game in the menu
 - [ ] feat: save thumbnails (with images, M11)
 - [x] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)

@@ -16,7 +16,7 @@ use talecraft_ai::detect::{detect, local_candidates};
 use talecraft_ai::provider::Provider;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::library::{Library, Source, data_dir, short_name};
-use talecraft_core::save::{self, AUTOSAVE, SaveFile, SaveInfo, saves_root};
+use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile, SaveInfo, saves_root};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
@@ -255,6 +255,21 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
+    /// Go on with your last game, where you left it.
+    Continue {
+        /// The text profile to use (default: the config's default profile).
+        #[arg(long)]
+        profile: Option<String>,
+        /// The config file (default: ~/.config/talecraft/config.toml).
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Show the narrator's tool calls.
+        #[arg(long)]
+        show_tools: bool,
+        /// Plain line mode instead of the full-screen terminal UI.
+        #[arg(long)]
+        plain: bool,
+    },
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
@@ -338,6 +353,19 @@ fn main() -> ExitCode {
             plain,
         }) => play(
             path,
+            PlayOptions {
+                profile,
+                config,
+                show_tools,
+            },
+            plain,
+        ),
+        Some(Command::Continue {
+            profile,
+            config,
+            show_tools,
+            plain,
+        }) => continue_last(
             PlayOptions {
                 profile,
                 config,
@@ -873,6 +901,12 @@ struct Prepared {
     /// The narrator's label, or why there is none.
     narrator_note: String,
     intro: String,
+    /// The story so far, when the game comes from a save.
+    story: Vec<(EntryKind, String)>,
+    /// The choices on offer when it was saved.
+    choices: Vec<String>,
+    /// Whether the autosave on disk is another playthrough's (see `Session::keep_last`).
+    keep_last: bool,
 }
 
 fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> {
@@ -928,6 +962,9 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
         narrator,
         narrator_note,
         intro,
+        story: Vec::new(),
+        choices: Vec::new(),
+        keep_last: true,
     })
 }
 
@@ -954,8 +991,14 @@ fn play_in_tui(
         None => "no narrator: /commands only".to_owned(),
     };
     let mut app = App::new(&prepared.title, &label);
+    for (kind, text) in &prepared.story {
+        app.push(*kind, text);
+    }
     if !prepared.intro.is_empty() {
         app.push(EntryKind::System, &prepared.intro);
+    }
+    if !prepared.choices.is_empty() {
+        app.push(EntryKind::System, &choice_list(&prepared.choices));
     }
     if prepared.narrator.is_none() {
         app.push(
@@ -976,11 +1019,14 @@ fn play_in_tui(
         runtime,
         show_tools,
         saves: prepared.saves.as_ref(),
-        last_output: prepared.intro.clone(),
+        recap_turns: usize::MAX,
+        keep_last: prepared.keep_last,
+        loaded: false,
         config: options.config.clone(),
         switched_to: None,
         start_profile: options.profile.clone(),
-        choices: Vec::new(),
+        choices: std::mem::take(&mut prepared.choices),
+        choices_set: false,
         dev: DevLog::default(),
         scene: None,
     };
@@ -1113,20 +1159,49 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     };
 
-    let mut prepared = match prepare(&path, &options) {
-        Ok(prepared) => prepared,
+    match prepare(&path, &options) {
+        Ok(prepared) => play_prepared(prepared, &options, &runtime, plain),
         Err(errors) => {
             for e in errors {
                 eprintln!("error: {e}");
             }
             eprintln!("Run `talecraft check {}` for details.", path.display());
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
-    };
+    }
+}
 
+/// `talecraft continue`: the newest save that can still be played.
+fn continue_last(options: PlayOptions, plain: bool) -> ExitCode {
+    let prepared = runtime().and_then(|runtime| {
+        let mut library = open_library()?;
+        let root = saves_root(&data_dir().ok_or("no data folder (HOME is not set)")?);
+        let saves = save::list(&root);
+        let latest = latest_playable(&saves, &library)
+            .ok_or("no saved game yet: start one with `talecraft play`")?;
+        prepare_from_save(&mut library, &latest.path, &options)
+            .map(|prepared| (prepared, runtime))
+            .map_err(|errors| errors.join("; "))
+    });
+    match prepared {
+        Ok((prepared, runtime)) => play_prepared(prepared, &options, &runtime, plain),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Plays a prepared game: full screen on a terminal, else line by line.
+fn play_prepared(
+    mut prepared: Prepared,
+    options: &PlayOptions,
+    runtime: &tokio::runtime::Runtime,
+    plain: bool,
+) -> ExitCode {
     if !plain && is_terminal() {
         let mut tui = Tui::start();
-        let result = play_in_tui(&mut tui, &mut prepared, &runtime, &options);
+        let result = play_in_tui(&mut tui, &mut prepared, runtime, options);
         drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
@@ -1135,10 +1210,10 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if let Some(note) = attach_mcp(&mut prepared, &runtime, &options) {
+    if let Some(note) = attach_mcp(&mut prepared, runtime, options) {
         println!("{note}");
     }
-    if let Some(note) = attach_images(&mut prepared, &options) {
+    if let Some(note) = attach_images(&mut prepared, options) {
         println!("{note}");
     }
     match &prepared.narrator {
@@ -1149,20 +1224,30 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         ),
     }
     println!("{}\n", prepared.title);
+    let skip = prepared.story.len().saturating_sub(2 * PLAIN_RECAP_TURNS);
+    for (kind, text) in prepared.story.iter().skip(skip) {
+        println!("{}\n", plain_entry(*kind, text));
+    }
     if !prepared.intro.is_empty() {
         println!("{}\n", prepared.intro);
+    }
+    if !prepared.choices.is_empty() {
+        println!("{}\n", choice_list(&prepared.choices));
     }
     let mut session = Session {
         game: &mut prepared.game,
         narrator: prepared.narrator.as_mut(),
-        runtime: &runtime,
+        runtime,
         show_tools: options.show_tools,
         saves: prepared.saves.as_ref(),
-        last_output: prepared.intro.clone(),
+        recap_turns: PLAIN_RECAP_TURNS,
+        keep_last: prepared.keep_last,
+        loaded: false,
         config: options.config.clone(),
         switched_to: None,
         start_profile: options.profile.clone(),
-        choices: Vec::new(),
+        choices: std::mem::take(&mut prepared.choices),
+        choices_set: false,
         dev: DevLog::default(),
         scene: None,
     };
@@ -1184,11 +1269,53 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         let Some(entries) = session.handle(&line) else {
             break;
         };
-        for (_, text) in entries {
-            println!("{text}\n");
+        for (kind, text) in entries {
+            println!("{}\n", plain_entry(kind, &text));
         }
     }
     ExitCode::SUCCESS
+}
+
+/// How many turns of the story line mode repeats after loading (the full-screen UI
+/// shows them all: it scrolls).
+const PLAIN_RECAP_TURNS: usize = 3;
+
+/// The last `limit` turns of the current branch, as the screen showed them.
+fn story_so_far(game: &Game, limit: usize) -> Vec<(EntryKind, String)> {
+    let turns = game.log().current_branch();
+    let skip = turns.len().saturating_sub(limit);
+    let mut entries = Vec::new();
+    for turn in turns.into_iter().skip(skip) {
+        let command = turn.input.starts_with(['/', '!']);
+        entries.push((EntryKind::Player, turn.input.clone()));
+        entries.push((
+            if command {
+                EntryKind::System
+            } else {
+                EntryKind::Narration
+            },
+            turn.output.clone(),
+        ));
+    }
+    entries
+}
+
+/// An entry in line mode: the player's own lines get their `>` back.
+fn plain_entry(kind: EntryKind, text: &str) -> String {
+    match kind {
+        EntryKind::Player => format!("> {text}"),
+        _ => text.to_owned(),
+    }
+}
+
+/// The narrator's choices as a numbered list.
+fn choice_list(choices: &[String]) -> String {
+    let list: Vec<String> = choices
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("  {}. {c}", i + 1))
+        .collect();
+    format!("{}\n(type a number, or anything else)", list.join("\n"))
 }
 
 /// "just now", "14 min ago", "3 h ago", "2 days ago".
@@ -1253,16 +1380,31 @@ fn prepare_from_save(
     if let Some(narrator) = prepared.narrator.as_mut() {
         narrator.restore_history(&prepared.game, PLAYER);
     }
-    prepared.intro = if saved.recap.is_empty() {
-        format!("Loaded (turn {}).", saved.turns)
+    prepared.story = story_so_far(&prepared.game, usize::MAX);
+    prepared.intro = if saved.turns == 0 {
+        prepared.intro // nothing happened yet: start with the opening
     } else {
-        format!("Previously: {}", saved.recap)
+        format!("(Loaded: turn {}.)", saved.turns)
     };
+    prepared.choices = saved.choices;
+    prepared.keep_last = path.file_stem().is_none_or(|name| name != AUTOSAVE);
     Ok(prepared)
 }
 
+/// Whether a save's scenario is still there to play.
+fn scenario_exists(info: &SaveInfo, library: &Library) -> bool {
+    library.find(&info.scenario).is_ok()
+        || save::read(&info.path).is_ok_and(|save| save.scenario_path.is_dir())
+}
+
+/// The save to continue: the newest one that can still be played. `saves` is newest
+/// first.
+fn latest_playable<'a>(saves: &'a [SaveInfo], library: &Library) -> Option<&'a SaveInfo> {
+    saves.iter().find(|info| scenario_exists(info, library))
+}
+
 /// Saves as the list screen shows them. The item name is the file, to load it by.
-fn save_items(saves: &[SaveInfo]) -> Vec<LibraryItem> {
+fn save_items(saves: &[SaveInfo], library: &Library) -> Vec<LibraryItem> {
     saves
         .iter()
         .map(|info| LibraryItem {
@@ -1270,7 +1412,8 @@ fn save_items(saves: &[SaveInfo]) -> Vec<LibraryItem> {
             title: format!("{} · {}", info.title, info.name),
             summary: (!info.recap.is_empty()).then(|| info.recap.clone()),
             facts: format!("turn {} · {}", info.turns, ago(info.saved_at)),
-            problem: None,
+            problem: (!scenario_exists(info, library))
+                .then(|| format!("its scenario `{}` is gone", info.scenario)),
         })
         .collect()
 }
@@ -1491,7 +1634,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
         }
         // Rebuilt every time, so Continue follows the latest autosave.
         let saves = save::list(&saves_dir);
-        let latest = saves.iter().find(|s| s.name == AUTOSAVE).cloned();
+        let latest = latest_playable(&saves, &library).cloned();
         let mut menu = MainMenu::new(env!("CARGO_PKG_VERSION"), &status, names.clone());
         if let Some(latest) = &latest {
             menu = menu.with_continue(&format!("{} · {}", latest.title, ago(latest.saved_at)));
@@ -1542,7 +1685,8 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                     message = Some("No saves yet: start a new game, it saves itself.".to_owned());
                     continue;
                 }
-                let mut screen = LibraryScreen::titled("Load game", "load", save_items(&saves));
+                let mut screen =
+                    LibraryScreen::titled("Load game", "load", save_items(&saves, &library));
                 match tui.library(&mut screen) {
                     Ok(Some(file)) => prepare_from_save(&mut library, Path::new(&file), &options),
                     Ok(None) => continue,
@@ -1616,6 +1760,9 @@ impl talecraft_tui::Driver for Session<'_> {
         let Some(entries) = self.handle(&line) else {
             return false;
         };
+        if std::mem::take(&mut self.loaded) {
+            app.clear();
+        }
         for (kind, text) in entries {
             app.push(kind, &text);
         }
@@ -1630,6 +1777,19 @@ impl talecraft_tui::Driver for Session<'_> {
     }
 
     fn complete(&mut self, input: &str) -> Vec<talecraft_core::game::Completion> {
+        if let Some(typed) = input.trim_start().strip_prefix("/load ")
+            && let Some(target) = self.saves
+        {
+            return save::list(&target.dir)
+                .into_iter()
+                .filter(|info| info.name.starts_with(typed.trim()))
+                .map(|info| talecraft_core::game::Completion {
+                    text: format!("/load {}", info.name),
+                    detail: format!("turn {} · {}", info.turns, ago(info.saved_at)),
+                    label: info.name,
+                })
+                .collect();
+        }
         self.game.complete(PLAYER, input)
     }
 }
@@ -1641,8 +1801,13 @@ struct Session<'a> {
     runtime: &'a tokio::runtime::Runtime,
     show_tools: bool,
     saves: Option<&'a SaveTarget>,
-    /// The last thing shown, kept as the recap of saves.
-    last_output: String,
+    /// How many turns of the story `/load` shows again.
+    recap_turns: usize,
+    /// The autosave on disk is from another point (another playthrough, or before a
+    /// `/load`): keep it as `previous` before writing over it.
+    keep_last: bool,
+    /// Set when `/load` replaced the game: the transcript starts over.
+    loaded: bool,
     /// The config file (`--config`), for `/model`.
     config: Option<PathBuf>,
     /// The profile in use: `Some(Some(name))` after `/model <profile>`,
@@ -1653,6 +1818,8 @@ struct Session<'a> {
     start_profile: Option<String>,
     /// The narrator's numbered choices for the next move; a typed number picks one.
     choices: Vec<String>,
+    /// This line offered its own choices (or loaded them), so they stay.
+    choices_set: bool,
     /// Developer info for `!usage` and `!logs`.
     dev: DevLog,
     /// The newest image, for the TUI's scene box.
@@ -2028,13 +2195,17 @@ impl Session<'_> {
     fn handle(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
         let picked = chosen(&self.choices, line).map(str::to_owned);
         let line = picked.as_deref().unwrap_or(line);
-        self.choices.clear();
-        let turns_before = self.game.log().len();
+        // Where the story stands: a new turn, an undo and a load all move it.
+        let place = |game: &Game| (game.log().len(), game.log().head().map(|t| t.id));
+        let before = place(self.game);
+        self.choices_set = false;
+        self.loaded = false;
         let entries = self.reply(line)?;
-        if let Some((_, text)) = entries.last() {
-            self.last_output = text.clone();
+        if place(self.game) != before && !self.choices_set {
+            self.choices.clear(); // they were for a moment that has passed
         }
-        if self.game.log().len() != turns_before {
+        // Loading writes nothing: the autosave only follows once you play on.
+        if place(self.game) != before && !self.loaded {
             self.autosave();
         }
         Some(entries)
@@ -2042,18 +2213,27 @@ impl Session<'_> {
 
     fn capture(&self) -> Option<(SaveFile, &SaveTarget)> {
         let target = self.saves?;
-        let save = SaveFile::capture(
+        let recap = self.game.log().head().map(|t| t.output.clone());
+        let mut save = SaveFile::capture(
             self.game,
             &target.scenario,
             &target.path,
             &target.title,
             PLAYER,
-            &self.last_output,
+            recap.as_deref().unwrap_or_default(),
         );
+        save.choices = self.choices.clone();
         Some((save, target))
     }
 
-    fn autosave(&self) {
+    fn autosave(&mut self) {
+        if std::mem::take(&mut self.keep_last)
+            && let Some(target) = self.saves
+        {
+            // There may be none: nothing to keep then.
+            let file = |name: &str| target.dir.join(format!("{name}.json"));
+            let _ = fs::rename(file(AUTOSAVE), file(PREVIOUS));
+        }
         if let Some((save, target)) = self.capture() {
             // A failed autosave must not interrupt the game; /save reports errors.
             let _ = save::write(&target.dir, AUTOSAVE, &save);
@@ -2071,14 +2251,22 @@ impl Session<'_> {
         }
     }
 
-    fn load(&mut self, name: Option<String>) -> String {
+    fn load(&mut self, name: Option<String>) -> Vec<(EntryKind, String)> {
+        match self.load_named(name) {
+            Ok(entries) => entries,
+            Err(message) => vec![(EntryKind::System, message)],
+        }
+    }
+
+    /// The loaded story, or what to say instead (the list of saves, or a problem).
+    fn load_named(&mut self, name: Option<String>) -> Result<Vec<(EntryKind, String)>, String> {
         let Some(target) = self.saves else {
-            return "Loading is not available (no data folder: HOME is not set).".to_owned();
+            return Err("Loading is not available (no data folder: HOME is not set).".to_owned());
         };
         let Some(name) = name else {
             let saves = save::list(&target.dir);
             if saves.is_empty() {
-                return "No saves for this scenario yet. /save <name> makes one.".to_owned();
+                return Err("No saves for this scenario yet. /save <name> makes one.".to_owned());
             }
             let mut lines = vec!["Saves (newest first):".to_owned()];
             for info in saves {
@@ -2090,34 +2278,42 @@ impl Session<'_> {
                 ));
             }
             lines.push("Load one with /load <name>.".to_owned());
-            return lines.join("\n");
+            return Err(lines.join("\n"));
         };
         let path = target.dir.join(format!("{name}.json"));
         let loaded = match save::read(&path) {
             Ok(loaded) => loaded,
             Err(_) if !path.exists() => {
-                return format!("There is no save called {name}. /load lists them.");
+                return Err(format!("There is no save called {name}. /load lists them."));
             }
-            Err(e) => return format!("Could not load: {e}"),
+            Err(e) => return Err(format!("Could not load: {e}")),
         };
         loaded.restore_into(self.game);
         if let Err(e) = self.game.join(PLAYER) {
-            return format!("Could not load: {e}");
+            return Err(format!("Could not load: {e}"));
         }
         if let Some(narrator) = self.narrator.as_deref_mut() {
             narrator.restore_history(self.game, PLAYER);
         }
-        let mut text = format!("Loaded: {name} (turn {}).", loaded.turns);
-        if !loaded.recap.is_empty() {
-            text.push_str(&format!("\n\nPreviously: {}", loaded.recap));
+        let mut entries = story_so_far(self.game, self.recap_turns);
+        entries.push((
+            EntryKind::System,
+            format!("(Loaded: {name}, turn {}.)", loaded.turns),
+        ));
+        self.choices = loaded.choices;
+        self.choices_set = true;
+        if !self.choices.is_empty() {
+            entries.push((EntryKind::System, choice_list(&self.choices)));
         }
-        text
+        self.loaded = true;
+        self.keep_last = name != AUTOSAVE;
+        Ok(entries)
     }
 
     fn reply(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
         Some(match self.game.submit(PLAYER, line) {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
-            Reply::Load(name) => vec![(EntryKind::System, self.load(name))],
+            Reply::Load(name) => self.load(name),
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
             Reply::Illustrate(prompt) => vec![(EntryKind::System, self.illustrate(prompt))],
             Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
@@ -2167,20 +2363,11 @@ impl Session<'_> {
                                 entries.push((EntryKind::System, event));
                             }
                             if !turn.choices.is_empty() {
-                                let list: Vec<String> = turn
-                                    .choices
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, c)| format!("  {}. {c}", i + 1))
-                                    .collect();
-                                entries.push((
-                                    EntryKind::System,
-                                    format!(
-                                        "{}\n(type a number, or anything else)",
-                                        list.join("\n")
-                                    ),
-                                ));
+                                entries.push((EntryKind::System, choice_list(&turn.choices)));
+                            }
+                            if turn.kind != talecraft_ai::agent::TurnKind::Answer {
                                 self.choices = turn.choices;
+                                self.choices_set = true;
                             }
                             entries
                         }

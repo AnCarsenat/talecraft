@@ -144,7 +144,7 @@ Talecraft.
 
 | Item | Command | Does |
 |---|---|---|
-| **Continue** | `/continue` | Resumes the most recent autosave. Hidden if there is none. Shows the scenario and time. |
+| **Continue** | `/continue` | Resumes the newest save that can still be played. Hidden if there is none. Shows the scenario and time. |
 | **New game** | `/new [scenario]` | Opens the Library (4.3); with a name, goes straight to New game setup. |
 | **Load game** | `/load [save]` | Opens Load game (4.7). |
 | **Join game** | `/join [address] [code]` | Opens Join (4.6); with both arguments, connects directly. |
