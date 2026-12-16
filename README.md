@@ -137,8 +137,10 @@ curl -sSfL https://raw.githubusercontent.com/AnCarsenat/talecraft/main/install.s
 ```
 
 It downloads the latest nightly `talecraft`, checks it against `SHA256SUMS.txt`, and
-puts it in `~/.local/bin`. On other systems it builds from source with `cargo`. Run it
-again to update. To uninstall, delete `~/.local/bin/talecraft`. Windows: download the
+puts it in `~/.local/bin`. On Linux it also adds **Talecraft (terminal)** to your start
+menu (`talecraft menu` adds it any time, `talecraft menu --remove` takes it away). On
+other systems it builds from source with `cargo`. Run it again to update. To uninstall,
+run `talecraft menu --remove`, then delete `~/.local/bin/talecraft`. Windows: download the
 zip below.
 
 ### Nightly builds

@@ -262,6 +262,12 @@ enum Command {
         #[arg(long)]
         free: bool,
     },
+    /// Add Talecraft to your start menu (Linux): an entry that opens it in a terminal.
+    Menu {
+        /// Remove the entry instead.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Add, list or remove MCP servers whose tools the narrator may use.
     Mcp {
         #[command(subcommand)]
@@ -303,6 +309,7 @@ fn main() -> ExitCode {
         Some(Command::List) => list(),
         Some(Command::Key { action }) => key(action),
         Some(Command::Mcp { action }) => mcp(action),
+        Some(Command::Menu { remove }) => menu_entry(remove),
         Some(Command::Models { provider, free }) => models(provider, free),
         Some(Command::Setup {
             provider,
@@ -1967,6 +1974,112 @@ fn logged_turn(
     result
 }
 
+/// The start menu entry's icon (the same art as the Godot client's).
+const MENU_ICON: &str = include_str!("../../../godot/icon.svg");
+
+/// Quotes a path for a desktop entry's Exec key: double quotes, with the reserved
+/// characters escaped, then backslashes escaped again for the string value.
+fn desktop_quote(path: &str) -> String {
+    let mut quoted = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '\\' => quoted.push_str("\\\\\\\\"),
+            '"' | '`' | '$' => {
+                quoted.push_str("\\\\");
+                quoted.push(c);
+            }
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The path to put in the menu entry: the `talecraft` on your PATH when it is this
+/// program (so a symlink like ~/.local/bin/talecraft keeps working after rebuilds),
+/// else this program's own path.
+fn menu_exec_path() -> io::Result<PathBuf> {
+    let me = std::env::current_exe()?;
+    let real = fs::canonicalize(&me).unwrap_or_else(|_| me.clone());
+    let on_path = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join("talecraft"))
+            .find(|candidate| fs::canonicalize(candidate).is_ok_and(|c| c == real))
+    });
+    Ok(on_path.unwrap_or(me))
+}
+
+fn menu_entry(remove: bool) -> ExitCode {
+    let Some(share) = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    else {
+        eprintln!("error: no data folder (HOME is not set)");
+        return ExitCode::FAILURE;
+    };
+    let entry = share.join("applications/talecraft-terminal.desktop");
+    let icon = share.join("icons/hicolor/scalable/apps/talecraft-terminal.svg");
+    let refresh = |dir: &Path| {
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    };
+    if remove {
+        let _ = fs::remove_file(&entry);
+        let _ = fs::remove_file(&icon);
+        if let Some(dir) = entry.parent() {
+            refresh(dir);
+        }
+        println!("Removed Talecraft (terminal) from the start menu.");
+        return ExitCode::SUCCESS;
+    }
+    let result = (|| -> io::Result<()> {
+        let exec = menu_exec_path()?;
+        for path in [&entry, &icon] {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+        }
+        fs::write(&icon, MENU_ICON)?;
+        let text = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=Talecraft (terminal)\n\
+             GenericName=Text adventure\n\
+             Comment=AI-narrated text adventures where the story is free and the rules are real\n\
+             Exec={}\n\
+             Icon=talecraft-terminal\n\
+             Terminal=true\n\
+             Categories=Game;AdventureGame;\n\
+             Keywords=interactive fiction;IF;AI;story;Zork;\n",
+            desktop_quote(&exec.display().to_string())
+        );
+        let tmp = entry.with_extension("desktop.tmp");
+        fs::write(&tmp, text)?;
+        fs::rename(&tmp, &entry)?;
+        if let Some(dir) = entry.parent() {
+            refresh(dir);
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            println!(
+                "Added Talecraft (terminal) to the start menu ({}). `talecraft menu --remove` takes it away.",
+                entry.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: could not add the menu entry: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Opens a folder in the system's file manager (`TALECRAFT_OPEN` overrides the
 /// program). Returns the program used.
 fn open_folder(path: &Path) -> io::Result<String> {
@@ -2336,5 +2449,19 @@ mod choice_tests {
         assert_eq!(chosen(&choices, "3"), None);
         assert_eq!(chosen(&choices, "light it"), None);
         assert_eq!(chosen(&[], "1"), None);
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::desktop_quote;
+
+    #[test]
+    fn exec_paths_are_quoted_for_desktop_entries() {
+        assert_eq!(
+            desktop_quote("/home/a b/talecraft"),
+            "\"/home/a b/talecraft\""
+        );
+        assert_eq!(desktop_quote(r#"/x/"$`\y"#), r#""/x/\\"\\$\\`\\\\y""#);
     }
 }
