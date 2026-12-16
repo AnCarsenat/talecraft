@@ -131,6 +131,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: scenario mode locks (`[modes] allowed = [...]`)
 - [x] feat: Improvise: no scenario, the narrator builds one (`create_scenario`, checked, written as a normal folder)
 - [ ] feat: Improvise grows the world as you play (new rooms written back to the scenario's docs)
+- [ ] feat: improvised scenarios can enforce their rules: guarded or locked exits ("Odile blocks the bridge" is only narration now, so `/go east` walks past her)
 - [ ] feat: `talecraft new <name> --level N` scaffolder
 - [ ] feat: Create workspace screen (file tree, editor or `$EDITOR`, live checks, author bar, playtest)
 

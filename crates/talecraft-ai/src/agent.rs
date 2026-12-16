@@ -226,6 +226,11 @@ impl Narrator {
         let mut tool_lines = Vec::new();
         let mut usage = Usage::default();
         let mut calls = 0;
+        // Narration the model writes beside its tool calls (e.g. narrating, then
+        // offering choices) is part of the turn, not just the last reply's text.
+        // Each part may carry its own [say]/[do] tag: the first one counts.
+        let mut spoken: Vec<String> = Vec::new();
+        let mut tag = None;
         let narration = loop {
             // D. Call the model (F: without tools once the budget is spent).
             let with_tools = calls < self.max_calls;
@@ -254,8 +259,19 @@ impl Narrator {
             usage.input += response.usage.input;
             usage.output += response.usage.output;
             if response.tool_calls.is_empty() || !with_tools {
-                break response.text;
+                let (text, found) = split_tag(&response.text);
+                tag = tag.or(found);
+                spoken.push(text);
+                break spoken
+                    .iter()
+                    .map(|t| t.trim())
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
             }
+            let (text, found) = split_tag(&response.text);
+            tag = tag.or(found);
+            spoken.push(text);
             // E. Run the tools, report results back.
             messages.push(Message::from_response(&response));
             for call in &response.tool_calls {
@@ -358,7 +374,6 @@ impl Narrator {
         };
 
         // G. Finish.
-        let (narration, tag) = split_tag(&narration);
         let narration = if narration.trim().is_empty() {
             fallback(&tool_lines)
         } else {
@@ -1120,7 +1135,11 @@ fn split_tag(text: &str) -> (String, Option<SayDo>) {
         ("[do]", SayDo::Do),
         ("[both]", SayDo::Both),
     ] {
-        if trimmed.len() >= tag.len() && trimmed[..tag.len()].eq_ignore_ascii_case(tag) {
+        // `get`, not `[..]`: the text may have a wider character across that byte.
+        if trimmed
+            .get(..tag.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(tag))
+        {
             return (trimmed[tag.len()..].trim_start().to_owned(), Some(kind));
         }
     }
