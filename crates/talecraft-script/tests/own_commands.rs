@@ -176,3 +176,18 @@ fn the_games_own_commands_cannot_be_taken() {
         );
     }
 }
+
+#[test]
+fn actions_show_what_is_in_your_hands_without_any_rooms() {
+    let mut g = game("kind: lore", "");
+    let lamp = serde_json::json!({ "name": "brass lamp", "light": true });
+    g.tool_edit("set", "/world/items/lamp", Some(lamp)).unwrap();
+    let path = "/players/ana/inventory";
+    g.tool_edit("append", path, Some("lamp".into())).unwrap();
+    let text = say(&mut g, "/actions");
+    assert!(
+        text.contains("Here and now:\n  /light brass lamp\n"),
+        "{text}"
+    );
+    assert!(text.contains("/drop brass lamp"), "{text}");
+}
