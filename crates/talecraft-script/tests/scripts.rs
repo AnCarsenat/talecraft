@@ -4,7 +4,7 @@ use serde_json::json;
 use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::state::State;
-use talecraft_script::Scripts;
+use talecraft_script::{Scripts, rules};
 
 const MAP: &str = "---\ndata:\n  start: mouth\n  rooms:\n    mouth: { name: Cave mouth, exits: { n: hall }, items: [lamp] }\n    hall: { name: The hall, exits: { s: mouth } }\n  flags: { coins: 2 }\n---\n";
 
@@ -13,12 +13,11 @@ fn game(files: &[(&str, &str)]) -> (Game, Vec<String>) {
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
-    let scripts = Scripts::load(
-        files
-            .iter()
-            .map(|(p, s)| ((*p).to_owned(), (*s).to_owned()))
-            .collect(),
-    );
+    // The standard rules for places and things, and the test's own scripts.
+    let mut all: Vec<(String, String)> = rules::ALL[..2].iter().map(|r| r.file()).collect();
+    let own = files.iter();
+    all.extend(own.map(|(p, s)| ((*p).to_owned(), (*s).to_owned())));
+    let scripts = Scripts::load(all);
     let errors = scripts.errors().to_vec();
     let mut game = Game::with_mechanics(state, scripts.into_mechanics());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
@@ -285,16 +284,15 @@ fn scripts_make_checks() {
 const ROPE: &str = r#"tc.command { name = "pull", aliases = { "tug" }, syntax = "pull <thing>", help = "Pull something, like a rope.", run = function() return "Creak." end }"#;
 
 #[test]
-fn actions_show_the_scenarios_own_commands_and_what_is_here() {
+fn actions_show_the_scenarios_commands_and_what_is_here() {
     let (mut g, _) = game(&[("scripts/rope.lua", ROPE)]);
     let text = say(&mut g, "/actions");
-    let (own, here) = text.split_once("\n\n").unwrap_or_else(|| panic!("{text}"));
-    assert_eq!(
-        own,
-        "Only in this scenario:\n  /pull <thing> (/tug)               Pull something, like a rope."
-    );
+    let (commands, here) = text.split_once("\n\n").unwrap_or_else(|| panic!("{text}"));
+    assert!(commands.starts_with("In this scenario:\n"), "{commands}");
+    let pull = "\n  /pull <thing> (/tug)               Pull something, like a rope.";
+    assert!(commands.contains(pull), "{commands}");
     assert!(
-        here.starts_with("Here and now:\n  /go north (The hall)\n"),
+        here.contains("Here and now:\n  /go north (The hall)\n"),
         "{here}"
     );
     assert!(
@@ -311,19 +309,7 @@ fn actions_show_the_scenarios_own_commands_and_what_is_here() {
     assert_eq!(g.log().len(), 1, "asking takes no time");
 
     let help = say(&mut g, "/help");
-    let first = help.lines().next().unwrap_or_default();
-    assert_eq!(first, "Only in this scenario:");
+    assert!(help.starts_with("In this scenario:\n"), "{help}");
     assert_eq!(help.matches("/pull <thing>").count(), 1, "{help}");
-    assert_eq!(g.own_commands(), vec!["pull"]);
-}
-
-#[test]
-fn actions_without_commands_of_its_own_say_so() {
-    let (mut g, _) = game(&[]);
-    let text = say(&mut g, "/actions");
-    assert!(
-        text.starts_with("This scenario has no commands of its own."),
-        "{text}"
-    );
-    assert!(g.own_commands().is_empty());
+    assert!(g.commands().contains(&"pull".to_owned()));
 }

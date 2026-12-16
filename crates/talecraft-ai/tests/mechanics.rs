@@ -9,7 +9,7 @@ use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::input::Input;
 use talecraft_core::state::State;
-use talecraft_script::LuaHost;
+use talecraft_script::{LuaHost, rules};
 
 fn setup(replies: Vec<ChatResponse>) -> (Game, Narrator, MockProvider) {
     let map = "---\ndata:\n  start: gate\n  rooms:\n    gate: { name: Gate, exits: { e: road }, items: [cloth] }\n    road: { name: Road, exits: { w: gate } }\n  items:\n    cloth: { name: cloth }\n---\n";
@@ -19,7 +19,7 @@ fn setup(replies: Vec<ChatResponse>) -> (Game, Narrator, MockProvider) {
             .0,
     ];
     let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut game = Game::with_scripts(state, Box::new(LuaHost), Vec::new());
+    let mut game = Game::with_scripts(state, Box::new(LuaHost), rules::files()[..2].to_vec());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     let mock = MockProvider::new(replies);
     let narrator = Narrator::new(Provider::Mock(mock.clone()), "Gate", &docs);
@@ -147,12 +147,36 @@ async fn mechanics_are_listed_read_and_removed() {
         .unwrap();
     let requests = mock.requests();
     let reply = |i: usize| requests[i].messages.last().unwrap().content.clone();
-    assert_eq!(reply(1), "health");
+    assert_eq!(reply(1), "health\ninventory\nrooms");
     assert!(reply(2).contains("tc.panel"));
     assert!(reply(3).starts_with("ok:"));
     assert!(reply(4).starts_with("error: there is no mechanic `nope`"));
-    assert!(reply(5).contains("list, read, write or remove"));
-    assert!(game.list_mechanics().is_empty());
+    assert!(reply(5).contains("list, read, write, standard or remove"));
+    assert_eq!(game.list_mechanics().len(), 2, "only the scenario's own");
+}
+
+#[tokio::test]
+async fn the_director_can_add_standard_rules() {
+    let act = |name: &str| {
+        let args = json!({ "action": "standard", "name": name });
+        ChatResponse::tool_call("c", "mechanic", args)
+    };
+    let replies = vec![act("rooms"), act("nope"), act("time")];
+    let (mut game, mut narrator, mock) = setup([replies, vec![ChatResponse::text("Ok.")]].concat());
+    assert!(say(&mut game, "/wait").contains("no /wait command"));
+    narrator
+        .turn(&mut game, "ana", &direct("time should matter"))
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let reply = |i: usize| requests[i].messages.last().unwrap().content.clone();
+    assert!(reply(1).contains("a mechanic `rooms` already"));
+    assert!(reply(2).contains("rooms, inventory, light or time"));
+    assert!(reply(3).starts_with("ok: `time` is in play"));
+    assert_eq!(say(&mut game, "/wait"), "Time passes.");
+    say(&mut game, "/undo");
+    say(&mut game, "/undo");
+    assert!(say(&mut game, "/wait").contains("no /wait command"));
 }
 
 #[tokio::test]
@@ -187,6 +211,6 @@ async fn a_provider_failure_takes_the_new_mechanic_back() {
             .await
             .is_err()
     );
-    assert!(game.list_mechanics().is_empty());
+    assert_eq!(game.list_mechanics().len(), 2);
     assert!(say(&mut game, "/e").starts_with("Road"));
 }

@@ -7,7 +7,14 @@ use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::save::{SaveFile, list, read, write};
 use talecraft_core::state::State;
+use talecraft_core::world::Mechanics;
+use talecraft_script::Scripts;
 use tempfile::TempDir;
+
+/// The standard rules, as a scenario has them in its `scripts/`.
+fn rules() -> Mechanics {
+    Scripts::load(talecraft_script::rules::files()).into_mechanics()
+}
 
 const MAP: &str = "---\ndata:\n  start: mouth\n  rooms:\n    mouth: { name: Cave mouth, exits: { n: hall }, items: [lamp] }\n    hall: { name: The hall, exits: { s: mouth } }\n---\n";
 
@@ -15,7 +22,10 @@ fn game() -> Game {
     let doc = Doc::parse("map.md", MAP)
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
-    let mut game = Game::new(State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}")));
+    let mut game = Game::with_mechanics(
+        State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}")),
+        rules(),
+    );
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     game
 }

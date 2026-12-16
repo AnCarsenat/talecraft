@@ -6,6 +6,13 @@ use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::input::Input;
 use talecraft_core::state::State;
+use talecraft_core::world::Mechanics;
+use talecraft_script::Scripts;
+
+/// The standard rules, as a scenario has them in its `scripts/`.
+fn rules() -> Mechanics {
+    Scripts::load(talecraft_script::rules::files()).into_mechanics()
+}
 
 const MAP: &str = r#"---
 data:
@@ -25,7 +32,7 @@ fn game() -> Game {
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut game = Game::new(state);
+    let mut game = Game::with_mechanics(state, rules());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     game
 }
@@ -40,7 +47,7 @@ fn say(game: &mut Game, line: &str) -> String {
 #[test]
 fn joining_describes_the_start_room() {
     let doc = Doc::parse("map.md", MAP).unwrap().0;
-    let mut game = Game::new(State::seed(&[doc]).unwrap());
+    let mut game = Game::with_mechanics(State::seed(&[doc]).unwrap(), rules());
     let intro = game.join("ana").unwrap();
     assert!(intro.starts_with("Cave mouth"), "{intro}");
 }
@@ -265,7 +272,7 @@ fn panels_show_the_location_and_the_inventory() {
 
 #[test]
 fn panels_without_a_map_show_only_the_inventory() {
-    let mut g = Game::new(State::new());
+    let mut g = Game::with_mechanics(State::new(), rules());
     g.join("ana").unwrap();
     let panels = g.panels("ana");
     assert_eq!(panels.len(), 1);
@@ -352,7 +359,7 @@ fn travel_completes_visited_places() {
         .into_iter()
         .map(|c| c.text)
         .collect();
-    assert_eq!(places, vec!["/travel Cave mouth", "/travel The hall"]);
+    assert_eq!(places, vec!["/travel The hall"], "not where you are");
 }
 
 #[test]

@@ -5,13 +5,20 @@ use serde_json::json;
 use talecraft_core::dice::{Dice, roll};
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::state::State;
+use talecraft_core::world::Mechanics;
+use talecraft_script::Scripts;
+
+/// The standard rules, as a scenario has them in its `scripts/`.
+fn rules() -> Mechanics {
+    Scripts::load(talecraft_script::rules::files()).into_mechanics()
+}
 
 fn game(seed: u64) -> Game {
     let mut state = State::new();
     state
         .set("/world/seed", json!(seed))
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut g = Game::new(state);
+    let mut g = Game::with_mechanics(state, rules());
     g.join("ana").unwrap_or_else(|e| panic!("{e}"));
     g
 }

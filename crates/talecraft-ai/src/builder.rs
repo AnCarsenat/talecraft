@@ -11,6 +11,7 @@ use talecraft_core::doc::Doc;
 use talecraft_core::game::Game;
 use talecraft_core::live::ScriptHost;
 use talecraft_core::state::State;
+use talecraft_script::rules;
 
 use crate::chat::{ChatRequest, Message, ToolSpec};
 use crate::provider::Provider;
@@ -52,7 +53,12 @@ described under `items`. Set `portable: false` for things that can't be carried,
 `light: true` for light sources, and `dark: true` on rooms that need light.\n\
 - `story` is markdown for the narrator: premise, tone, the goal, the people in it and what \
 they want, and secrets the player should discover. It is never shown to the player as is.\n\
-- `mechanics` are the rules the game itself must enforce, as Lua scripts by name. What is \
+- The game has no commands of its own: the scenario's scripts define every one. `rules` \
+lists the standard scripts it uses: `rooms` (/look, /exits, /go, /travel), `inventory` \
+(/inventory, /take, /drop, /examine), `light` (/light, /extinguish) and `time` (/wait, for \
+mechanics where time matters). Choose those the story needs. If one of their commands should \
+work differently, leave that rule out and write the commands as a mechanic.\n\
+- `mechanics` are the other rules the game itself must enforce, as Lua scripts by name. What is \
 only in `story` can be walked around: if someone blocks a bridge, a door is locked, an item \
 does something, or the story has danger, money, time or magic, write it as a mechanic. When \
 words should solve it (convincing a guard), guard the way with a mixin and give the narrator \
@@ -95,6 +101,11 @@ fn spec() -> ToolSpec {
                         "required": ["name", "desc", "exits", "ways"],
                     },
                 },
+                "rules": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": rules::ALL.map(|rule| rule.name) },
+                    "description": "The standard rules this scenario uses.",
+                },
                 "mechanics": {
                     "type": "object",
                     "additionalProperties": { "type": "string" },
@@ -115,7 +126,7 @@ fn spec() -> ToolSpec {
                     },
                 },
             },
-            "required": ["title", "summary", "story", "start", "rooms", "items", "mechanics"],
+            "required": ["title", "summary", "story", "start", "rooms", "items", "rules", "mechanics"],
         }),
     }
 }
@@ -266,6 +277,16 @@ fn check(world: &Value) -> Vec<String> {
     problems
 }
 
+/// The scenario's scripts from the standard rules: `(path, source)`.
+fn rule_files(world: &Value) -> Vec<(String, String)> {
+    let names = world.get("rules").and_then(Value::as_array);
+    let names = names.into_iter().flatten().filter_map(Value::as_str);
+    names
+        .filter_map(rules::find)
+        .map(rules::Rule::file)
+        .collect()
+}
+
 /// The scenario's mechanics: `(name, source)`.
 fn mechanics(world: &Value) -> Vec<(String, String)> {
     world
@@ -281,9 +302,6 @@ fn mechanics(world: &Value) -> Vec<(String, String)> {
 /// Tries the mechanics in a game of this world: each must load and run.
 fn check_mechanics(world: &Value, host: HostFactory) -> Vec<String> {
     let mechanics = mechanics(world);
-    if mechanics.is_empty() {
-        return Vec::new();
-    }
     let mut docs = Vec::new();
     for (path, text) in world_docs(world) {
         match Doc::parse(path, &text) {
@@ -295,18 +313,30 @@ fn check_mechanics(world: &Value, host: HostFactory) -> Vec<String> {
         Ok(state) => state,
         Err(errors) => return errors.iter().map(ToString::to_string).collect(),
     };
-    let mut game = Game::with_scripts(state, host(), Vec::new());
+    let seeded = state.get("/world").cloned().unwrap_or_default();
+    let mut game = Game::with_scripts(state, host(), rule_files(world));
     if let Err(e) = game.join("player") {
         return vec![e];
     }
-    mechanics
-        .into_iter()
-        .filter_map(|(name, source)| {
-            game.write_mechanic("player", &name, &source)
-                .err()
-                .map(|e| format!("mechanic `{name}`: {e}"))
-        })
-        .collect()
+    let mut files = rule_files(world);
+    let mut problems = Vec::new();
+    for (name, source) in mechanics {
+        if let Err(e) = game.write_mechanic("player", &name, &source) {
+            problems.push(format!("mechanic `{name}`: {e}"));
+        }
+        files.push((format!("scripts/{name}.lua"), source));
+    }
+    if problems.is_empty() {
+        let missing = rules::missing(&seeded, &files).into_iter();
+        problems.extend(missing.map(|rule| {
+            format!(
+                "nothing defines /{}: add `{}` to `rules`, or write the commands as a mechanic",
+                rule.commands.join(", /"),
+                rule.name
+            )
+        }));
+    }
+    problems
 }
 
 /// `The Drowned Lighthouse` becomes `the-drowned-lighthouse`.
@@ -377,8 +407,13 @@ fn write(world: &Value, premise: &str, scenarios: &Path) -> Result<Built, String
         std::fs::write(path.join(file), text).map_err(io)?;
     }
     let mechanics = mechanics(world);
-    if !mechanics.is_empty() {
+    let rules = rule_files(world);
+    if !mechanics.is_empty() || !rules.is_empty() {
         std::fs::create_dir_all(path.join("scripts")).map_err(io)?;
+    }
+    // First the rules: a mechanic of the same name replaces one.
+    for (file, source) in rules {
+        std::fs::write(path.join(file), source).map_err(io)?;
     }
     for (name, source) in mechanics {
         let file = path.join("scripts").join(format!("{name}.lua"));

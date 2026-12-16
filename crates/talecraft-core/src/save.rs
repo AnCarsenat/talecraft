@@ -107,7 +107,8 @@ impl SaveFile {
         }
     }
 
-    /// A game from this save, with every branch, and the built-in mechanics.
+    /// A game from this save, with every branch, but no mechanics: the
+    /// scenario's scripts bring those.
     pub fn restore(&self) -> Game {
         Game::from_parts(self.state.clone(), self.log.clone())
     }

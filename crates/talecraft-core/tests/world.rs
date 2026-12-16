@@ -1,9 +1,15 @@
-//! Built-in world mechanics: rooms, items, inventory (SPEC §6.2, §8.1).
+//! The standard rules at work: rooms, items, light (SPEC §6.2, §8.1).
 
 use serde_json::json;
 use talecraft_core::doc::Doc;
 use talecraft_core::state::State;
 use talecraft_core::world::{CommandResult, Mechanics, start_player};
+use talecraft_script::Scripts;
+
+/// The standard rules, as a scenario has them in its `scripts/`.
+fn rules() -> Mechanics {
+    Scripts::load(talecraft_script::rules::files()).into_mechanics()
+}
 
 const MAP: &str = r#"---
 data:
@@ -40,7 +46,7 @@ fn world() -> (State, Mechanics) {
     };
     let mut state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
     start_player(&mut state, "ana").unwrap_or_else(|e| panic!("{e}"));
-    (state, Mechanics::builtin())
+    (state, rules())
 }
 
 fn text(result: &CommandResult) -> &str {
@@ -428,7 +434,7 @@ fn bridge() -> (State, Mechanics) {
         .0;
     let mut state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
     start_player(&mut state, "ana").unwrap_or_else(|e| panic!("{e}"));
-    (state, Mechanics::builtin())
+    (state, rules())
 }
 
 #[test]
@@ -462,7 +468,7 @@ fn exits_can_be_named_after_places() {
 fn places_work_for_compass_exits_too() {
     let (mut state, m) = world();
     assert!(text(&m.run(&mut state, "ana", "go", "to the ledge")).starts_with("Ledge"));
-    let names = talecraft_core::world::argument_candidates(&state, "ana", "go");
+    let names = m.candidates(&state, "ana", "go");
     assert_eq!(names, vec![("west".to_owned(), "Cave mouth".to_owned())]);
 }
 
@@ -492,7 +498,7 @@ impl talecraft_core::world::CommandHooks for Guard {
 #[test]
 fn a_guarded_way_is_guarded_however_you_take_it() {
     let (mut state, _) = world();
-    let m = Mechanics::with(Vec::new(), Some(Box::new(Guard)));
+    let m = rules().hook(Box::new(Guard));
     state
         .set(
             "/players/ana/visited",

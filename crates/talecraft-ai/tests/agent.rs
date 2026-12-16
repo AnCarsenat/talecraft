@@ -10,6 +10,12 @@ use talecraft_core::game::Game;
 use talecraft_core::input::{Input, SayDo};
 use talecraft_core::state::State;
 
+/// The standard rules, as a scenario has them in its `scripts/`.
+fn rules() -> talecraft_core::world::Mechanics {
+    let files = talecraft_script::rules::files();
+    talecraft_script::Scripts::load(files).into_mechanics()
+}
+
 const MAP: &str = r#"---
 data:
   start: mouth
@@ -33,7 +39,7 @@ fn setup(replies: Vec<ChatResponse>) -> (Game, Narrator, MockProvider) {
             .0,
     ];
     let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut game = Game::new(state);
+    let mut game = Game::with_mechanics(state, rules());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     let mock = MockProvider::new(replies);
     let narrator = Narrator::new(Provider::Mock(mock.clone()), "The Lamp", &docs);
@@ -295,7 +301,7 @@ fn lore_setup(replies: Vec<ChatResponse>) -> (Game, Narrator, MockProvider) {
             .unwrap_or_else(|e| panic!("{e}")).0,
     ];
     let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut game = Game::new(state);
+    let mut game = Game::with_mechanics(state, rules());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     let mock = MockProvider::new(replies);
     let narrator = Narrator::new(Provider::Mock(mock.clone()), "The Lamp", &docs);
@@ -472,7 +478,7 @@ async fn scenario_tools_are_offered_to_the_narrator_and_undo_with_the_turn() {
             .0,
     ];
     let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
-    let mechanics = talecraft_core::world::Mechanics::with(vec![Box::new(Bell)], None);
+    let mechanics = rules().and(Box::new(Bell));
     let mut game = Game::with_mechanics(state, mechanics);
     game.join("ana").unwrap();
     let mock = MockProvider::new(vec![
@@ -514,7 +520,7 @@ fn agent_setup(replies: Vec<ChatResponse>, speaks: &str) -> (Game, Narrator, Moc
         Doc::parse("vault.md", "# The vault\nThe code is 7-4-1.\n").unwrap_or_else(|e| panic!("{e}")).0,
     ];
     let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
-    let mut game = Game::new(state);
+    let mut game = Game::with_mechanics(state, rules());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     let mock = MockProvider::new(replies);
     let narrator = Narrator::new(Provider::Mock(mock.clone()), "Heist", &docs);

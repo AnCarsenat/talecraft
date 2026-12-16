@@ -6,7 +6,7 @@ use talecraft_core::game::{Game, Reply};
 use talecraft_core::live::ScriptHost as _;
 use talecraft_core::state::State;
 use talecraft_core::walk::{Walkthrough, run_game};
-use talecraft_script::LuaHost;
+use talecraft_script::{LuaHost, rules};
 
 const DOC: &str = include_str!("../../../docs/SCRIPTING.md");
 
@@ -40,7 +40,9 @@ fn every_script_loads() {
     let scripts = blocks(DOC, "lua");
     assert!(scripts.len() >= 9, "found {}", scripts.len());
     for source in scripts {
-        let (_, errors) = LuaHost.load(vec![("doc.lua".to_owned(), source.clone())]);
+        let mut files = rules::files();
+        files.push(("scripts/z.lua".to_owned(), source.clone()));
+        let (_, errors) = LuaHost.load(files);
         assert!(errors.is_empty(), "{errors:?}\n{source}");
     }
 }
@@ -60,7 +62,8 @@ fn every_recipe_plays() {
         let world = state.get("/world").unwrap();
         assert!(talecraft_core::world::warnings(world).is_empty(), "{title}");
 
-        let files = vec![("scripts/recipe.lua".to_owned(), part("lua"))];
+        let mut files = rules::files();
+        files.push(("scripts/recipe.lua".to_owned(), part("lua")));
         let game = Game::with_scripts(state, Box::new(LuaHost), files);
         let walk = Walkthrough::parse(title, &part("walk")).unwrap();
         let report = run_game(&walk, game);
@@ -133,7 +136,7 @@ fn the_guides_example_world_plays_its_walkthrough() {
         .iter()
         .find(|text| text.contains("solution.walk"))
         .unwrap();
-    let game = Game::with_scripts(state, Box::new(LuaHost), Vec::new());
+    let game = Game::with_scripts(state, Box::new(LuaHost), rules::files());
     let report = run_game(&Walkthrough::parse("guide", walk).unwrap(), game);
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
     assert_eq!(report.checks, 3);

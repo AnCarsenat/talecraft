@@ -96,7 +96,8 @@ fn setup(fake: &Fake, scripts: &[(&str, &str)]) -> (Game, Narrator) {
     let state = State::seed(&docs).unwrap_or_else(|e| panic!("{e:?}"));
     let files = scripts
         .iter()
-        .map(|(p, s)| ((*p).to_owned(), (*s).to_owned()));
+        .map(|(p, s)| ((*p).to_owned(), (*s).to_owned()))
+        .chain(talecraft_script::rules::files());
     let mut game = Game::with_scripts(state, Box::new(LuaHost), files.collect());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     let narrator = Narrator::new(provider(&fake.dir.path().join("claude")), "Cave", &docs);

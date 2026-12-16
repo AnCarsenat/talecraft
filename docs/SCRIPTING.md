@@ -1,15 +1,30 @@
 # Scripting Talecraft in Lua
 
-Scripts give a scenario its own rules: commands, locks, guards, health, shops, spells,
-clocks, anything. The game enforces them, so neither the player nor the AI can talk
+Scripts are a scenario's rules: every command in it, from `/go` and `/take` to locks, guards,
+health, shops, spells and clocks. The game enforces them, so neither the player nor the AI can talk
 their way around them.
 
 New here? Read [How it works](HOW-IT-WORKS.md) first. Every example below is played by a
 test, so it works as written.
 
-**On this page:** [First script](#your-first-script) · [`tc`](#the-tc-library) ·
+**On this page:** [Standard rules](#the-standard-rules) · [First script](#your-first-script) · [`tc`](#the-tc-library) ·
 [`ctx`](#the-ctx-object) · [The state](#the-state) · [Recipes](#recipes) ·
 [Rules and limits](#rules-and-limits) · [Finding mistakes](#finding-mistakes)
+
+## The standard rules
+
+The game has no commands for the story. These four scripts bring the usual ones, and a scenario
+has its own copies of those it wants:
+
+| Script | Commands |
+|---|---|
+| `rooms.lua` | `/look`, `/exits`, `/go`, `/travel` |
+| `inventory.lua` | `/inventory`, `/take`, `/drop`, `/examine` |
+| `light.lua` | `/light`, `/extinguish` |
+| `time.lua` | `/wait` |
+
+`talecraft rules add my-scenario rooms inventory` copies them into `scripts/`. They use nothing
+but what is on this page, so they are also good examples to read.
 
 ## Your first script
 
@@ -49,19 +64,21 @@ required.)
 | `syntax` | optional | How to show it, e.g. `"buy <item>"`. Default: the name. |
 | `help` | optional | One line for `/help` and `/actions`. |
 | `aliases` | optional | Other names: `{ "purchase", "get" }`. |
+| `takes` | optional | What goes after it, for `Tab` and `/actions`: `"exit"`, `"place"` (one they have been to), `"here"` (an item lying there), `"carried"`, `"item"` (either), or a function that returns a list of names. |
+| `shortcuts` | optional | Words that run it with an argument: `{ n = "north" }` makes `/n` mean `/go north`. |
+| `takes_time` | optional | `true` if a turn passes even when it changes nothing, like `/wait`. |
 
 `run` returns the text to show. To refuse, return `ctx.fail("why not")`: that also undoes what
 the function had changed.
 
 The narrator uses your commands too, when the player says in plain words what they do.
 
-**Any name is yours**, also that of a built-in command: a scenario's own `take` replaces the
-built-in `/take`. Only the game's own commands are taken: `/undo`, `/save`, `/load`, `/help`,
+**Any name is yours.** Only the game's own commands are taken: `/undo`, `/save`, `/load`, `/help`,
 `/actions` and the like.
 
 ### `tc.mixin("command:<name>", { ... })`: change a command
 
-Works on built-in commands and on those of other scripts.
+Works on any command of the scenario: to guard a way without touching `rooms.lua`, for example.
 
 | Field | Runs | Return |
 |---|---|---|
@@ -69,7 +86,7 @@ Works on built-in commands and on those of other scripts.
 | `replace(ctx, args)` | instead of it | the same as `before` |
 | `after(ctx, args, text)` | after it happened | a new reply · nothing: keep `text` |
 
-For `go`, `args` is always the exit's name in full: `"east"` for `/go east`, `/go e`, `/e` and
+For a command that takes an `"exit"`, like `go`, `args` is always the exit's name in full: `"east"` for `/go east`, `/go e`, `/e` and
 `/go to the bridge` if the bridge lies east. `/travel` walks its route one `go` at a time, so
 a guard on `go` holds there too.
 
@@ -82,9 +99,11 @@ silent. What it changes is undone together with its turn.
 that changed something, and `/wait`. **What doesn't:** looking around, `@` and `?`. What
 the narrator does inside one turn counts as that one turn. `"turn"` is the only event so far.
 
-### `tc.panel { title, lines }`: a box beside the story
+### `tc.panel { title, lines, order }`: a box beside the story
 
 `lines(ctx)` returns a text or a list of texts. Return nothing to hide the panel.
+`order` is a number: smaller is higher. Without it, 0. The standard Location and Inventory boxes
+have -2 and -1.
 
 ### `tc.context(function(ctx) ... end)`: tell the narrator
 
@@ -122,6 +141,43 @@ Every function above gets `ctx` first.
 | `ctx.check("Sneak", 65)` | Rolls a check with a chance from 1 to 99 percent. Returns `success, roll`. |
 | `ctx.fail("why not")` | Return this to refuse and undo what the function changed. |
 
+**Finding what the player means.** These understand what people type: "the brass lamp", "lamp",
+an alias, `all except the rock`, "to the bridge".
+
+| | |
+|---|---|
+| `ctx.find_item(args, where)` | The id of the item. `where` is `"here"`, `"carried"`, or nothing for both. |
+| `ctx.find_items(args, where)` | A list of ids, for commands that take `all`. Returns `ids, why, all`. |
+| `ctx.find_exit(args)` | The exit: a table with `name`, `to` (room id), `place` (that room's name), `text` (its `ways` text), `way` ("north", "to the bridge") and `compass` (is it a direction?). |
+| `ctx.find_route(args)` | The exits to take to a place they have visited. |
+
+If there is no such thing, they return `nil, why`: return that `why`, and the player is told, or
+asked "Which do you mean...?".
+
+```lua
+tc.command {
+  name = "polish", syntax = "polish <item>", takes = "carried",
+  run = function(ctx, args)
+    local id, why = ctx.find_item(args, "carried")
+    if not id then return why end
+    return "The " .. ctx.name(id) .. " shines."
+  end,
+}
+```
+
+**The world around the player:**
+
+| | |
+|---|---|
+| `ctx.items(where)` | Ids of the items `"here"`, `"carried"`, or both. None of those here in the dark. |
+| `ctx.exits()` | All exits of the room, as tables like `find_exit`'s. |
+| `ctx.ways()` | The exits as a sentence: "You can go north, into the dark hall; or east (Ledge)." |
+| `ctx.describe()` | The room as `/look` shows it. |
+| `ctx.name(id)` | The name of an item or a room. |
+| `ctx.can_see()` | Whether there is light. |
+| `ctx.move_player(room)` | Moves them to a room. |
+| `ctx.run("go north")` | Runs another command, mixins included. Returns `ok, reply`. |
+
 Good to know:
 - `ctx.get` gives you a **copy**. Changing a table changes nothing until you `ctx.set` it back.
 - Give defaults for what may not be there yet: `local n = ctx.get(path) or 0`.
@@ -136,7 +192,6 @@ Everything the game knows is one tree. Paths look like folders:
 | `/world/rooms/<id>` | `name`, `desc`, `exits`, `ways`, `items`, `dark` |
 | `/world/items/<id>` | `name`, `desc`, `aliases`, `portable`, `light`, `lit` |
 | `/world/flags/<name>` | Yours: anything you like |
-| `/world/commands/<name>` | `false` takes a command away, `true` adds it |
 | `/players/<id>` | `location`, `inventory`, and whatever your rules add |
 
 - Keep numbers about the player under the player: `"/players/" .. ctx.player .. "/hp"`. Everything
@@ -149,7 +204,8 @@ Everything the game knows is one tree. Paths look like folders:
 
 ## Recipes
 
-Each has the part of the map it needs, the script, and a walkthrough that plays it. (A
+They go with the standard rules. Each has the part of the map it needs, the script, and a
+walkthrough that plays it. (A
 walkthrough is a test for your scenario: put it in a `.walk` file and run
 `talecraft test my-scenario`.)
 
@@ -415,7 +471,7 @@ expect output contains "don't know"
 > /cast light
 ```
 
-### Your own `/take`
+### Changing `/take`
 
 ```yaml
 start: shrine
@@ -425,7 +481,7 @@ items:
   idol: { name: golden idol }
 ```
 
-To add to a command, mix into it:
+Either edit `scripts/inventory.lua`, or leave it alone and mix into the command:
 
 ```lua
 tc.mixin("command:take", {
@@ -444,8 +500,7 @@ expect output contains "Taken: golden idol. The floor begins to shake."
 expect flag cursed is true
 ```
 
-To replace it altogether, define a command called `take`. To have none, write
-`commands: { take: false }` in the scenario's data.
+To have no `/take` at all, delete it from `inventory.lua`.
 
 ### Winning
 
@@ -483,7 +538,8 @@ expect flag won is true
 - **Keep the game's data in the state, not in Lua variables.** Variables survive an undo and
   are lost when a game is loaded; the state does neither.
 - `math.random` isn't undone or repeated either: use `ctx.roll` and `ctx.check`.
-- Two scripts can't define the same command or tool. Several mixins on one command run in load
+- Two scripts can't define the same command or tool: to write your own `/take`, take the standard
+  one out of `inventory.lua`. Several mixins on one command run in load
   order.
 
 ## Finding mistakes

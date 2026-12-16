@@ -4,7 +4,8 @@ use serde_json::json;
 use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::state::State;
-use talecraft_core::world::{CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics};
+use talecraft_core::world::{CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic};
+use talecraft_script::{Scripts, rules};
 
 const MAP: &str = "---\ndata:\n  start: mouth\n  rooms:\n    mouth: { name: Cave mouth, exits: { n: hall }, items: [lamp] }\n    hall: { name: The hall, exits: { s: mouth } }\n---\n";
 
@@ -61,7 +62,10 @@ fn game() -> Game {
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
-    let mechanics = Mechanics::with(vec![Box::new(Whistle)], Some(Box::new(Hooks)));
+    let mechanics = Scripts::load(rules::files())
+        .into_mechanics()
+        .and(Box::new(Whistle))
+        .hook(Box::new(Hooks));
     let mut game = Game::with_mechanics(state, mechanics);
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     game

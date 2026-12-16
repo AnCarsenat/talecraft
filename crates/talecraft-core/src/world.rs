@@ -1,4 +1,8 @@
-//! Built-in world mechanics and their commands (SPEC §6.2, §8.1).
+//! The world as the state holds it, and the mechanics that act on it (SPEC §6.2, §8.1).
+//!
+//! The core has **no commands of its own**: a scenario's scripts define every one. What
+//! is here is what they build on: finding the item or the exit a player means, describing
+//! a room, and running commands with their mixins.
 //!
 //! State conventions (seeded from docs' `data:` blocks):
 //!
@@ -56,6 +60,34 @@ pub struct CommandSpec {
     pub syntax: String,
     /// One line of help.
     pub help: String,
+    /// What goes after it, for completion and `/actions`.
+    pub takes: Takes,
+    /// Whether a turn passes even when it changes nothing (`/wait`).
+    pub takes_time: bool,
+    /// Words that run it with an argument: `n` for `go north`.
+    pub shortcuts: Vec<(String, String)>,
+}
+
+/// What a command's argument is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Takes {
+    /// Nothing in particular.
+    #[default]
+    Anything,
+    /// A way out of the room. Mixins and the command see its full name: `/go e` and
+    /// `/go to the bridge` are both `east` when the bridge lies east, so a guard on
+    /// `east` holds.
+    Exit,
+    /// A room the player has been in.
+    Place,
+    /// An item lying here.
+    Here,
+    /// An item they carry.
+    Carried,
+    /// An item, here or carried.
+    Item,
+    /// What the mechanic lists ([`Mechanic::choices`]).
+    Listed,
 }
 
 impl CommandSpec {
@@ -66,6 +98,9 @@ impl CommandSpec {
             aliases: aliases.iter().map(|a| (*a).to_owned()).collect(),
             syntax: syntax.to_owned(),
             help: help.to_owned(),
+            takes: Takes::Anything,
+            takes_time: false,
+            shortcuts: Vec::new(),
         }
     }
 
@@ -86,8 +121,8 @@ pub struct ToolDef {
     pub parameters: Value,
 }
 
-/// A bundle of state, rules and commands (SPEC §6). Built-in mechanics implement it
-/// in Rust; scenario scripts implement it through Lua (`talecraft-script`).
+/// A bundle of state, rules and commands (SPEC §6): a scenario's scripts, through Lua
+/// (`talecraft-script`).
 pub trait Mechanic {
     /// The mechanic's name, e.g. `inventory`.
     fn name(&self) -> &'static str;
@@ -114,9 +149,11 @@ pub trait Mechanic {
     fn problems(&self) -> Vec<(String, String)> {
         Vec::new()
     }
-    /// Whether something happens as time passes: then `/wait` makes sense.
-    fn keeps_time(&self) -> bool {
-        false
+    /// What could follow a command that [takes](Takes::Listed) something of its own.
+    /// Works on a copy of the state: writes are lost.
+    fn choices(&self, ctx: &mut Ctx<'_>, command: &str) -> Vec<String> {
+        let _ = (ctx, command);
+        Vec::new()
     }
     /// Side panels for the player. Works on a copy of the state: writes are lost.
     fn panels(&self, ctx: &mut Ctx<'_>) -> Vec<Panel> {
@@ -146,11 +183,209 @@ pub struct Ctx<'a> {
     pub state: &'a mut State,
     /// The player running the command.
     pub player: &'a str,
+    mechanics: &'a Mechanics,
     changes: Vec<Change>,
     subject: Option<String>,
 }
 
-impl Ctx<'_> {
+/// Where to look for an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// In the room, if there is light to see it by.
+    Here,
+    /// In the player's hands.
+    Carried,
+    /// Either.
+    Around,
+}
+
+/// Why a phrase didn't name one thing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotFound {
+    /// What to tell the player.
+    pub text: String,
+    /// The ids it could mean, if it could mean several.
+    pub choices: Vec<String>,
+}
+
+impl From<String> for NotFound {
+    fn from(text: String) -> Self {
+        NotFound {
+            text,
+            choices: Vec::new(),
+        }
+    }
+}
+
+impl<'a> Ctx<'a> {
+    fn new(state: &'a mut State, player: &'a str, mechanics: &'a Mechanics) -> Self {
+        Ctx {
+            state,
+            player,
+            mechanics,
+            changes: Vec::new(),
+            subject: None,
+        }
+    }
+
+    /// Runs another command for the player, mixins included. Its changes join this one's.
+    pub fn run(&mut self, command: &str, args: &str) -> CommandResult {
+        let result = self.mechanics.run(self.state, self.player, command, args);
+        match result {
+            CommandResult::Done {
+                text,
+                changes,
+                subject,
+            } => {
+                self.changes.extend(changes);
+                CommandResult::Done {
+                    text,
+                    changes: Vec::new(),
+                    subject,
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The ids of the items in a place. None of those here when it's too dark to see.
+    pub fn items(&self, place: Place) -> Vec<String> {
+        let mut ids = Vec::new();
+        if place != Place::Here {
+            ids.extend(inventory(self.state, self.player));
+        }
+        if place != Place::Carried
+            && let Some(here) = location(self.state, self.player)
+            && can_see(self.state, self.player)
+        {
+            ids.extend(room_items(self.state, &here));
+        }
+        ids
+    }
+
+    /// The item a phrase names. "It" means this item from now on, if the command works.
+    pub fn find_item(&mut self, phrase: &str, place: Place) -> Result<String, NotFound> {
+        let dark = location(self.state, self.player).is_some() && !self.can_see();
+        if place == Place::Here && dark {
+            return Err("It's too dark to see.".to_owned().into());
+        }
+        match resolve(self.state, &self.items(place), phrase) {
+            Match::One(id) => {
+                self.subject = Some(id.clone());
+                Ok(id)
+            }
+            Match::Many(ids) => Err(which_one(self.state, ids)),
+            Match::None if noun_words(phrase).is_empty() => {
+                Err("You'll have to say which one.".to_owned().into())
+            }
+            Match::None => {
+                let what = noun_phrase(phrase);
+                Err(match place {
+                    Place::Carried => format!("You aren't carrying any {what}."),
+                    _ => format!("You see no {what} here."),
+                }
+                .into())
+            }
+        }
+    }
+
+    /// The items a phrase names, and whether it was "all" (or "all except ..."), which
+    /// may well be none. Sorted by name.
+    pub fn find_items(
+        &mut self,
+        phrase: &str,
+        place: Place,
+    ) -> Result<(Vec<String>, bool), NotFound> {
+        let Some(excluded) = all_except(phrase) else {
+            return Ok((vec![self.find_item(phrase, place)?], false));
+        };
+        let dark = location(self.state, self.player).is_some() && !self.can_see();
+        if place == Place::Here && dark {
+            return Err("It's too dark to see.".to_owned().into());
+        }
+        let mut ids = without(self.state, &self.items(place), &excluded);
+        ids.sort_by_key(|id| item_name(self.state, id));
+        Ok((ids, true))
+    }
+
+    /// The exits of the player's room, as they are told about them.
+    pub fn exits(&self) -> Vec<Way> {
+        location(self.state, self.player)
+            .map(|here| ways(self.state, &here))
+            .unwrap_or_default()
+    }
+
+    /// The ways out as a sentence: "You can go north, into the dark hall; or east."
+    pub fn ways_out(&self) -> Option<String> {
+        ways_out(self.state, &location(self.state, self.player)?)
+    }
+
+    /// The exit a phrase names: a direction, its name, or words from its description.
+    pub fn find_exit(&self, phrase: &str) -> Result<Way, String> {
+        let name = find_exit(self.state, self.player, phrase)?;
+        let way = self.exits().into_iter().find(|way| way.name == name);
+        let way = way.ok_or_else(|| "You can't go that way.".to_owned())?;
+        if way.place.is_none() {
+            return Err(format!(
+                "That way leads nowhere: the exit points at a missing room `{}`.",
+                way.to
+            ));
+        }
+        Ok(way)
+    }
+
+    /// The exits to take, one by one, to a visited place: the shortest known route.
+    pub fn find_route(&self, phrase: &str) -> Result<Vec<Way>, String> {
+        plan_route(self.state, self.player, phrase)
+    }
+
+    /// Moves the player to a room, and remembers both rooms as visited.
+    pub fn move_player(&mut self, to: &str) -> Result<(), String> {
+        if room(self.state, to).is_none() {
+            return Err(format!("there is no room `{to}` to move the player to"));
+        }
+        let mut seen = visited(self.state, self.player);
+        let before = seen.len();
+        if !seen.iter().any(|r| r == to) {
+            seen.push(to.to_owned());
+        }
+        let known = id_list(self.state.get(&format!("/players/{}/visited", self.player)));
+        if seen.len() != before || known.len() != before {
+            let path = format!("/players/{}/visited", self.player);
+            self.set(&path, json!(seen)).map_err(|e| e.to_string())?;
+        }
+        let path = format!("/players/{}/location", self.player);
+        self.set(&path, json!(to)).map_err(|e| e.to_string())
+    }
+
+    /// The room as the player sees it: its name, description, ways out and items.
+    pub fn describe(&self) -> String {
+        describe_room(self.state, self.player)
+    }
+
+    /// Whether there is light enough to see.
+    pub fn can_see(&self) -> bool {
+        can_see(self.state, self.player)
+    }
+
+    /// The name people know an item or a room by.
+    pub fn name(&self, id: &str) -> String {
+        if item(self.state, id).is_none() && room(self.state, id).is_some() {
+            room_name(self.state, id)
+        } else {
+            item_name(self.state, id)
+        }
+    }
+
+    /// Asks the player which of several things they mean, after undoing what was done.
+    pub fn ask(&mut self, text: impl Into<String>, choices: Vec<String>) -> CommandResult {
+        self.roll_back(0);
+        CommandResult::Ask {
+            text: text.into(),
+            choices,
+        }
+    }
+
     /// Writes a value and records the change.
     pub fn set(&mut self, path: &str, value: Value) -> Result<(), StateError> {
         let change = self.state.set(path, value)?;
@@ -256,107 +491,52 @@ impl Ctx<'_> {
     }
 }
 
-/// Whether any item is in a room or in someone's hands.
-fn any_item_about(state: &State) -> bool {
-    let some = |root: &str, list: &str| {
-        let owners = state.get(root).and_then(Value::as_object);
-        let mut owners = owners.into_iter().flatten();
-        owners.any(|(_, owner)| !id_list(owner.get(list)).is_empty())
-    };
-    some("/world/rooms", "items") || some("/players", "inventory")
-}
-
-/// How many of a game's mechanics are built in: they come first.
-const BUILT_IN: usize = 3;
-
-/// The set of mechanics in a game, and command dispatch.
+/// The set of mechanics in a game, and command dispatch. By default there are none: a
+/// scenario's scripts bring every command.
+#[derive(Default)]
 pub struct Mechanics {
     list: Vec<Box<dyn Mechanic>>,
-    hooks: Option<Box<dyn CommandHooks>>,
+    hooks: Vec<Box<dyn CommandHooks>>,
 }
 
 impl Mechanics {
-    /// The built-in mechanics: `rooms`, `inventory` and `flags`.
-    pub fn builtin() -> Self {
-        Self::with(Vec::new(), None)
+    /// These mechanics (from scripts), with optional command hooks (mixins). The first
+    /// one wins a name clash.
+    pub fn with(list: Vec<Box<dyn Mechanic>>, hooks: Option<Box<dyn CommandHooks>>) -> Self {
+        Mechanics {
+            list,
+            hooks: hooks.into_iter().collect(),
+        }
     }
 
-    /// The built-in mechanics, then `extra` ones (e.g. from scripts), with optional
-    /// command hooks (mixins). Built-in commands win a name clash.
-    pub fn with(extra: Vec<Box<dyn Mechanic>>, hooks: Option<Box<dyn CommandHooks>>) -> Self {
-        let mut list: Vec<Box<dyn Mechanic>> =
-            vec![Box::new(Rooms), Box::new(Inventory), Box::new(Flags)];
-        list.extend(extra);
-        Mechanics { list, hooks }
+    /// Adds a mechanic after the others.
+    pub fn and(mut self, mechanic: Box<dyn Mechanic>) -> Self {
+        self.list.push(mechanic);
+        self
     }
 
-    /// Every command, with the mechanic that provides it.
-    pub fn commands(&self) -> Vec<(&'static str, CommandSpec)> {
-        self.list
-            .iter()
-            .flat_map(|m| m.commands().into_iter().map(move |c| (m.name(), c)))
-            .collect()
+    /// Adds command hooks after the others.
+    pub fn hook(mut self, hooks: Box<dyn CommandHooks>) -> Self {
+        self.hooks.push(hooks);
+        self
     }
 
-    /// The scenario's own commands (from its scripts) that are on offer.
-    pub fn own_commands(&self, state: &State) -> Vec<CommandSpec> {
-        self.offered(state, false)
+    /// Every command.
+    pub fn commands(&self) -> Vec<CommandSpec> {
+        self.list.iter().flat_map(|m| m.commands()).collect()
     }
 
-    /// The built-in commands this scenario has: those its world uses, or asks for.
-    pub fn built_in_commands(&self, state: &State) -> Vec<CommandSpec> {
-        self.offered(state, true)
-    }
-
-    fn offered(&self, state: &State, built_in: bool) -> Vec<CommandSpec> {
-        let list = self.list.iter().enumerate();
-        list.filter(|(at, _)| (*at < BUILT_IN) == built_in)
-            .flat_map(|(at, m)| m.commands().into_iter().map(move |spec| (at, spec)))
-            // One of the scenario's own replaces the built-in one of its name.
-            .filter(|(at, spec)| self.find(&spec.name).is_some_and(|(found, _)| found == *at))
-            .filter(|(at, spec)| self.has_command(state, *at, &spec.name))
-            .map(|(_, spec)| spec)
-            .collect()
-    }
-
-    /// The mechanic that answers to a command, and the command. The scenario's own come
-    /// first by name, then the built-in ones by name or alias, then its own aliases.
-    fn find(&self, command: &str) -> Option<(usize, CommandSpec)> {
+    /// The mechanic that answers to a command, and the command: by name, or else by
+    /// alias, or else by shortcut.
+    fn find(&self, command: &str) -> Option<(&dyn Mechanic, CommandSpec)> {
         let all = || {
-            let list = self.list.iter().enumerate();
-            list.flat_map(|(at, m)| m.commands().into_iter().map(move |spec| (at, spec)))
+            let list = self.list.iter();
+            list.flat_map(|m| m.commands().into_iter().map(move |spec| (m.as_ref(), spec)))
         };
         all()
-            .find(|(at, spec)| *at >= BUILT_IN && spec.name == command)
-            .or_else(|| all().find(|(at, spec)| *at < BUILT_IN && spec.name == command))
+            .find(|(_, spec)| spec.name == command)
             .or_else(|| all().find(|(_, spec)| spec.answers_to(command)))
-    }
-
-    /// Whether this scenario has a command: as it says under `commands`, or else if it
-    /// is its own, or its world has a use for it.
-    fn has_command(&self, state: &State, mechanic: usize, name: &str) -> bool {
-        if let Some(said) = flag(state.get("/world/commands"), name) {
-            return said;
-        }
-        if mechanic >= BUILT_IN {
-            return true;
-        }
-        let filled = |path: &str| {
-            let value = state.get(path).and_then(Value::as_object);
-            value.is_some_and(|object| !object.is_empty())
-        };
-        match name {
-            "wait" => self.list.iter().any(|m| m.keeps_time()),
-            "inventory" | "take" | "drop" | "examine" => {
-                filled("/world/items") || any_item_about(state)
-            }
-            "light" | "extinguish" => {
-                let items = state.get("/world/items").and_then(Value::as_object);
-                let mut items = items.into_iter().flatten();
-                items.any(|(_, item)| flag(Some(item), "light") == Some(true))
-            }
-            _ => filled("/world/rooms"),
-        }
+            .or_else(|| all().find(|(_, spec)| spec.shortcuts.iter().any(|(s, _)| s == command)))
     }
 
     /// Every tool the mechanics offer the narrator.
@@ -367,12 +547,7 @@ impl Mechanics {
     /// Ends a turn: every mechanic's [`Mechanic::on_turn`], in order. Returns the lines
     /// to show and the changes made.
     pub fn end_turn(&self, state: &mut State, player: &str) -> (Vec<String>, Vec<Change>) {
-        let mut ctx = Ctx {
-            state,
-            player,
-            changes: Vec::new(),
-            subject: None,
-        };
+        let mut ctx = Ctx::new(state, player, self);
         let lines = self.list.iter().flat_map(|m| m.on_turn(&mut ctx)).collect();
         (lines, ctx.changes)
     }
@@ -385,24 +560,14 @@ impl Mechanics {
     /// The mechanics' side panels. Runs on a copy of the state, so it changes nothing.
     pub fn panels(&self, state: &State, player: &str) -> Vec<Panel> {
         let mut copy = state.clone();
-        let mut ctx = Ctx {
-            state: &mut copy,
-            player,
-            changes: Vec::new(),
-            subject: None,
-        };
+        let mut ctx = Ctx::new(&mut copy, player, self);
         self.list.iter().flat_map(|m| m.panels(&mut ctx)).collect()
     }
 
     /// What the mechanics tell the narrator about now. Runs on a copy of the state.
     pub fn context(&self, state: &State, player: &str) -> Vec<String> {
         let mut copy = state.clone();
-        let mut ctx = Ctx {
-            state: &mut copy,
-            player,
-            changes: Vec::new(),
-            subject: None,
-        };
+        let mut ctx = Ctx::new(&mut copy, player, self);
         self.list.iter().flat_map(|m| m.context(&mut ctx)).collect()
     }
 
@@ -416,172 +581,146 @@ impl Mechanics {
     ) -> CommandResult {
         for mechanic in &self.list {
             if mechanic.tools().iter().any(|t| t.name == name) {
-                let mut ctx = Ctx {
-                    state,
-                    player,
-                    changes: Vec::new(),
-                    subject: None,
-                };
+                let mut ctx = Ctx::new(state, player, self);
                 return mechanic.call_tool(&mut ctx, name, args);
             }
         }
         CommandResult::Unknown
     }
 
-    /// The spec of a command, by name or alias, if the scenario has it.
-    pub fn spec(&self, state: &State, command: &str) -> Option<CommandSpec> {
-        let (at, spec) = self.find(command)?;
-        self.has_command(state, at, &spec.name).then_some(spec)
-    }
-
-    /// Whether there is a command or alias of this name at all, in this scenario or not.
-    pub fn knows(&self, command: &str) -> Option<CommandSpec> {
+    /// The spec of a command, by name, alias or shortcut.
+    pub fn spec(&self, command: &str) -> Option<CommandSpec> {
         self.find(command).map(|(_, spec)| spec)
     }
 
-    /// Runs a command for a player, with the hooks around it. Direction shortcuts
-    /// (`n`, `north`...) mean `go`.
+    /// Runs a command for a player, with the hooks around it.
     pub fn run(&self, state: &mut State, player: &str, command: &str, args: &str) -> CommandResult {
-        let name = match canonical_direction(command) {
-            Some(_) if args.is_empty() && self.own(command).is_none() => "go",
-            _ => command,
-        };
-        match self.spec(state, name) {
-            Some(_) => self.run_any(state, player, command, args),
-            None => CommandResult::Unknown,
-        }
-    }
-
-    /// The scenario's own command of exactly this name.
-    fn own(&self, name: &str) -> Option<CommandSpec> {
-        self.find(name)
-            .filter(|(at, spec)| *at >= BUILT_IN && spec.name == name)
-            .map(|(_, spec)| spec)
-    }
-
-    /// [`Mechanics::run`], also for commands this scenario doesn't have: the engine
-    /// describes the room and the inventory with them.
-    pub(crate) fn run_any(
-        &self,
-        state: &mut State,
-        player: &str,
-        command: &str,
-        args: &str,
-    ) -> CommandResult {
-        let (command, args) = match canonical_direction(command) {
-            Some(direction) if args.is_empty() && self.own(command).is_none() => ("go", direction),
-            _ => (command, args),
-        };
-        let args = args.trim();
-        let Some((at, spec)) = self.find(command) else {
+        let Some((mechanic, spec)) = self.find(command) else {
             return CommandResult::Unknown;
         };
-        let mechanic = &self.list[at];
-        let built_in = at < BUILT_IN;
-        // Mixins see one name per exit: `/go e`, `/e` and `/go to the bridge` are all
-        // "east" when the bridge lies east, so a guard on "east" holds.
-        let exit = match spec.name.as_str() {
-            "go" if built_in => find_exit(state, player, args).ok(),
+        let mut args = args.trim();
+        if !spec.answers_to(command) {
+            // A shortcut brings its own argument: `/n` is all there is to say.
+            if !args.is_empty() {
+                return CommandResult::Unknown;
+            }
+            let shortcut = spec.shortcuts.iter().find(|(s, _)| s == command);
+            args = shortcut.map_or("", |(_, full)| full);
+        }
+        let exit = match spec.takes {
+            Takes::Exit => find_exit(state, player, args).ok(),
             _ => None,
         };
         let args = exit.as_deref().unwrap_or(args);
-        if built_in && spec.name == "travel" {
-            return self.travel(state, player, args);
-        }
-        let mut ctx = Ctx {
-            state,
-            player,
-            changes: Vec::new(),
-            subject: None,
-        };
-        if let Some(hooks) = &self.hooks
-            && let Some(result) = hooks.before(&mut ctx, &spec.name, args)
-        {
-            return result;
+        let mut ctx = Ctx::new(state, player, self);
+        for hooks in &self.hooks {
+            if let Some(result) = hooks.before(&mut ctx, &spec.name, args) {
+                return result;
+            }
         }
         match mechanic.run(&mut ctx, &spec.name, args) {
             CommandResult::Done {
-                text,
+                mut text,
                 changes,
                 subject,
-            } => match &self.hooks {
-                None => CommandResult::Done {
-                    text,
-                    changes,
-                    subject,
-                },
-                Some(hooks) => {
-                    // The hook may record more changes: keep them with the command's.
-                    ctx.changes = changes;
-                    let text = hooks.after(&mut ctx, &spec.name, args, text);
-                    CommandResult::Done {
-                        text,
-                        changes: std::mem::take(&mut ctx.changes),
-                        subject,
-                    }
+            } => {
+                // The hooks may record more changes: keep them with the command's.
+                ctx.changes = changes;
+                for hooks in &self.hooks {
+                    text = hooks.after(&mut ctx, &spec.name, args, text);
                 }
-            },
+                CommandResult::Done {
+                    text,
+                    changes: std::mem::take(&mut ctx.changes),
+                    subject,
+                }
+            }
             other => other,
         }
     }
-}
 
-impl Mechanics {
-    /// `/travel`: walks the route one `go` at a time, so whatever guards a way (mixins
-    /// on `go`) guards it here too. Stops where a step is refused.
-    fn travel(&self, state: &mut State, player: &str, args: &str) -> CommandResult {
-        let mut ctx = Ctx {
-            state,
-            player,
-            changes: Vec::new(),
-            subject: None,
+    /// What could follow a command, for autocompletion: `(name, detail)` pairs, e.g.
+    /// `("brass lamp", "here")`. Only what the player can see, carries or knows.
+    pub fn candidates(&self, state: &State, player: &str, command: &str) -> Vec<(String, String)> {
+        let Some((mechanic, spec)) = self.find(command) else {
+            return Vec::new();
         };
-        if let Some(hooks) = &self.hooks
-            && let Some(result) = hooks.before(&mut ctx, "travel", args)
-        {
-            return result;
-        }
-        let steps = match plan_travel(ctx.state, player, args) {
-            Ok(steps) => steps,
-            Err(text) => return ctx.fail(text),
+        let mut copy = state.clone();
+        let mut ctx = Ctx::new(&mut copy, player, self);
+        let named = |ctx: &Ctx<'_>, place: Place, detail: &str| -> Vec<(String, String)> {
+            let ids = ctx.items(place).into_iter();
+            ids.map(|id| (item_name(ctx.state, &id), detail.to_owned()))
+                .collect()
         };
-        let mut walked = Vec::new();
-        let mut text = String::new();
-        let mut refused = None;
-        for step in &steps {
-            match self.run(ctx.state, player, "go", step) {
-                CommandResult::Done {
-                    text: here,
-                    changes,
-                    ..
-                } => {
-                    ctx.changes.extend(changes);
-                    walked.push(by_way_of(step));
-                    text = here;
-                }
-                CommandResult::Refused { text } | CommandResult::Ask { text, .. } => {
-                    refused = Some(text);
-                    break;
-                }
-                CommandResult::Unknown => break,
+        let mut out: Vec<(String, String)> = match spec.takes {
+            Takes::Anything => Vec::new(),
+            Takes::Here => named(&ctx, Place::Here, "here"),
+            Takes::Carried => named(&ctx, Place::Carried, "carried"),
+            Takes::Item => {
+                let mut all = named(&ctx, Place::Carried, "carried");
+                all.extend(named(&ctx, Place::Here, "here"));
+                all
             }
-        }
-        let Some((last, rest)) = walked.split_last() else {
-            return ctx.fail(refused.unwrap_or_else(|| "You can't go that way.".to_owned()));
+            Takes::Place => {
+                let here = location(state, player);
+                let known = visited(state, player).into_iter();
+                known
+                    .filter(|id| Some(id) != here.as_ref())
+                    .map(|id| (room_name(state, &id), "visited".to_owned()))
+                    .collect()
+            }
+            Takes::Exit => {
+                let exits = ctx.exits().into_iter();
+                exits
+                    .map(|way| {
+                        let detail = way.text.or(way.place).unwrap_or_else(|| "exit".to_owned());
+                        (humanize(&way.name), detail)
+                    })
+                    .collect()
+            }
+            Takes::Listed => {
+                let mut around = named(&ctx, Place::Carried, "carried");
+                around.extend(named(&ctx, Place::Here, "here"));
+                let listed = mechanic.choices(&mut ctx, &spec.name).into_iter();
+                listed
+                    .map(|name| {
+                        let known = around.iter().find(|(item, _)| *item == name);
+                        let detail = known.map(|(_, at)| at.clone()).unwrap_or_default();
+                        (name, detail)
+                    })
+                    .collect()
+            }
         };
-        let path = if rest.is_empty() {
-            last.clone()
-        } else {
-            format!("{}, then {last}", rest.join(", "))
-        };
-        let mut text = format!("You go {path}.\n\n{text}");
-        if let Some(refused) = refused {
-            text.push_str(&format!("\n\n{refused}"));
-        }
-        if let Some(hooks) = &self.hooks {
-            text = hooks.after(&mut ctx, "travel", args, text);
-        }
-        ctx.done(text)
+        out.sort();
+        out.dedup_by(|a, b| a.0 == b.0);
+        out
+    }
+
+    /// What the player can do right here, ready to type: one line per command that takes
+    /// something there is.
+    pub(crate) fn possible_here(&self, state: &State, player: &str) -> Vec<String> {
+        // In the dark, the way you feel along isn't listed.
+        let dark = location(state, player).is_some() && !can_see(state, player);
+        let commands = self.commands().into_iter();
+        commands
+            .filter(|spec| !(dark && spec.takes == Takes::Exit))
+            .filter_map(|spec| {
+                let what: Vec<String> = if spec.takes == Takes::Exit {
+                    let here = location(state, player)?;
+                    let exits = ways(state, &here).into_iter();
+                    exits
+                        .map(|way| match way.place {
+                            Some(place) => format!("{} ({place})", humanize(&way.name)),
+                            None => humanize(&way.name),
+                        })
+                        .collect()
+                } else {
+                    let candidates = self.candidates(state, player, &spec.name).into_iter();
+                    candidates.map(|(name, _)| name).collect()
+                };
+                (!what.is_empty()).then(|| format!("/{} {}", spec.name, what.join(", ")))
+            })
+            .collect()
     }
 }
 
@@ -691,123 +830,9 @@ fn item<'s>(state: &'s State, id: &str) -> Option<&'s Value> {
     state.get(&format!("/world/items/{id}"))
 }
 
-/// What could follow a world command, for autocompletion: `(name, where)` pairs, e.g.
-/// `("brass lamp", "here")` for `take`. Only what the player can see or carries.
-pub fn argument_candidates(state: &State, player: &str, command: &str) -> Vec<(String, String)> {
-    let here = location(state, player);
-    let seen_here = || -> Vec<String> {
-        match &here {
-            Some(room) if can_see(state, player) => room_items(state, room),
-            _ => Vec::new(),
-        }
-    };
-    let named = |ids: Vec<String>, place: &str| -> Vec<(String, String)> {
-        ids.iter()
-            .map(|id| (item_name(state, id), place.to_owned()))
-            .collect()
-    };
-    let mut out = match command {
-        "take" => named(seen_here(), "here"),
-        "drop" => named(inventory(state, player), "carried"),
-        "examine" | "light" | "extinguish" => {
-            let mut all = named(inventory(state, player), "carried");
-            all.extend(named(seen_here(), "here"));
-            all
-        }
-        "travel" => visited(state, player)
-            .iter()
-            .map(|id| (room_name(state, id), "visited".to_owned()))
-            .collect(),
-        "go" => here
-            .as_deref()
-            .map(|id| ways(state, id))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|way| {
-                let detail = way.text.or(way.place).unwrap_or_else(|| "exit".to_owned());
-                (humanize(&way.name), detail)
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    out.sort();
-    out.dedup_by(|a, b| a.0 == b.0);
-    out
-}
-
 /// The full name of a direction (`n` gives `north`); other exit names unchanged.
 pub fn direction_name(word: &str) -> String {
     canonical_direction(word).map_or_else(|| word.to_owned(), str::to_owned)
-}
-
-/// What the player can do right here with the built-in commands, ready to type: one line
-/// per command.
-pub(crate) fn possible_here(state: &State, player: &str, has: &[String]) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut offer = |command: &str, what: Vec<String>| {
-        if !what.is_empty() && has.iter().any(|name| name == command) {
-            lines.push(format!("/{command} {}", what.join(", ")));
-        }
-    };
-    let carried = inventory(state, player);
-    // A story without rooms still has what is in your hands.
-    let here = location(state, player).filter(|_| can_see(state, player));
-    let seen = if let Some(here) = here {
-        let ways = ways(state, &here).into_iter().map(|way| match way.place {
-            Some(place) => format!("{} ({place})", humanize(&way.name)),
-            None => humanize(&way.name),
-        });
-        offer("go", ways.collect());
-        room_items(state, &here)
-    } else {
-        Vec::new()
-    };
-    let is = |id: &String, field: &str| flag(item(state, id), field);
-    let names =
-        |ids: Vec<&String>| sorted_names(state, &ids.into_iter().cloned().collect::<Vec<_>>());
-    let both = || carried.iter().chain(&seen);
-    let visible = visible(state, player);
-    let lights = visible.iter();
-    offer(
-        "light",
-        names(
-            lights
-                .filter(|id| is(id, "light") == Some(true) && is(id, "lit") != Some(true))
-                .collect(),
-        ),
-    );
-    offer(
-        "take",
-        names(
-            seen.iter()
-                .filter(|id| is(id, "portable") != Some(false))
-                .collect(),
-        ),
-    );
-    offer("examine", names(both().collect()));
-    offer("drop", names(carried.iter().collect()));
-    lines
-}
-
-/// The exits of the player's room for the side panel: `north: The hall`, `bridge`.
-pub(crate) fn exit_lines(state: &State, player: &str) -> Vec<String> {
-    let Some(here) = location(state, player) else {
-        return Vec::new();
-    };
-    ways(state, &here)
-        .into_iter()
-        .map(|way| match way.place {
-            Some(place) if canonical_direction(&way.name).is_some() => {
-                format!("{}: {place}", way.name)
-            }
-            _ => humanize(&way.name),
-        })
-        .collect()
-}
-
-/// An item's display name: its `name`, or its id made readable.
-pub fn display_name(state: &State, id: &str) -> String {
-    item_name(state, id)
 }
 
 /// The fields rooms and items have. Others are allowed: scripts may use them.
@@ -906,18 +931,6 @@ pub fn warnings(world: &Value) -> Vec<String> {
     };
     let mut ids: Vec<&String> = rooms.keys().collect();
     ids.sort();
-    let said = world.get("commands").and_then(Value::as_object);
-    let built_in = Mechanics::builtin();
-    for (name, _) in said.into_iter().flatten() {
-        let known = built_in.commands();
-        let near = known.iter().find(|(_, spec)| one_slip(name, &spec.name));
-        if let (None, Some((_, spec))) = (built_in.knows(name), near) {
-            out.push(format!(
-                "`commands` names `{name}`: did you mean `{}`?",
-                spec.name
-            ));
-        }
-    }
     let items = world.get("items").and_then(Value::as_object);
     for (id, item) in items.into_iter().flatten() {
         out.extend(misspelled(&format!("item `{id}`"), item, &ITEM_FIELDS));
@@ -980,13 +993,28 @@ pub fn warnings(world: &Value) -> Vec<String> {
 }
 
 /// An exit, as the player is told about it.
-struct Way {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Way {
     /// Its name: a direction in full (`east`) or a place (`bridge`).
-    name: String,
+    pub name: String,
+    /// The id of the room it leads to.
+    pub to: String,
     /// What the scenario says about it, e.g. `over the rope bridge`.
-    text: Option<String>,
-    /// The name of the room it leads to.
-    place: Option<String>,
+    pub text: Option<String>,
+    /// The name of the room it leads to, if there is such a room.
+    pub place: Option<String>,
+}
+
+impl Way {
+    /// Whether it is a direction rather than a place.
+    pub fn is_compass(&self) -> bool {
+        canonical_direction(&self.name).is_some()
+    }
+
+    /// How it reads in a sentence: `north`, or `to the bridge`.
+    pub fn spoken(&self) -> String {
+        by_way_of(&self.name)
+    }
 }
 
 /// A room's exits: compass order first, then the named ones.
@@ -1016,7 +1044,12 @@ fn ways(state: &State, room_id: &str) -> Vec<Way> {
                 .as_str()
                 .filter(|id| room(state, id).is_some())
                 .map(|id| room_name(state, id));
-            Way { name, text, place }
+            Way {
+                name,
+                to: to.as_str().unwrap_or_default().to_owned(),
+                text,
+                place,
+            }
         })
         .collect();
     ways.sort_by(|a, b| (order(&a.name), &a.name).cmp(&(order(&b.name), &b.name)));
@@ -1032,7 +1065,7 @@ fn ways_out(state: &State, room_id: &str) -> Option<String> {
     let words: Vec<String> = ways
         .into_iter()
         .map(|way| {
-            let compass = canonical_direction(&way.name).is_some();
+            let compass = way.is_compass();
             match (way.text, way.place) {
                 (Some(text), _) if compass => format!("{}, {text}", way.name),
                 (Some(text), _) => text,
@@ -1162,7 +1195,7 @@ fn sorted_names(state: &State, ids: &[String]) -> Vec<String> {
     names
 }
 
-fn describe_room(state: &State, player: &str) -> String {
+pub(crate) fn describe_room(state: &State, player: &str) -> String {
     if !can_see(state, player) {
         return "It is pitch black. You can't see a thing.".to_owned();
     }
@@ -1279,7 +1312,7 @@ fn resolve(state: &State, candidates: &[String], phrase: &str) -> Match {
     }
 }
 
-fn which_one(state: &State, ids: Vec<String>) -> CommandResult {
+fn which_one(state: &State, ids: Vec<String>) -> NotFound {
     let names: Vec<String> = ids
         .iter()
         .map(|id| format!("the {}", item_name(state, id)))
@@ -1288,114 +1321,14 @@ fn which_one(state: &State, ids: Vec<String>) -> CommandResult {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
         _ => names.join(""),
     };
-    CommandResult::Ask {
+    NotFound {
         text: format!("Which do you mean, {list}?"),
         choices: ids,
     }
 }
 
-fn write_list(ctx: &mut Ctx<'_>, path: &str, ids: &[String]) -> Result<(), StateError> {
-    ctx.set(path, json!(ids))
-}
-
 // ---------------------------------------------------------------------------------
-// Mechanics
-
-struct Rooms;
-
-fn room_commands() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("look", &["l"], "look", "Describe where you are."),
-        CommandSpec::new(
-            "exits",
-            &["ways"],
-            "exits",
-            "Say which ways lead out of here.",
-        ),
-        CommandSpec::new(
-            "go",
-            &["walk"],
-            "go <where>",
-            "Move: a direction (north, or n) or a place you can see from here.",
-        ),
-        CommandSpec::new(
-            "travel",
-            &[],
-            "travel <place>",
-            "Walk a known route to a place you have visited.",
-        ),
-        CommandSpec::new("wait", &["z"], "wait", "Let time pass."),
-    ]
-}
-
-impl Mechanic for Rooms {
-    fn name(&self) -> &'static str {
-        "rooms"
-    }
-
-    fn commands(&self) -> Vec<CommandSpec> {
-        room_commands()
-    }
-
-    fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
-        match command {
-            "look" => ctx.done(describe_room(ctx.state, ctx.player)),
-            "exits" => {
-                let here = location(ctx.state, ctx.player);
-                let text = here
-                    .as_deref()
-                    .and_then(|h| ways_out(ctx.state, h))
-                    .unwrap_or_else(|| "There is no way out that you can see.".to_owned());
-                ctx.done(text)
-            }
-            "go" => go(ctx, args),
-            // `travel` is walked by [`Mechanics::travel`], one `go` at a time.
-            "wait" => ctx.done("Time passes."),
-            _ => CommandResult::Unknown,
-        }
-    }
-}
-
-fn go(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
-    let exit = match find_exit(ctx.state, ctx.player, args) {
-        Ok(exit) => exit,
-        Err(text) => return ctx.fail(text),
-    };
-    let here = location(ctx.state, ctx.player).unwrap_or_default();
-    let target = room(ctx.state, &here)
-        .and_then(|r| r.get("exits"))
-        .and_then(Value::as_object)
-        .and_then(|exits| exits.iter().find(|(key, _)| direction_name(key) == exit))
-        .and_then(|(_, target)| target.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    if room(ctx.state, &target).is_none() {
-        return ctx.fail(format!(
-            "That way leads nowhere: the exit points at a missing room `{target}`."
-        ));
-    }
-    if let Err(e) = move_to(ctx, &here, &target) {
-        return ctx.fail(e.to_string());
-    }
-    let description = describe_room(ctx.state, ctx.player);
-    ctx.done(description)
-}
-
-/// Moves the player and remembers both rooms as visited (for `/travel`).
-fn move_to(ctx: &mut Ctx<'_>, from: &str, to: &str) -> Result<(), StateError> {
-    let mut seen = visited(ctx.state, ctx.player);
-    let before = seen.len();
-    for room in [from, to] {
-        if !seen.iter().any(|r| r == room) {
-            seen.push(room.to_owned());
-        }
-    }
-    if seen.len() != before {
-        let path = format!("/players/{}/visited", ctx.player);
-        ctx.set(&path, json!(seen))?;
-    }
-    let path = format!("/players/{}/location", ctx.player);
-    ctx.set(&path, json!(to))
-}
+// Routes, and "all"
 
 /// Rooms the player has been in (the current one included).
 fn visited(state: &State, player: &str) -> Vec<String> {
@@ -1415,8 +1348,8 @@ fn room_name(state: &State, id: &str) -> String {
         .map_or_else(|| humanize(id), str::to_owned)
 }
 
-/// `/travel <place>`: the shortest route through visited rooms, walked in one go.
-fn plan_travel(state: &State, player: &str, args: &str) -> Result<Vec<String>, String> {
+/// The shortest route through visited rooms to the place a phrase names.
+fn plan_route(state: &State, player: &str, args: &str) -> Result<Vec<Way>, String> {
     let wanted = noun_words(args);
     if wanted.is_empty() {
         return Err("Travel where? You can go to places you have visited.".to_owned());
@@ -1455,7 +1388,16 @@ fn plan_travel(state: &State, player: &str, args: &str) -> Result<Vec<String>, S
             room_name(state, &target)
         ));
     };
-    Ok(route)
+    let mut at = here;
+    let mut steps = Vec::new();
+    for name in route {
+        let Some(way) = ways(state, &at).into_iter().find(|way| way.name == name) else {
+            break;
+        };
+        at = way.to.clone();
+        steps.push(way);
+    }
+    Ok(steps)
 }
 
 /// Directions of the shortest path from `from` to `to` through `known` rooms.
@@ -1492,93 +1434,6 @@ fn route(state: &State, known: &[String], from: &str, to: &str) -> Option<Vec<St
         }
     }
     None
-}
-
-struct Inventory;
-
-fn inventory_commands() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new(
-            "inventory",
-            &["i", "inv"],
-            "inventory",
-            "List what you carry.",
-        ),
-        CommandSpec::new(
-            "take",
-            &["get", "pick"],
-            "take <item>",
-            "Pick something up.",
-        ),
-        CommandSpec::new("drop", &[], "drop <item>", "Put something down."),
-        CommandSpec::new(
-            "examine",
-            &["x"],
-            "examine <item>",
-            "Look closely at something.",
-        ),
-        CommandSpec::new(
-            "light",
-            &[],
-            "light <item>",
-            "Light a lamp, torch or candle.",
-        ),
-        CommandSpec::new(
-            "extinguish",
-            &["douse"],
-            "extinguish <item>",
-            "Put a light out.",
-        ),
-    ]
-}
-
-impl Mechanic for Inventory {
-    fn name(&self) -> &'static str {
-        "inventory"
-    }
-
-    fn commands(&self) -> Vec<CommandSpec> {
-        inventory_commands()
-    }
-
-    fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
-        match command {
-            "inventory" => {
-                let carried = inventory(ctx.state, ctx.player);
-                if carried.is_empty() {
-                    ctx.done("You are empty-handed.")
-                } else {
-                    let names = sorted_names(ctx.state, &carried).join(", ");
-                    ctx.done(format!("You are carrying: {names}."))
-                }
-            }
-            "take" => take(ctx, args),
-            "drop" => drop_item(ctx, args),
-            "examine" => examine(ctx, args),
-            "light" => set_lit(ctx, args, true),
-            "extinguish" => set_lit(ctx, args, false),
-            _ => CommandResult::Unknown,
-        }
-    }
-}
-
-fn capitalized(verb: &str) -> String {
-    let mut chars = verb.chars();
-    chars
-        .next()
-        .map(|c| c.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-/// Items the player can see: what they carry, plus the room's items if it isn't dark.
-fn visible(state: &State, player: &str) -> Vec<String> {
-    let mut ids = inventory(state, player);
-    if can_see(state, player)
-        && let Some(here) = location(state, player)
-    {
-        ids.extend(room_items(state, &here));
-    }
-    ids
 }
 
 /// `all` and `all except a and b`: the excluded phrases, or `None` if not "all".
@@ -1618,188 +1473,4 @@ fn without(state: &State, candidates: &[String], excluded: &[String]) -> Vec<Str
         })
         .cloned()
         .collect()
-}
-
-/// Runs `one` for each item, one line per item, as in Inform: `brass key: Taken.`
-fn for_each_item(
-    ctx: &mut Ctx<'_>,
-    mut ids: Vec<String>,
-    one: fn(&mut Ctx<'_>, &str) -> CommandResult,
-) -> CommandResult {
-    ids.sort_by_key(|id| item_name(ctx.state, id));
-    let mut lines = Vec::new();
-    // Kept aside while each item runs: a refusal inside `one` reverts only its own
-    // changes, never the items handled before it.
-    let mut kept = std::mem::take(&mut ctx.changes);
-    for id in ids {
-        let name = item_name(ctx.state, &id);
-        let text = match one(ctx, &format!("={id}")) {
-            CommandResult::Done { text, changes, .. } => {
-                kept.extend(changes);
-                text.split(':').next().unwrap_or_default().trim().to_owned() + "."
-            }
-            CommandResult::Refused { text } | CommandResult::Ask { text, .. } => text,
-            CommandResult::Unknown => String::new(),
-        };
-        lines.push(format!("{name}: {text}"));
-    }
-    ctx.changes = kept;
-    ctx.subject = None;
-    ctx.done(lines.join("\n"))
-}
-
-fn take(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
-    if noun_words(args).is_empty() {
-        return ctx.fail("Take what?");
-    }
-    if let Some(excluded) = all_except(args) {
-        if !can_see(ctx.state, ctx.player) {
-            return ctx.fail("It's too dark to see.");
-        }
-        let here = location(ctx.state, ctx.player).unwrap_or_default();
-        let ids = without(ctx.state, &room_items(ctx.state, &here), &excluded);
-        if ids.is_empty() {
-            return ctx.fail("There is nothing here to take.");
-        }
-        return for_each_item(ctx, ids, take);
-    }
-    if !can_see(ctx.state, ctx.player) {
-        return ctx.fail("It's too dark to see.");
-    }
-    let Some(here) = location(ctx.state, ctx.player) else {
-        return ctx.fail("You are nowhere at all.");
-    };
-    let mut items = room_items(ctx.state, &here);
-    let id = match resolve(ctx.state, &items, args) {
-        Match::One(id) => id,
-        Match::Many(ids) => return which_one(ctx.state, ids),
-        Match::None => {
-            let carried = inventory(ctx.state, ctx.player);
-            return match resolve(ctx.state, &carried, args) {
-                Match::One(id) => {
-                    let name = item_name(ctx.state, &id);
-                    ctx.fail(format!("You already have the {name}."))
-                }
-                _ => ctx.fail(format!("You see no {} here.", noun_phrase(args))),
-            };
-        }
-    };
-    let name = item_name(ctx.state, &id);
-    if flag(item(ctx.state, &id), "portable") == Some(false) {
-        return ctx.fail(format!("The {name} won't budge."));
-    }
-    items.retain(|i| *i != id);
-    let mut carried = inventory(ctx.state, ctx.player);
-    carried.push(id.clone());
-    ctx.subject = Some(id);
-    let room_path = format!("/world/rooms/{here}/items");
-    let inventory_path = format!("/players/{}/inventory", ctx.player);
-    if let Err(e) = write_list(ctx, &room_path, &items)
-        .and_then(|()| write_list(ctx, &inventory_path, &carried))
-    {
-        return ctx.fail(e.to_string());
-    }
-    ctx.done(format!("Taken: {name}."))
-}
-
-fn drop_item(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
-    if noun_words(args).is_empty() {
-        return ctx.fail("Drop what?");
-    }
-    if let Some(excluded) = all_except(args) {
-        let ids = without(ctx.state, &inventory(ctx.state, ctx.player), &excluded);
-        if ids.is_empty() {
-            return ctx.fail("You aren't carrying anything.");
-        }
-        return for_each_item(ctx, ids, drop_item);
-    }
-    let Some(here) = location(ctx.state, ctx.player) else {
-        return ctx.fail("You are nowhere at all.");
-    };
-    let mut carried = inventory(ctx.state, ctx.player);
-    let id = match resolve(ctx.state, &carried, args) {
-        Match::One(id) => id,
-        Match::Many(ids) => return which_one(ctx.state, ids),
-        Match::None => {
-            return ctx.fail(format!("You aren't carrying any {}.", noun_phrase(args)));
-        }
-    };
-    let name = item_name(ctx.state, &id);
-    carried.retain(|i| *i != id);
-    let mut items = room_items(ctx.state, &here);
-    items.push(id.clone());
-    ctx.subject = Some(id);
-    let inventory_path = format!("/players/{}/inventory", ctx.player);
-    let room_path = format!("/world/rooms/{here}/items");
-    if let Err(e) = write_list(ctx, &inventory_path, &carried)
-        .and_then(|()| write_list(ctx, &room_path, &items))
-    {
-        return ctx.fail(e.to_string());
-    }
-    ctx.done(format!("Dropped: {name}."))
-}
-
-fn examine(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
-    if noun_words(args).is_empty() {
-        return ctx.fail("Examine what?");
-    }
-    let seen = visible(ctx.state, ctx.player);
-    match resolve(ctx.state, &seen, args) {
-        Match::One(id) => {
-            let name = item_name(ctx.state, &id);
-            ctx.subject = Some(id.clone());
-            let text = item(ctx.state, &id)
-                .and_then(|i| i.get("desc"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("You see nothing special about the {name}."));
-            ctx.done(text)
-        }
-        Match::Many(ids) => which_one(ctx.state, ids),
-        Match::None => ctx.fail(format!("You see no {} here.", noun_phrase(args))),
-    }
-}
-
-fn set_lit(ctx: &mut Ctx<'_>, args: &str, lit: bool) -> CommandResult {
-    let verb = if lit { "light" } else { "extinguish" };
-    if noun_words(args).is_empty() {
-        return ctx.fail(format!("{} what?", capitalized(verb)));
-    }
-    let seen = visible(ctx.state, ctx.player);
-    let id = match resolve(ctx.state, &seen, args) {
-        Match::One(id) => id,
-        Match::Many(ids) => return which_one(ctx.state, ids),
-        Match::None => return ctx.fail(format!("You see no {} here.", noun_phrase(args))),
-    };
-    let name = item_name(ctx.state, &id);
-    if flag(item(ctx.state, &id), "light") != Some(true) {
-        return ctx.fail(format!("You can't {verb} the {name}."));
-    }
-    if flag(item(ctx.state, &id), "lit") == Some(lit) {
-        let already = if lit { "already lit" } else { "not lit" };
-        return ctx.fail(format!("The {name} is {already}."));
-    }
-    if let Err(e) = ctx.set(&format!("/world/items/{id}/lit"), json!(lit)) {
-        return ctx.fail(e.to_string());
-    }
-    ctx.subject = Some(id);
-    let now = if lit { "now lit" } else { "now dark" };
-    ctx.done(format!("The {name} is {now}."))
-}
-
-/// Flags: named values under `/world/flags`, set by scripts and tools. No commands.
-struct Flags;
-
-impl Mechanic for Flags {
-    fn name(&self) -> &'static str {
-        "flags"
-    }
-
-    fn commands(&self) -> Vec<CommandSpec> {
-        Vec::new()
-    }
-
-    fn run(&self, _ctx: &mut Ctx<'_>, _command: &str, _args: &str) -> CommandResult {
-        CommandResult::Unknown
-    }
 }
