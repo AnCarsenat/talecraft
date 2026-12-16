@@ -13,6 +13,7 @@ data:
       name: Cave mouth
       desc: A cold wind blows from the dark.
       exits: { north: hall, e: ledge }
+      ways: { north: into the dark hall }
       items: [lamp, rock, brass_key]
     hall:
       name: The hall
@@ -69,7 +70,11 @@ fn look_describes_the_room_exits_and_items() {
         t.starts_with("Cave mouth\nA cold wind blows from the dark."),
         "{t}"
     );
-    assert!(t.contains("Exits: east, north."), "{t}");
+    assert!(
+        t.contains("You can go north, into the dark hall; or east."),
+        "{t}"
+    );
+    assert!(!t.contains("Exits:"), "no bare list: {t}");
     assert!(
         t.contains("You see: big rock, brass key, brass lamp."),
         "{t}"
@@ -173,7 +178,7 @@ fn go_follows_exits_by_full_or_short_name() {
     let (mut state, m) = world();
     assert_eq!(
         text(&m.run(&mut state, "ana", "go", "e")),
-        "Ledge\nExits: west."
+        "Ledge\nYou can go west."
     );
     assert_eq!(
         text(&m.run(&mut state, "ana", "w", "")),
@@ -375,4 +380,41 @@ fn a_refusal_in_the_middle_of_take_all_keeps_the_items_before_it() {
         state.revert(change).unwrap();
     }
     assert_eq!(state.to_json(), before, "the whole take-all undoes as one");
+}
+
+#[test]
+fn exits_lists_the_ways_out_in_words() {
+    let (mut state, m) = world();
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "exits", "")),
+        "You can go north, into the dark hall; or east."
+    );
+    m.run(&mut state, "ana", "go", "e");
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "exits", "")),
+        "You can go west."
+    );
+}
+
+#[test]
+fn descriptions_that_promise_a_missing_way_are_warned_about() {
+    let world = serde_json::json!({
+        "rooms": {
+            "hall": {
+                "desc": "To the north, a door. Northwest lies nothing. Sunlight falls eastward.",
+                "exits": { "n": "yard" },
+                "ways": { "west": "through a crack" }
+            },
+            "yard": { "desc": "Open sky. Southern winds.", "exits": { "south": "hall" } }
+        }
+    });
+    let warnings = talecraft_core::world::warnings(&world);
+    assert_eq!(
+        warnings,
+        vec![
+            "room `hall` mentions `northwest` but has no northwest exit".to_owned(),
+            "room `hall` has `ways` text for `west`, which is not one of its exits".to_owned(),
+        ],
+        "whole words only: `eastward` and `Southern` don't count"
+    );
 }

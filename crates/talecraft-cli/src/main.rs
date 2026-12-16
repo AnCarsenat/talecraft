@@ -2309,7 +2309,11 @@ fn report(s: &Scenario, world: Option<&State>, errors: &[String]) -> String {
         let _ = writeln!(out, "  world: {}", world_summary(world));
     }
 
-    for warning in &s.warnings {
+    let world_warnings = world
+        .and_then(|w| w.get("/world"))
+        .map(talecraft_core::world::warnings)
+        .unwrap_or_default();
+    for warning in s.warnings.iter().chain(&world_warnings) {
         let _ = writeln!(out, "warning: {warning}");
     }
     for error in errors {
@@ -2331,7 +2335,7 @@ fn report(s: &Scenario, world: Option<&State>, errors: &[String]) -> String {
         s.scripts.len(),
         s.walkthroughs.len(),
         s.assets.len(),
-        s.warnings.len()
+        s.warnings.len() + world_warnings.len()
     );
     out
 }

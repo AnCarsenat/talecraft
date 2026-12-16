@@ -188,7 +188,7 @@ fn again_repeats_the_last_command() {
     say(&mut g, "/n");
     assert_eq!(
         say(&mut g, "/s"),
-        "Cave mouth\nExits: north.\nYou see: brass key, brass lamp, iron key."
+        "Cave mouth\nYou can go north.\nYou see: brass key, brass lamp, iron key."
     );
     say(&mut g, "/n");
     assert_eq!(
