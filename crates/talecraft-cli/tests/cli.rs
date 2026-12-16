@@ -1094,3 +1094,26 @@ fn mechanics_in_a_save_load_with_it_and_can_be_kept_in_the_scenario() {
     let out = play_lines(home.path(), "/dance\n/quit\n");
     assert!(out.contains("You dance."), "new games have it: {out}");
 }
+
+#[test]
+fn narrator_tools_run_from_the_input_line() {
+    let home = TempDir::new().unwrap();
+    let out = play_named(
+        home.path(),
+        "night-heist",
+        "!tool\n!raise_alarm a dropped glass\n!tool get_state /world/flags/alarm\n!tool raise_alarm\n/undo\n!tool get_state /world/flags/alarm\n!tool nope\n/quit\n",
+    );
+    assert!(out.contains("!raise_alarm reason=<string>"), "{out}");
+    assert!(
+        out.contains("⚙ raise_alarm → Bells start ringing in the townhouse (a dropped glass)."),
+        "{out}"
+    );
+    assert!(out.contains("⚙ get_state → true"), "{out}");
+    assert!(out.contains("⚙ raise_alarm ✗ It needs `reason`"), "{out}");
+    assert!(
+        out.contains("Undone: !raise_alarm a dropped glass"),
+        "{out}"
+    );
+    assert!(out.contains("⚙ get_state → false"), "undone: {out}");
+    assert!(out.contains("There is no tool `nope`"), "{out}");
+}

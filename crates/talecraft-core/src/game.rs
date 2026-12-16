@@ -61,7 +61,12 @@ pub struct Completion {
 
 /// Developer commands (`!`): (completion, usage, help). `state` and `history` are
 /// answered by the core; the frontend answers the rest.
-pub const DEV_COMMANDS: [(&str, &str, &str); 11] = [
+pub const DEV_COMMANDS: [(&str, &str, &str); 12] = [
+    (
+        "!tool ",
+        "!tool [name] [args]",
+        "Run one of the narrator's tools yourself, or list them.",
+    ),
     (
         "!mechanics",
         "!mechanics",
@@ -605,6 +610,13 @@ impl Game {
             }
         } else if text.starts_with('!') && !text.contains(' ') {
             let typed = text.to_lowercase();
+            // The scenario's own tools too: `!raise_alarm` runs one.
+            let tools = self.tools().into_iter().map(|tool| Completion {
+                text: format!("!{} ", tool.name),
+                label: format!("!{}", tool.name),
+                detail: tool.description,
+            });
+            let tools = tools.filter(|c| c.label.starts_with(typed.as_str()));
             DEV_COMMANDS
                 .iter()
                 .filter(|(name, _, _)| name.trim_end().starts_with(typed.as_str()))
@@ -613,6 +625,7 @@ impl Game {
                     label: (*usage).to_owned(),
                     detail: (*help).to_owned(),
                 })
+                .chain(tools)
                 .collect()
         } else if text.starts_with('@') && !text.contains(' ') {
             vec![Completion {

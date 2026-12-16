@@ -144,7 +144,17 @@ impl Narrator {
         self
     }
 
-    fn mcp_tools(&self) -> Vec<ToolSpec> {
+    /// The MCP server hub that has the tool `name`.
+    pub(crate) fn mcp_hub(&self, name: &str) -> Option<&talecraft_mcp::Hub> {
+        self.mcp.as_ref().filter(|hub| hub.has(name))
+    }
+
+    /// The scenario docs the narrator may read.
+    pub(crate) fn readable_docs(&self) -> &[Doc] {
+        &self.docs
+    }
+
+    pub(crate) fn mcp_tools(&self) -> Vec<ToolSpec> {
         self.mcp
             .iter()
             .flat_map(|hub| hub.tools())
@@ -743,7 +753,7 @@ Scenario:\n{scenario}",
         }
     }
 
-    fn remember(&mut self, player: &str, typed: &str, narration: &str) {
+    pub(crate) fn remember(&mut self, player: &str, typed: &str, narration: &str) {
         self.history
             .push(Message::user(format!("{player}: {typed}")));
         self.history.push(Message::assistant(narration));
@@ -844,7 +854,7 @@ fn lore_text(lore: &[&Doc]) -> String {
 }
 
 /// The tools the scenario adds (e.g. `tc.tool` in scripts).
-fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
+pub(crate) fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
     game.tools()
         .into_iter()
         .map(|t| ToolSpec {
@@ -1213,6 +1223,34 @@ fn get_state_spec() -> ToolSpec {
 }
 
 /// Runs one tool call (SPEC §10.2 E) and returns the text for the model.
+/// The built-in tools that make sense outside a story turn (see [`crate::by_hand`]).
+/// Not `run_command` (type the command) or `offer_choices`.
+pub(crate) fn built_in_tools(game: &Game) -> Vec<ToolSpec> {
+    let mut list = vec![skill_check_spec(), edit_state_spec()];
+    if game.can_script() {
+        list.push(mechanic_spec());
+    }
+    list.extend(tools(true));
+    list
+}
+
+/// Runs a scenario tool or a built-in one for a person. Errors start with `error: `.
+pub(crate) fn run_by_hand(
+    game: &mut Game,
+    docs: &[Doc],
+    player: &str,
+    call: &ToolCall,
+    changes: &mut Vec<Change>,
+) -> String {
+    let mut lines = Vec::new();
+    match call.name.as_str() {
+        "skill_check" => skill_check(game, call, changes, &mut lines),
+        "edit_state" => edit_state(game, call, changes, &mut lines),
+        "mechanic" => mechanic(game, player, call, changes, &mut lines),
+        _ => run_tool(game, docs, player, call, false, changes, &mut lines),
+    }
+}
+
 fn run_tool(
     game: &mut Game,
     docs: &[Doc],

@@ -11,6 +11,7 @@ use clap::{Parser, Subcommand};
 mod setup;
 use serde_json::Value;
 use talecraft_ai::agent::Narrator;
+use talecraft_ai::by_hand;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::detect::{detect, local_candidates};
 use talecraft_ai::provider::Provider;
@@ -1990,6 +1991,38 @@ impl Session<'_> {
         }
     }
 
+    /// `!tool`: every tool the narrator has, with its arguments.
+    fn list_tools(&self) -> String {
+        let mut lines = vec!["The narrator's tools, to run yourself:".to_owned()];
+        for tool in by_hand::tools(self.game, self.narrator.as_deref()) {
+            let about = tool.description.split(". ").next().unwrap_or_default();
+            lines.push(format!("  !{}", by_hand::usage(&tool)));
+            let short: String = about.trim_end_matches('.').chars().take(90).collect();
+            let more = if about.chars().count() > 91 {
+                "…"
+            } else {
+                ""
+            };
+            lines.push(format!("      {short}{more}"));
+        }
+        lines.push(
+            "Arguments: name=value pairs (quote values with spaces), a JSON object, or just the \
+             value when a tool needs one."
+                .to_owned(),
+        );
+        lines.join("\n")
+    }
+
+    /// `!tool <name> [args]`: runs one of them.
+    fn run_tool(&mut self, name: &str, args: &str) -> String {
+        let narrator = self.narrator.as_deref_mut();
+        let run = by_hand::run(self.game, narrator, PLAYER, name, args);
+        match self.runtime.block_on(run) {
+            Ok(text) => format!("⚙ {name} → {text}"),
+            Err(e) => format!("⚙ {name} ✗ {e}"),
+        }
+    }
+
     /// `!keep`: writes the mechanics added in this game into the scenario's scripts.
     fn keep(&mut self) -> String {
         let Some(dir) = self.saves.map(|s| s.path.clone()) else {
@@ -2148,6 +2181,22 @@ impl Session<'_> {
             "edit" => self.edit(args.trim()),
             "reload" => self.reload(),
             "keep" => self.keep(),
+            "tool" | "tools" => {
+                let args = args.trim();
+                match args.split_once(char::is_whitespace) {
+                    Some((name, args)) => self.run_tool(name, args),
+                    None if !args.is_empty() => self.run_tool(args, ""),
+                    None => self.list_tools(),
+                }
+            }
+            // `!raise_alarm` is short for `!tool raise_alarm`.
+            other
+                if by_hand::tools(self.game, self.narrator.as_deref())
+                    .iter()
+                    .any(|t| t.name == other) =>
+            {
+                self.run_tool(other, args)
+            }
             other => format!("Unknown developer command `!{other}`. Type !help for the list."),
         }
     }

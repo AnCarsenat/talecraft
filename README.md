@@ -257,7 +257,7 @@ Everything goes through one input line:
 | `?` | Ask a question that changes nothing | `? what exits are there` |
 | `~` | Write a line of narration yourself | `~ Thunder rolls over the docks.` |
 | `#` | Chat with other players | `# brb` |
-| `!` | Developer commands: usage, logs, state, folders | `!usage` · `!logs` · `!open saves` |
+| `!` | Developer commands: usage, logs, state, folders, and any tool only the narrator can use | `!usage` · `!open saves` · `!tool` · `!raise_alarm smoke` |
 
 Your game saves itself after every turn: **Continue** on the main menu picks up where you
 left off. `/save before-the-hall` keeps a named save, `/load` lists your saves, and
