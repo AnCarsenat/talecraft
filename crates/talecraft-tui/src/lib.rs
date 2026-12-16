@@ -392,6 +392,8 @@ impl Tui {
         // not at all: then half-blocks, which every colour terminal can show).
         let picker = ratatui_image::picker::Picker::from_query_stdio()
             .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
+        // After the query: its answer is easier to read in the plain key mode.
+        detailed_keys(true);
         Tui {
             terminal,
             picker,
@@ -448,9 +450,11 @@ impl Tui {
     /// Gives the terminal back while `f` runs (for plain prompts, like a hidden key),
     /// then takes it over again.
     pub fn suspend<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        detailed_keys(false);
         ratatui::restore();
         let result = f();
         self.terminal = ratatui::init();
+        detailed_keys(true);
         result
     }
 
@@ -506,8 +510,27 @@ impl Tui {
     }
 }
 
+/// Asks the terminal to tell keys like Shift+Enter and Ctrl+Backspace apart (the kitty
+/// keyboard protocol), or stops asking. Terminals without it ignore the request.
+fn detailed_keys(on: bool) {
+    use ratatui::crossterm::event::{
+        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    };
+    use ratatui::crossterm::execute;
+    // Failing is fine: Alt+Enter, Ctrl+J and Ctrl+W work everywhere.
+    let _ = if on {
+        execute!(
+            io::stdout(),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )
+    } else {
+        execute!(io::stdout(), PopKeyboardEnhancementFlags)
+    };
+}
+
 impl Drop for Tui {
     fn drop(&mut self) {
+        detailed_keys(false);
         ratatui::restore();
     }
 }
