@@ -35,11 +35,17 @@ Guidelines:\n\
 - 3 to 8 rooms, a clear goal the player can reach, and at least one small puzzle (an item \
 that opens a way, a light for a dark room, a person who wants something).\n\
 - Room and item ids are short lowercase words joined by underscores, e.g. cellar_door.\n\
-- Exits map a direction (north, south, east, west, up, down, in, out) to a room id. Make \
-them two-way unless a one-way passage is part of the story.\n\
-- For every exit, `ways` gives a short phrase saying how that way looks, starting with a \
-preposition, e.g. `\"east\": \"over the rope bridge to Harrowmere\"`. The player sees \
-\"You can go east, over the rope bridge to Harrowmere\". A room's `desc` must not name \
+- Exits map a name to a room id. Name an exit the way someone standing there would say it: \
+usually the place it leads to, as a short id (field, bridge, trail, kitchen, upstairs), so \
+that the player knows where they are going. Use compass directions only where finding the way \
+is part of the game (a maze, a wilderness, a dungeon to map). up, down, in and out are fine \
+anywhere. Make exits two-way unless a one-way passage is part of the story.\n\
+- For every exit, `ways` gives a short phrase saying where it goes, starting with a \
+preposition. For a named exit it stands alone, so it must contain the place: `\"field\": \
+\"to the field of stones\"`, `\"bridge\": \"towards the bridge, where the old woman sits\"`. \
+The player sees \"You can go to the field of stones; or towards the bridge, where the old \
+woman sits\". A direction is named first: `\"down\": \"through the hatch\"` reads \"down, \
+through the hatch\". A room's `desc` must not name \
 a compass direction (north, south, east, west, ...) unless the room has that exit.\n\
 - A room's `items` lists the ids of items lying there at the start. Every item must be \
 described under `items`. Set `portable: false` for things that can't be carried, \

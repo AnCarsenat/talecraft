@@ -35,7 +35,7 @@ tc.command {                           -- the player types /bandage
 }
 
 tc.mixin("command:go", {               -- change a command: guards, locks, costs
-  before = function(ctx, args)         -- args is the direction in full, e.g. "east"
+  before = function(ctx, args)         -- args is the exit's name in full, e.g. "east" or "bridge"
     if ctx.location() == "gate" and args == "east" and not ctx.get("/world/flags/gate_open") then
       return false, "The guard lowers his spear."   -- refuses the command
     end
@@ -51,6 +51,6 @@ tc.mixin("command:go", {               -- change a command: guards, locks, costs
 - `ctx.player`, `ctx.location()` (room id), `ctx.has(item_id)`, `ctx.move_item(item_id, where)`
   (`"player"`, a room id, or nothing: gone), `ctx.roll("2d6+1")`, `ctx.fail(message)` (refuses,
   and undoes what the function changed), and `local ok = ctx.check("Skill", 65)` (percent).
-- A guard must also mix into `command:travel`, which walks known routes, if it must hold.
+- Guard a way on `command:go` only: `/travel` walks known routes one `go` at a time.
 - Built-in commands can't be redefined, only mixed into. Panels and context can't change anything.
 - Make rooms, items and flags the mechanic needs with edit_state.

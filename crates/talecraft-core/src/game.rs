@@ -697,7 +697,6 @@ impl Game {
             };
             crate::world::argument_candidates(&self.state, player, &spec.name)
                 .into_iter()
-                .map(|(name, place)| (name, place.to_owned()))
                 .collect()
         };
         candidates
@@ -726,16 +725,8 @@ impl Game {
                 .and_then(|r| r.get("name"))
                 .and_then(|n| n.as_str())
                 .map_or_else(|| here.replace(['_', '-'], " "), str::to_owned);
-            let mut exits: Vec<String> = room
-                .and_then(|r| r.get("exits"))
-                .and_then(|e| e.as_object())
-                .map(|e| e.keys().map(|k| crate::world::direction_name(k)).collect())
-                .unwrap_or_default();
-            exits.sort();
             let mut lines = vec![name];
-            if !exits.is_empty() {
-                lines.push(format!("Exits: {}", exits.join(", ")));
-            }
+            lines.extend(crate::world::exit_lines(&self.state, player));
             panels.push(Panel {
                 title: "Location".to_owned(),
                 lines,

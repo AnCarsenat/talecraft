@@ -401,12 +401,19 @@ The world mechanics read and write these paths, so a scenario's `data:` sets the
 | `/players/<id>` | `{ location: <room id>, inventory: [<item id>] }` |
 | `/world/flags/<name>` | Any value |
 
-- Exits can use full or short direction names (`north` or `n`). Other exit names
-  (`portal`) work too, with `/go portal`.
+- An exit's name is a direction (`north` or `n`) or any other word, best the place it
+  leads to: `exits: { field: cairn_field, bridge: far_side }`. Compass directions suit
+  places to find your way in; elsewhere, named exits tell the player where they are going.
+- `/go` takes a direction, an exit's name, or words from its `ways` text or from the name of
+  the room it leads to: `/go to the field`, `/go harrowmere`. What isn't there is answered
+  with what is.
+- `/travel` walks its route one `/go` at a time, so a mixin that guards a way on `go` guards
+  it there too. It stops where a step is refused.
 - A room ends with its ways out as a sentence, not a bare list: "You can go north, into
-  the dark hall; or east." Compass order comes first. Each exit's `ways` text (a short
-  phrase, e.g. `over the rope bridge to Harrowmere`) describes it, and exits without one
-  are just named. `/exits` (`/ways`) says the same sentence again. The side panel keeps a
+  the dark hall; or east (Ledge)." Compass order comes first. Each exit's `ways` text (a
+  short phrase, e.g. `over the rope bridge to Harrowmere`) describes it; a direction
+  without one shows the name of the room it leads to. For an exit named after a place,
+  the text stands alone: "You can go to the field of stones; or towards the bridge." `/exits` (`/ways`) says the same sentence again. The side panel keeps a
   compact list.
 - `talecraft check` warns when a room's `desc` names a compass direction the room has
   no exit for (whole words only: "eastward" doesn't count), and when `ways` describes a
@@ -500,7 +507,7 @@ bribe`, `@ I want to cast spells`.
   it in this game, and `remove` turns it off. The files stay as they are.
 - `!mechanics` lists them, with what broke. `!keep` writes this game's mechanics into the
   scenario's `scripts/`, so that new games have them.
-- Mixins on `go` get the direction in full (`east`), however it was typed.
+- Mixins on `go` get the exit's name in full (`east`, `bridge`), however it was typed.
 - Live mechanics run in the same sandbox as scenario scripts (§6.4).
 
 ## 7. The simple-to-complex ladder
