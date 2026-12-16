@@ -227,6 +227,8 @@ talecraft                                   # the main menu: New game → pick a
 talecraft list                              # the scenarios you have: bundled examples and your own
 talecraft play lamp-and-key                 # by name, from any folder; full-screen terminal UI
 talecraft play ./my-world                   # or by folder
+talecraft improvise a haunted lighthouse    # no scenario: the narrator builds one, then you play it
+talecraft improvise                         # ... or invents the premise too
 talecraft play                              # no name: pick one in the library
 talecraft play --plain lamp-and-key         # plain line mode (automatic when piped)
 talecraft play --show-tools lamp-and-key   # also show the narrator's ⚙ tool calls

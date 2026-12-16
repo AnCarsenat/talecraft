@@ -195,6 +195,23 @@ Discovery rules:
 - Files and folders starting with `.` or `_` are ignored, as is anything matched by
   `.talecraftignore` (gitignore syntax).
 
+### 5.0 Improvised scenarios
+
+`talecraft improvise [premise]` (**✨ Improvise a new story**, the first entry of the New
+game list; `/improvise <premise>` in the main menu) starts without a scenario:
+- The narrator's model builds one through a `create_scenario` tool: title, summary,
+  story notes for the narrator, start room, rooms (name, desc, exits, items, dark) and
+  items (name, desc, aliases, portable, light).
+- Talecraft checks it: the start room exists, every exit leads to a room and has `ways`
+  text, every listed item is defined, ids are lowercase words, and no description
+  names a compass direction the room has no exit for (the same rule `talecraft check`
+  warns about). Problems go back to the model, which gets
+  three tries.
+- It is written as an ordinary folder in `scenarios/` (`scenario.toml` tagged
+  `improvised`, `story.md`, `map.md` and `items.md` with the world as frontmatter data),
+  so it plays, saves, `!edit`s and `!reload`s like any other.
+- With no premise, the model invents one.
+
 ### 5.1 Docs
 
 Docs are plain markdown. Optional YAML **frontmatter** tells the engine how to use one:

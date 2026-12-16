@@ -832,3 +832,46 @@ fn menu_adds_a_valid_start_menu_entry_and_removes_it() {
     assert!(ok && text.contains("Removed"), "{text}");
     assert!(!entry.exists() && !icon.exists());
 }
+
+#[test]
+fn improvise_needs_a_narrator_and_reports_a_failed_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |config: &std::path::Path| {
+        let out = talecraft()
+            .args([
+                "improvise",
+                "a",
+                "haunted",
+                "lighthouse",
+                "--plain",
+                "--config",
+            ])
+            .arg(config)
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    };
+    let (ok, text) = run(&dir.path().join("missing.toml"));
+    assert!(!ok && text.contains("talecraft setup"), "{text}");
+
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[text.demo]\nprovider = \"mock\"\nmodel = \"stand-in\"\n",
+    )
+    .unwrap();
+    let (ok, text) = run(&config);
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("Building \"a haunted lighthouse\"") && text.contains("didn't build"),
+        "{text}"
+    );
+}
