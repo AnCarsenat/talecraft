@@ -19,13 +19,13 @@ use talecraft_core::game::Game;
 use talecraft_core::input::{Input, SayDo, classify};
 use talecraft_core::state::Change;
 
-use crate::chat::{ChatRequest, Message, ToolCall, ToolSpec, Usage};
+use crate::chat::{ChatRequest, Conversation, Message, ToolCall, ToolSpec, Usage};
 use crate::provider::{Provider, ProviderError};
 
 /// Model calls with tools per turn before the narration is forced (SPEC §10.6).
 pub const DEFAULT_MAX_CALLS: usize = 8;
 /// Earlier messages kept in the conversation (user and assistant, alternating).
-const HISTORY_MESSAGES: usize = 24;
+const HISTORY_TURNS: usize = 12;
 /// Scenario text sent in the instructions, in characters (about 6k tokens).
 const SCENARIO_BUDGET: usize = 24_000;
 
@@ -68,6 +68,28 @@ pub struct TurnResult {
     pub events: Vec<String>,
 }
 
+/// A turn the narrator remembers.
+struct Past {
+    /// Its number (see [`Conversation`]).
+    turn: u64,
+    /// Its id in the game's log.
+    logged: usize,
+    /// `ana: I hum`.
+    input: String,
+    narration: String,
+    /// What the mechanics did as it ended; also at the end of `narration`.
+    events: Vec<String>,
+}
+
+impl Past {
+    fn messages(&self) -> [Message; 2] {
+        [
+            Message::user(self.input.clone()),
+            Message::assistant(self.narration.clone()),
+        ]
+    }
+}
+
 /// Sub-agent runs allowed per turn (SPEC §10.6).
 pub const MAX_AGENT_RUNS: usize = 3;
 /// Model calls a sub-agent may make for one task.
@@ -101,7 +123,9 @@ pub struct Narrator {
     mcp: Option<talecraft_mcp::Hub>,
     /// An image generator, when images are on.
     images: Option<crate::images::Images>,
-    history: Vec<Message>,
+    history: Vec<Past>,
+    /// Numbers the turns (see [`Conversation`]).
+    turns: u64,
     max_calls: usize,
 }
 
@@ -118,6 +142,7 @@ impl Narrator {
             mcp: None,
             images: None,
             history: Vec::new(),
+            turns: 0,
             max_calls: DEFAULT_MAX_CALLS,
         }
     }
@@ -195,12 +220,12 @@ impl Narrator {
         player: &str,
         input: &Input,
     ) -> Result<TurnResult, ProviderError> {
+        self.forget_undone(game);
+        let turn = self.next_turn();
         let last_narration = self
             .history
-            .iter()
-            .rev()
-            .find(|m| m.role == crate::chat::Role::Assistant)
-            .map(|m| m.content.clone())
+            .last()
+            .map(|past| past.narration.clone())
             .unwrap_or_default();
         let (kind, text, typed, read_only) = match input {
             Input::InStory { text } => (TurnKind::Story, text.clone(), text.clone(), false),
@@ -227,7 +252,17 @@ impl Narrator {
         let situation = game.situation(player);
         let lore = self.lore_for(&text);
         let mut messages = vec![Message::system(self.instructions(game))];
-        messages.extend(self.history.iter().cloned());
+        messages.extend(self.history.iter().flat_map(Past::messages));
+        let conversation = Conversation {
+            turn,
+            history: self.history.iter().flat_map(|p| [p.turn; 2]).collect(),
+            aside: read_only,
+            aftermath: self
+                .history
+                .last()
+                .map(|past| past.events.clone())
+                .unwrap_or_default(),
+        };
         let directed = if game.directed() && !read_only {
             "\n\n[Directed story]\nEnd this turn by calling offer_choices with 2 to 4 short \
              options for what the player might do next. The player picks one by number or \
@@ -292,6 +327,7 @@ impl Narrator {
                 } else {
                     Vec::new()
                 },
+                conversation: Some(conversation.clone()),
                 ..Default::default()
             };
             let response = match self.provider.chat(&request).await {
@@ -475,8 +511,11 @@ impl Narrator {
                 output.push_str("\n\n");
                 output.push_str(event);
             }
-            game.record_turn(player, &typed, &output, changes);
-            self.remember(player, &typed, &output);
+            let logged = game.record_turn(player, &typed, &output, changes);
+            self.remember(turn, logged, player, &typed, &output);
+            if let Some(past) = self.history.last_mut() {
+                past.events.clone_from(&events);
+            }
         }
         Ok(TurnResult {
             kind,
@@ -667,8 +706,8 @@ Scenario:\n{scenario}",
             .history
             .iter()
             .rev()
-            .take(4)
-            .map(|m| m.content.as_str())
+            .take(2)
+            .flat_map(|past| [past.input.as_str(), past.narration.as_str()])
             .chain([input])
             .collect();
         let window = recent.join(" ").to_lowercase();
@@ -687,7 +726,11 @@ Scenario:\n{scenario}",
         let scenario_tokens = tokens(&self.scenario);
         let lore = self.lore_for("");
         let situation = game.situation(player);
-        let history_tokens: usize = self.history.iter().map(|m| tokens(&m.content)).sum();
+        let history_tokens: usize = self
+            .history
+            .iter()
+            .map(|p| tokens(&p.input) + tokens(&p.narration))
+            .sum();
         let total =
             tokens(&system) + tokens(&lore_text(&lore)) + tokens(&situation) + history_tokens;
         let mut lines = vec![format!(
@@ -714,7 +757,7 @@ Scenario:\n{scenario}",
             )
         });
         lines.push(format!(
-            "[recent] {} messages, {history_tokens} tokens",
+            "[recent] {} turns, {history_tokens} tokens",
             self.history.len()
         ));
         lines.push(format!(
@@ -740,24 +783,48 @@ Scenario:\n{scenario}",
     pub fn restore_history(&mut self, game: &Game, player: &str) {
         self.history.clear();
         let turns = game.log().current_branch();
-        let skip = turns.len().saturating_sub(HISTORY_MESSAGES / 2);
-        for turn in turns.into_iter().skip(skip) {
-            let who = if turn.player.is_empty() {
+        let skip = turns.len().saturating_sub(HISTORY_TURNS);
+        for logged in turns.into_iter().skip(skip) {
+            let who = if logged.player.is_empty() {
                 player
             } else {
-                &turn.player
+                &logged.player
             };
-            self.history
-                .push(Message::user(format!("{who}: {}", turn.input)));
-            self.history.push(Message::assistant(turn.output.clone()));
+            let turn = self.next_turn();
+            self.remember(turn, logged.id, who, &logged.input, &logged.output);
         }
     }
 
-    pub(crate) fn remember(&mut self, player: &str, typed: &str, narration: &str) {
+    /// Drops what was taken back (`/undo`, `/rewind`) since the last turn: it never
+    /// happened, so it must not come up again.
+    fn forget_undone(&mut self, game: &Game) {
+        let branch = game.log().current_branch();
         self.history
-            .push(Message::user(format!("{player}: {typed}")));
-        self.history.push(Message::assistant(narration));
-        let excess = self.history.len().saturating_sub(HISTORY_MESSAGES);
+            .retain(|past| branch.iter().any(|turn| turn.id == past.logged));
+    }
+
+    /// A number for a new turn.
+    pub(crate) fn next_turn(&mut self) -> u64 {
+        self.turns += 1;
+        self.turns
+    }
+
+    pub(crate) fn remember(
+        &mut self,
+        turn: u64,
+        logged: usize,
+        player: &str,
+        typed: &str,
+        narration: &str,
+    ) {
+        self.history.push(Past {
+            turn,
+            logged,
+            input: format!("{player}: {typed}"),
+            narration: narration.to_owned(),
+            events: Vec::new(),
+        });
+        let excess = self.history.len().saturating_sub(HISTORY_TURNS);
         self.history.drain(..excess);
     }
 }

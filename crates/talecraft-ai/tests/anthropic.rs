@@ -20,6 +20,7 @@ fn request() -> ChatRequest {
         }],
         max_tokens: None,
         temperature: Some(0.7),
+        conversation: None,
     }
 }
 

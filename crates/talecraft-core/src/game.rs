@@ -1049,15 +1049,15 @@ impl Game {
         self.mechanics.end_turn(&mut self.state, player)
     }
 
-    /// Logs a story turn (all its changes as one undo step).
+    /// Logs a story turn (all its changes as one undo step). Returns its id in the log.
     pub fn record_turn(
         &mut self,
         player: &str,
         input: &str,
         output: &str,
         changes: Vec<crate::state::Change>,
-    ) {
-        self.log.record(player, input, output, changes);
+    ) -> usize {
+        self.log.record(player, input, output, changes)
     }
 
     fn help(&self) -> String {

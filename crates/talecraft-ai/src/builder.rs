@@ -143,6 +143,7 @@ pub async fn build_scenario(
             tools: vec![spec()],
             max_tokens: None,
             temperature: None,
+            conversation: None,
         };
         let response = provider.chat(&request).await.map_err(|e| e.to_string())?;
         let Some(call) = response

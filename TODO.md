@@ -61,7 +61,9 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: providers: OpenAI-compatible with presets (Ollama, LM Studio, llama.cpp, KoboldCpp, OpenAI, OpenRouter, Gemini, Groq)
 - [x] feat: `talecraft models <provider>` lists models live (OpenRouter free ones marked)
 - [x] feat: `claude_code` provider: Claude through the user's installed Claude Code (`claude -p`), no API key
-- [ ] feat: keep one Claude Code session per game (`--resume`) instead of resending the transcript each turn
+- [x] feat: one Claude Code session per game: one running process, each turn sends only what is new (faster than `--resume`, same cache)
+- [x] fix: undone turns leave the narrator's memory
+- [ ] feat: pick the Claude Code session up again after quitting (now: from the recent transcript)
 - [x] feat: `talecraft setup`: pick provider, key (hidden, checked before storing), model; writes the default profile
 - [x] feat: the same setup in the TUI Settings screen (hosted providers listed; steps out for the prompts)
 - [ ] feat: key and model prompts drawn inside the TUI instead of stepping out

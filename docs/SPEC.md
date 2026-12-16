@@ -989,17 +989,28 @@ As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
   striking moments. `/illustrate [prompt]` draws the current scene or the prompt.
 - Every image carries its prompt as alt text (the text fallback).
 
+**Claude Code sessions.** The narrator keeps **one Claude Code session per game**:
+- The first turn starts `claude -p --input-format stream-json --output-format stream-json`
+  (with `--tools "" --strict-mcp-config --setting-sources project
+  --no-session-persistence --system-prompt-file ...`, in an empty folder) and keeps it
+  running. Talecraft's tools are text tool calls.
+- Each turn sends only what is new: the player's line and the situation, tool results, what
+  happened in between (tools run by hand, end-of-turn events), and a note when the tools on
+  offer change. The transcript stays in the session and its prompt cache, so the narrator
+  remembers the whole game, not only the last 12 turns.
+- It starts over, from the recent transcript, when it no longer matches the story: after an
+  undo, a load, an edited scenario or new commands, or if the process stopped.
+- Sub-agents and Improvise run `claude -p --output-format json` once per request.
+- `/undo` and `/rewind` also take turns out of what every other provider is sent.
+
 **Config:** `~/.config/talecraft/config.toml` holds named provider profiles
 (`[text.<name>]` with `provider`, `model`, and optional `base_url`, `api_key_env`,
 `temperature`, `max_tokens`, `timeout_secs`) and MCP servers. Presets: `ollama`,
 `lmstudio`, `llamacpp`, `koboldcpp`, `openai`, `openrouter`, `gemini` (Google's
 OpenAI-compatible endpoint, `GEMINI_API_KEY`), `groq` (`GROQ_API_KEY`), `openai_compat`,
 `anthropic` (the native Messages API, with `effort` and `fallbacks` settings), and
-`claude_code` (your installed Claude Code run headless per turn, on its login and plan:
-`claude -p --output-format json --tools "" --strict-mcp-config --setting-sources project
---no-session-persistence --system-prompt-file ...`, in an empty folder, with tools as
-text tool calls; `model` is `default`, `opus`, `sonnet` or `haiku`; `command` overrides the
-program) and `mock` (a stand-in narrator for tests and demos). `talecraft models <provider>` lists
+`claude_code` (your installed Claude Code, headless, on its login and plan; `model` is
+`default`, `opus`, `sonnet` or `haiku`, and `command` overrides the program) and `mock` (a stand-in narrator for tests and demos). `talecraft models <provider>` lists
 a provider's models live (free OpenRouter models first, marked `free`; `--free` keeps
 only those).
 

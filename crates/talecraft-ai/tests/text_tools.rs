@@ -34,6 +34,7 @@ fn request() -> ChatRequest {
         tools: vec![tool()],
         max_tokens: None,
         temperature: None,
+        conversation: None,
     }
 }
 

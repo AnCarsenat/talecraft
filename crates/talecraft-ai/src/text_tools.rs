@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::chat::{ChatRequest, ChatResponse, Message, Role, ToolCall};
+use crate::chat::{ChatRequest, ChatResponse, Message, Role, ToolCall, ToolSpec};
 
 /// Rewrites a request for a model without tool calling: no native tools, the tools
 /// described in the system prompt, earlier calls and results replayed as text.
@@ -74,6 +74,7 @@ pub fn to_text_request(request: &ChatRequest) -> ChatRequest {
         tools: Vec::new(),
         max_tokens: request.max_tokens,
         temperature: request.temperature,
+        conversation: request.conversation.clone(),
     }
 }
 
@@ -88,12 +89,17 @@ fn instructions(request: &ChatRequest) -> String {
          the tools listed here, and never write a <tool_result> yourself.\n",
     );
     for tool in &request.tools {
-        text.push_str(&format!(
-            "\n## {}\n{}\nArguments (JSON Schema): {}\n",
-            tool.name, tool.description, tool.parameters
-        ));
+        text.push_str(&describe(tool));
     }
     text
+}
+
+/// One tool, as the instructions describe it.
+pub(crate) fn describe(tool: &ToolSpec) -> String {
+    format!(
+        "\n## {}\n{}\nArguments (JSON Schema): {}\n",
+        tool.name, tool.description, tool.parameters
+    )
 }
 
 /// Takes `<tool_call>` blocks out of a reply's text and makes them tool calls. Blocks

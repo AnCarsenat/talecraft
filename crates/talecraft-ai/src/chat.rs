@@ -127,6 +127,25 @@ pub struct ChatRequest {
     pub max_tokens: Option<u32>,
     /// Sampling temperature.
     pub temperature: Option<f32>,
+    /// Which conversation this belongs to, for providers that keep one open and only
+    /// need what is new. The messages are complete either way.
+    pub conversation: Option<Conversation>,
+}
+
+/// Places a request in a game's conversation. `messages` is then: the system prompt,
+/// one message per entry of `history`, and the current turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Conversation {
+    /// The turn being played. Numbers only grow, and are never used twice by a narrator.
+    pub turn: u64,
+    /// The turn each history message comes from. Turns that were undone are gone from
+    /// it; the oldest may be missing because the history is limited.
+    pub history: Vec<u64>,
+    /// A question on the side: it will not be part of the history.
+    pub aside: bool,
+    /// What happened as the last turn of the history ended, after the model's reply.
+    /// (It is in that history message too.)
+    pub aftermath: Vec<String>,
 }
 
 /// Token counts for one call.
