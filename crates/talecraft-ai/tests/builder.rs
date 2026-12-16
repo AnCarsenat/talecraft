@@ -22,7 +22,8 @@ fn world(exit_to: &str) -> serde_json::Value {
             "shore": { "name": "Rocky shore", "desc": "Waves slap the rocks.", "exits": { "north": exit_to }, "ways": { "north": "up the path to the lighthouse" }, "items": ["log"] },
             "tower": { "name": "Lighthouse base", "desc": "A spiral stair climbs into the dark.", "exits": { "south": "shore" }, "ways": { "south": "down to the shore" } }
         },
-        "items": { "log": { "name": "keeper's log", "desc": "Water-stained. The last entry is unfinished." } }
+        "items": { "log": { "name": "keeper's log", "desc": "Water-stained. The last entry is unfinished." } },
+        "rules": ["rooms", "inventory"]
     })
 }
 
@@ -114,6 +115,8 @@ async fn exits_need_words_and_descriptions_must_match_them() {
 
 #[tokio::test]
 async fn mechanics_are_tried_before_the_scenario_is_written() {
+    let mut none = world("tower");
+    none["rules"] = json!([]);
     let mut bad = world("tower");
     bad["mechanics"] = json!({ "guard": "tc.on('turn', function(ctx) ctx.nope() end)" });
     let mut good = world("tower");
@@ -123,6 +126,7 @@ async fn mechanics_are_tried_before_the_scenario_is_written() {
         "unused": ""
     });
     let mock = MockProvider::new(vec![
+        ChatResponse::tool_call("c0", "create_scenario", none),
         ChatResponse::tool_call("c1", "create_scenario", bad),
         ChatResponse::tool_call("c2", "create_scenario", good),
     ]);
@@ -137,12 +141,24 @@ async fn mechanics_are_tried_before_the_scenario_is_written() {
     );
     let feedback = &requests[1].messages.last().unwrap().content;
     assert!(
+        feedback.contains("nothing defines /look") && feedback.contains("add `rooms`"),
+        "the model decides the rules; none are assumed: {feedback}"
+    );
+    let feedback = &requests[2].messages.last().unwrap().content;
+    assert!(
         feedback.contains("mechanic `guard`") && feedback.contains("nope"),
         "{feedback}"
     );
 
     let scenario = Scenario::discover(&built.path).unwrap();
-    assert_eq!(scenario.scripts, vec!["scripts/guard.lua"]);
+    assert_eq!(
+        scenario.scripts,
+        vec![
+            "scripts/guard.lua",
+            "scripts/inventory.lua",
+            "scripts/rooms.lua"
+        ]
+    );
     let story = std::fs::read_to_string(built.path.join("story.md")).unwrap();
     assert_eq!(
         story.matches("# The Drowned Lighthouse").count(),

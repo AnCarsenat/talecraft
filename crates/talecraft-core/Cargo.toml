@@ -18,6 +18,8 @@ thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+# The standard rules: the core has no commands of its own to test with.
+talecraft-script.workspace = true
 tempfile.workspace = true
 
 [lints]

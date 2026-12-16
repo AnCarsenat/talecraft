@@ -55,18 +55,24 @@ Without a narrator, everything with a `/` still works.
 
 ## Commands
 
-**A scenario has the commands its world needs.** `/actions` shows them, and what you can do
+**Every command in the story comes from the scenario.** Its folder holds scripts, and each
+script defines commands. The game has none of its own, and never adds one because a world
+happens to have a lamp in it. `/actions` shows what the scenario has, and what you can do
 where you are.
 
-| Commands | There when the world has |
-|---|---|
-| `/look`, `/exits`, `/go`, `/travel` | rooms |
-| `/inventory`, `/take`, `/drop`, `/examine` | items |
-| `/light`, `/extinguish` | something that can shine |
-| `/wait` | rules that depend on time |
-| `/unlock`, `/cast`, `/buy`... | a script that adds them |
+Most scenarios have copies of these **standard rules**:
 
-A pure story has none of these: you just say what you do.
+| Script | Commands |
+|---|---|
+| `scripts/rooms.lua` | `/look`, `/exits`, `/go`, `/travel` |
+| `scripts/inventory.lua` | `/inventory`, `/take`, `/drop`, `/examine` |
+| `scripts/light.lua` | `/light`, `/extinguish` |
+| `scripts/time.lua` | `/wait` |
+
+Open one, and you see exactly how `/take` works there. Change it, and it works differently.
+Delete it, and it's gone. Others are unique to a scenario: `/unlock`, `/cast`, `/buy`...
+
+A scenario without scripts is a pure story: you just say what you do.
 
 `/go` takes a direction or a place: `/go north`, `/go to the bridge`, `/n`. `/travel` walks back
 to a place you know, step by step, so a guard on the way still stops you.
@@ -138,7 +144,7 @@ Add what you need:
 |---|---|
 | `*.md` | What the narrator knows: story, places, people, tone. |
 | the part between `---` lines, under `data:` | The world's facts: rooms, items, flags. |
-| `*.lua` | Rules and commands. See [Scripting](SCRIPTING.md). |
+| `scripts/*.lua` | Every rule and command. See [Scripting](SCRIPTING.md). |
 | `hints.md` | Hints for `/hint`, gentle first. |
 | `scenario.toml` | Title, summary and tags for the library. |
 | `tests/*.walk` | Walkthroughs that prove it can be played. |
@@ -180,9 +186,21 @@ asked nicely.
 - A **dark** room shows nothing without a light that is lit.
 - `portable: false` is for things that can't be carried.
 - **Flags** are facts of your own, for scripts.
-- `commands: { travel: false }` takes a command away.
 - The text below is for the narrator only. Put secrets there.
 - Several files can each add to the world: they are merged.
+
+### The rules
+
+A world is only facts. What players can do with it is up to the scenario's scripts. Start with
+the standard ones:
+
+```sh
+talecraft rules                                  # what there is
+talecraft rules add my-scenario rooms inventory  # copies them into scripts/
+```
+
+They are yours from then on. `talecraft check` says when your world has something, like items,
+that no script has commands for.
 
 ### When the narrator reads a file
 

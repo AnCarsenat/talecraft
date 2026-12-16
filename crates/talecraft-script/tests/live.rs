@@ -3,7 +3,7 @@
 use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::state::State;
-use talecraft_script::LuaHost;
+use talecraft_script::{LuaHost, rules};
 
 const MAP: &str = "---\ndata:\n  start: head\n  rooms:\n    head: { name: Bridge head, exits: { e: far } }\n    far: { name: Far side, exits: { w: head } }\n---\n";
 
@@ -24,10 +24,9 @@ fn game(files: &[(&str, &str)]) -> Game {
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
-    let files = files
-        .iter()
-        .map(|(p, s)| ((*p).to_owned(), (*s).to_owned()))
-        .collect();
+    let own = files.iter();
+    let mut files = vec![rules::ALL[0].file()];
+    files.extend(own.map(|(p, s)| ((*p).to_owned(), (*s).to_owned())));
     let mut game = Game::with_scripts(state, Box::new(LuaHost), files);
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
     game
@@ -119,13 +118,13 @@ fn rewriting_replaces_and_removing_turns_off() {
     write(&mut g, "guard", &GUARD.replace("Odile", "A ghost")).unwrap();
     assert_eq!(say(&mut g, "/go east"), "A ghost steps into your way.");
     let list = g.list_mechanics();
-    assert_eq!(list.len(), 1);
+    assert_eq!(list.len(), 2, "with the rules for rooms");
     assert!(list[0].live && list[0].name == "guard", "{list:?}");
 
     let change = g.remove_mechanic("guard").unwrap();
     g.record_turn("ana", "@ remove it", "Done.", vec![change]);
     assert!(say(&mut g, "/go east").starts_with("Far side"));
-    assert!(g.list_mechanics().is_empty());
+    assert_eq!(g.list_mechanics().len(), 1);
     say(&mut g, "/undo");
     say(&mut g, "/undo");
     assert_eq!(say(&mut g, "/go east"), "A ghost steps into your way.");

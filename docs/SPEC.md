@@ -386,14 +386,18 @@ tc.alias { "steal", "take" }                -- extra parser synonyms
 tc.on("turn_end", function(ctx) ... end)    -- hooks: turn_start, turn_end, command, tool, enter_room, check...
 ```
 
-### 6.2 Built-in mechanics
+### 6.2 Standard mechanics
 
 `rooms` (with an automap panel), `inventory`, `stats`, `flags`, `clock`, `dice` (with
 checks, §11.5), `journal`, `relationships`, `party`, `score`, `achievements`, `canon`
 (§11.2). Each has a **scope**: `player` (one per character), `shared` (the party's) or
 `world`.
 
-The world mechanics read and write these paths, so a scenario's `data:` sets them up:
+**Built so far:** `rooms`, `inventory`, `light` and `time`, as Lua scripts that a scenario has
+a copy of (§8.1). The engine itself only keeps the facts and helps scripts read them: what a
+room looks like, which exit or item someone means, the way to a known place.
+
+The world's facts are at these paths, so a scenario's `data:` sets them up:
 
 | Path | Shape |
 |---|---|
@@ -406,7 +410,7 @@ The world mechanics read and write these paths, so a scenario's `data:` sets the
 - An exit's name is a direction (`north` or `n`) or any other word, best the place it
   leads to: `exits: { field: cairn_field, bridge: far_side }`. Compass directions suit
   places to find your way in; elsewhere, named exits tell the player where they are going.
-- `/go` takes a direction, an exit's name, or words from its `ways` text or from the name of
+- `/go` (in `rooms.lua`) takes a direction, an exit's name, or words from its `ways` text or from the name of
   the room it leads to: `/go to the field`, `/go harrowmere`. What isn't there is answered
   with what is.
 - `/travel` walks its route one `/go` at a time, so a mixin that guards a way on `go` guards
@@ -419,8 +423,8 @@ The world mechanics read and write these paths, so a scenario's `data:` sets the
   compact list.
 - `talecraft check` fails a scenario nobody can start (no start room, or one that doesn't
   exist). It warns about exits to missing rooms, items nobody described, fields one typo
-  away from a known one (`drak`; other extra fields are the scenario's own), and, when
-  there are no scripts, rooms no way leads to and items that are in no room.
+  away from a known one (`drak`; other extra fields are the scenario's own), things no script
+  has commands for, and, when there are no scripts but the standard ones, rooms no way leads to and items that are in no room.
 - `talecraft check` warns when a room's `desc` names a compass direction the room has
   no exit for (whole words only: "eastward" doesn't count), and when `ways` describes a
   direction that isn't an exit.
@@ -476,13 +480,21 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
     (plain text or `~`), a command that changed something, or `/wait` (`/z`). Looking
     around, `@` and `?` take no time, and the narrator's commands inside a story turn
     count as that one turn.
-  - `tc.panel{ title, lines = function(ctx) return { "Health 7/10" } end }` adds a side
+  - `tc.panel{ title, order, lines = function(ctx) return { "Health 7/10" } end }` adds a side
     panel. No lines, no panel.
   - `tc.context(function(ctx) return "The player is poisoned." end)` adds to what the
     narrator is told about the situation.
   - Panels and context work on a copy of the game: they can't change it.
 - **Any command name is yours**, except the game's own (`/undo`, `/save`, `/help`, `/actions`...):
-  `tc.command{ name = "take", ... }` replaces the built-in `/take` in this scenario.
+  the game defines no world command itself (§8.1). Two scripts can't define the same one.
+- **What a command takes:** `takes` is `"exit"`, `"place"`, `"here"`, `"carried"`, `"item"`, or a
+  function returning a list of names; completion and `/actions` use it. With `"exit"`, mixins
+  and the command see the exit's full name. `shortcuts = { n = "north" }` makes `/n` run it with
+  that argument, and `takes_time = true` lets a turn pass even if nothing changed.
+- **Helpers on `ctx`** for commands on places and things: `items`, `find_item`, `find_items`
+  (`all except ...`), `exits`, `find_exit`, `find_route`, `ways`, `describe`, `name`, `can_see`,
+  `move_player`, and `run` (another command, with its mixins; at most 8 deep). The standard
+  rules are written with them. [SCRIPTING.md](SCRIPTING.md) describes each.
 - **Not yet:** `tc.mechanic`, `tc.minigame`, `tc.alias`, other `tc.on` events, and
   mixins on `tool:`, `context:`, `panel:` and `agent:` targets.
 - Scripts load in path order. A load problem is reported by `talecraft check` (and
@@ -502,7 +514,7 @@ keeps running.
 The game can gain any mechanic without leaving it: `@ add hunger`, `@ the guard wants a
 bribe`, `@ I want to cast spells`.
 
-- The narrator has a director-only tool, `mechanic` (`list`, `read`, `write`, `remove`).
+- The narrator has a director-only tool, `mechanic` (`list`, `read`, `write`, `standard`, `remove`).
   It writes a whole Lua script (§6.3.1); the tool's description holds the reference.
 - **Checked before it counts:** it must load without errors or name clashes, and its turn
   hooks, panels and context must run on a copy of the game as it is now. If not, nothing
@@ -578,34 +590,44 @@ Rules:
 
 ### 8.1 Commands (`/`)
 
-**World commands belong to the scenario.** It has the built-in ones its world uses:
+**World commands belong to the scenario.** The game has none: every one is defined by a
+script in the scenario's folder. A scenario without scripts is a pure story, where you say
+what you do. The game never adds a command because of what the world contains.
 
-| Commands | There when |
+Talecraft ships **standard rules**, Lua scripts to copy into a scenario, where they are the
+author's to change or delete (`crates/talecraft-script/rules/`):
+
+| Script | Commands |
 |---|---|
-| `/look` `/exits` `/go` `/travel` (and `/n`, `/s`...) | the world has rooms |
-| `/inventory` `/take` `/drop` `/examine` | the world has items |
-| `/light` `/extinguish` | some item has `light: true` |
-| `/wait` | a script does something as time passes |
+| `rooms.lua` | `/look` `/exits` `/go` `/travel` (and `/n`, `/s`...), and the Location panel |
+| `inventory.lua` | `/inventory` `/take` `/drop` `/examine`, and the Inventory panel |
+| `light.lua` | `/light` `/extinguish` |
+| `time.lua` | `/wait` |
 
-A story with none of these has no world commands at all: you say what you do. They appear
-when the world grows while playing. A scenario decides for itself with `commands` in its
-data, for built-in commands and its own: `commands: { travel: false, light: true }`
-(`/world/commands/<name>` in the state). `/help`, `/actions`, completion and the narrator
-only know the commands there are.
+- `talecraft rules` lists them, and `talecraft rules add <scenario> [names]` copies them
+  (without names: those its world has a use for and no script covers). It never overwrites.
+- `talecraft check`, and a new game, point out when a world has rooms, items, lights or
+  clocks but no script with commands for them. Nothing is added.
+- Improvise makes the model choose them (`rules`), and the director's `mechanic` tool can
+  add one while playing (`standard`).
+- Scenarios in the player's folder from before this existed got the rules they were played
+  with, once (`.rules-are-scripts` in the data folder marks it as done).
+
+`/help`, `/actions`, completion and the narrator's instructions are made from the scripts.
 
 Commands share one namespace. Scenario scripts and mechanics add their own. `/help`
 lists everything available right now, grouped like this:
 
-| Group | Commands (built-in) |
+| Group | Commands |
 |---|---|
-| **World** | `/look` (`/l`), `/examine <thing>` (`/x`), `/take <item>`, `/drop <item>`, `/use <item> [on <thing>]`, `/go <dir>` (`/n`, `/s`, `/e`, `/w`, `/u`, `/d`), `/travel <place>` |
+| **World** (from scripts) | `/look` (`/l`), `/examine <thing>` (`/x`), `/take <item>`, `/drop <item>`, `/use <item> [on <thing>]`, `/go <dir>` (`/n`, `/s`, `/e`, `/w`, `/u`, `/d`), `/travel <place>` |
 | **You** | `/inventory` (`/i`), `/stats`, `/map`, `/journal`, `/party`, `/hint` |
 | **Story** | `/retry`, `/alt [n]`, `/continue`, `/edit [line]`, `/undo`, `/rewind <n>`, `/branches`, `/recap`, `/steer <text>`, `/x` (X-card) |
 | **Game** | `/save [name]`, `/load [name]`, `/transcript [md\|html]`, `/settings`, `/menu`, `/quit` |
 | **Table** | `/who`, `/w <player> <text>` (whisper), `/ready`, `/kick <player>` (host) |
 | **Modes** | `/mode play\|context\|author\|debug`, `/context [agent]`, `/debug <what>` |
 | **Directed story** | `/choices on\|off`: the narrator ends every turn with 2–4 numbered choices (its `offer_choices` tool, which it may also use in free play); type a number to pick one, or anything else. Stored at `/world/settings/choices`, so it's saved and undoable, and a scenario starts directed by setting it in its data |
-| **Actions** | `/actions`: the scenario's own commands (from scripts, and mechanics added while playing) with their help, then what can be done here and now, ready to type. A new game of a scenario with its own commands names them at the start, and `/help` lists them first. Takes no time |
+| **Actions** | `/actions`: the scenario's commands with their help, then what can be done here and now, ready to type (from what each command `takes`). A new game names the commands beyond the standard rules, and `/help` lists them all first. Takes no time |
 | **Narrator** | `/model` lists the narrator profiles (`*` marks the one in use); `/model <profile>` or `/model <provider> <model>` (e.g. `/model claude_code sonnet`) switches mid-game, keeping the story; the footer shows the new model |
 
 IF conveniences apply to world commands: `all` and `except` (`/take all except sword`),
@@ -613,8 +635,7 @@ pronouns (`/x it`), `/g` repeats the last command, `/oops <word>` fixes a typo, 
 **disambiguation** ("Which key, the brass key or the iron key?") is answered by typing
 just `brass`.
 
-`/travel <place>` moves you along known paths to a place you have already visited (the
-`rooms` mechanic finds the route). Each step still happens in the story, and travel stops
+`/travel <place>` moves you along known paths to a place you have already visited. Each step still happens in the story, and travel stops
 if something interrupts.
 
 ### 8.2 Directing agents (`@`)

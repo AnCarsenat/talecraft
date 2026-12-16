@@ -206,7 +206,7 @@ impl Game {
         let errors_before = scripting.errors.clone();
         let names = |mechanics: &Mechanics| -> Vec<String> {
             let commands = mechanics.commands().into_iter();
-            let commands = commands.map(|(_, c)| format!("/{}", c.syntax));
+            let commands = commands.map(|c| format!("/{}", c.syntax));
             commands
                 .chain(
                     mechanics

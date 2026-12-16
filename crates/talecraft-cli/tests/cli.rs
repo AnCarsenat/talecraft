@@ -194,6 +194,9 @@ fn lamp_scenario(dir: &std::path::Path, walk: &str) {
         "---\ndata:\n  start: mouth\n  rooms:\n    mouth: { exits: { n: hall }, items: [lamp] }\n    hall: { exits: { s: mouth } }\n---\n# Map\n",
     );
     write(dir.join("tests/main.walk"), walk);
+    for rule in &talecraft_script::rules::ALL {
+        write(dir.join(rule.path()), rule.source);
+    }
 }
 
 #[test]
@@ -1169,6 +1172,11 @@ fn check_finds_worlds_that_cannot_be_played_as_written() {
             format!("---\ndata:\n{map}\n---\n"),
         )
         .unwrap();
+        fs::write(
+            dir.path().join("rooms.lua"),
+            talecraft_script::rules::ALL[0].source,
+        )
+        .unwrap();
         if script {
             fs::write(dir.path().join("a.lua"), "-- opens the way").unwrap();
         }
@@ -1202,19 +1210,15 @@ fn a_game_tells_you_about_the_scenarios_own_commands() {
     let home = TempDir::new().unwrap();
     let out = play_named(home.path(), "locked-tower", "/actions\n/quit\n");
     assert!(
-        out.contains(
-            "(Commands only this scenario has: /pull, /unlock. /actions says what you can do.)"
-        ) || out.contains(
-            "(Commands only this scenario has: /unlock, /pull. /actions says what you can do.)"
-        ),
+        out.contains("(Special commands here: /unlock, /pull. /actions says what you can do.)"),
         "{out}"
     );
     assert!(
-        out.contains("Only in this scenario:\n") && out.contains("Here and now:\n  /go north"),
+        out.contains("In this scenario:\n") && out.contains("Here and now:\n  /go north"),
         "{out}"
     );
     let out = play_named(home.path(), "lamp-and-key", "/quit\n");
-    assert!(!out.contains("only this scenario"), "{out}");
+    assert!(!out.contains("Special commands"), "{out}");
 }
 
 #[test]
@@ -1226,4 +1230,82 @@ fn docs_prints_the_guides() {
     assert!(docs(&[]).1.starts_with("# How Talecraft works"));
     assert!(docs(&["scripting"]).1.contains("tc.mixin"));
     assert!(!docs(&["nope"]).0);
+}
+
+const OLD: &str = "---\ndata:\n  start: a\n  rooms: { a: { name: A, exits: { n: b }, items: [cup] }, b: { name: B, exits: { s: a } } }\n  items: { cup: { name: cup } }\n---\n";
+
+#[test]
+fn a_scenario_without_scripts_has_no_commands_and_rules_can_be_added() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("old");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("map.md"), OLD).unwrap();
+    let run = |args: &[&str]| {
+        let out = talecraft()
+            .args(args)
+            .env("HOME", dir.path())
+            .env_remove("XDG_DATA_HOME")
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(text).unwrap())
+    };
+    let path = folder.to_str().unwrap();
+    let out = play_named(dir.path(), path, "/take cup\n/quit\n");
+    assert!(out.contains("There is no /take command here."), "{out}");
+    assert!(
+        out.contains("(No script of this scenario defines /look,") && out.contains("rules add"),
+        "{out}"
+    );
+    let (ok, text) = run(&["check", path]);
+    assert!(
+        ok && text.contains("no script defines /inventory, /take"),
+        "{text}"
+    );
+    assert!(
+        !folder.join("scripts").exists(),
+        "nothing is added by itself"
+    );
+
+    let (_, text) = run(&["rules"]);
+    assert!(text.contains("  inventory    Things"), "{text}");
+    let (ok, text) = run(&["rules", "add", path, "nope"]);
+    assert!(
+        !ok && text.contains("rooms, inventory, light, time"),
+        "{text}"
+    );
+    let (ok, text) = run(&["rules", "add", path]);
+    assert!(ok && text.matches("Added ").count() == 2, "{text}");
+    let (ok, _) = run(&["rules", "add", path, "rooms"]);
+    assert!(!ok, "a file is never overwritten");
+    let (ok, text) = run(&["check", path]);
+    assert!(ok && text.contains("0 warnings"), "{text}");
+    let out = play_named(dir.path(), path, "/take cup\n/n\n/quit\n");
+    assert!(
+        out.contains("Taken: cup.") && out.contains("\nB\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn scenarios_from_before_get_their_rules_once() {
+    let home = TempDir::new().unwrap();
+    let mine = home.path().join(".local/share/talecraft/scenarios");
+    for name in ["old", "deliberate"] {
+        fs::create_dir_all(mine.join(name)).unwrap();
+        fs::write(mine.join(name).join("map.md"), OLD).unwrap();
+    }
+    let out = play_named(home.path(), "old", "/take cup\n/quit\n");
+    assert!(out.contains("Taken: cup."), "{out}");
+    assert!(mine.join("old/scripts/rooms.lua").is_file());
+    assert!(
+        !mine.join("old/scripts/light.lua").exists(),
+        "nothing shines"
+    );
+
+    // From then on they are the author's: what is deleted stays deleted.
+    fs::remove_dir_all(mine.join("deliberate/scripts")).unwrap();
+    let out = play_named(home.path(), "deliberate", "/take cup\n/quit\n");
+    assert!(out.contains("There is no /take command here."), "{out}");
+    assert!(!mine.join("deliberate/scripts").exists());
 }

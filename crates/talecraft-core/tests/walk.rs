@@ -1,8 +1,10 @@
 //! Walkthrough tests (SPEC §5.5): replay input lines and check the state.
 
 use talecraft_core::doc::Doc;
+use talecraft_core::game::Game;
 use talecraft_core::state::State;
-use talecraft_core::walk::{Walkthrough, run};
+use talecraft_core::walk::{Report, Walkthrough, run_game};
+use talecraft_script::{Scripts, rules};
 
 const MAP: &str = r#"---
 data:
@@ -15,6 +17,12 @@ data:
   flags: { escaped: false }
 ---
 "#;
+
+/// Plays it with the standard rules.
+fn run(walk: &Walkthrough, state: State) -> Report {
+    let rules = Scripts::load(rules::files()).into_mechanics();
+    run_game(walk, Game::with_mechanics(state, rules))
+}
 
 fn state() -> State {
     let doc = Doc::parse("map.md", MAP)
@@ -82,9 +90,9 @@ fn bad_lines_are_parse_errors_with_their_line() {
 fn a_world_without_rooms_still_starts() {
     let walk = Walkthrough::parse(
         "w.walk",
-        "> /actions\nexpect output contains \"no commands of its own\"\n",
+        "> /actions\nexpect output contains \"has no commands\"\n",
     )
     .unwrap();
-    let report = run(&walk, State::new());
+    let report = run_game(&walk, Game::new(State::new()));
     assert!(report.failures.is_empty(), "{:?}", report.failures);
 }

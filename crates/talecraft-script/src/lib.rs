@@ -48,8 +48,11 @@ use std::rc::Rc;
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
 use talecraft_core::game::{Panel, is_engine_command};
 use talecraft_core::world::{
-    CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics, ToolDef,
+    CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics, NotFound, Place, Takes,
+    ToolDef, Way,
 };
+
+pub mod rules;
 
 /// Memory a scenario's scripts may use.
 const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
@@ -57,11 +60,15 @@ const MEMORY_LIMIT: usize = 32 * 1024 * 1024;
 const HOOK_EVERY: u32 = 1_000;
 /// ...and stops a call after this many hook runs (about a million instructions).
 const HOOK_BUDGET: u32 = 1_000;
+/// How deep commands may run each other (`ctx.run`).
+const MAX_DEPTH: u32 = 8;
 
 struct ScriptCommand {
     file: String,
     spec: CommandSpec,
     run: Function,
+    /// Lists what can follow it ([`Takes::Listed`]).
+    takes: Option<Function>,
 }
 
 struct ScriptTool {
@@ -97,6 +104,8 @@ struct ScriptFn {
     file: String,
     /// The panel's title (empty for the others).
     title: String,
+    /// Where the panel goes: smaller is higher.
+    order: i32,
     run: Function,
 }
 
@@ -123,6 +132,8 @@ struct Inner {
     /// Files that broke while playing, and how. Their code doesn't run any more.
     disabled: RefCell<BTreeMap<String, String>>,
     budget: Rc<Cell<u32>>,
+    /// How many script functions are running inside each other.
+    depth: Cell<u32>,
 }
 
 impl Inner {
@@ -138,6 +149,7 @@ impl Inner {
             contexts: Vec::new(),
             disabled: RefCell::new(BTreeMap::new()),
             budget: Rc::new(Cell::new(0)),
+            depth: Cell::new(0),
         }
     }
 }
@@ -197,7 +209,6 @@ impl Scripts {
         // functions alive in a cycle), then check names and targets.
         let reg = std::mem::take(&mut *registry.borrow_mut());
         errors.extend(reg.errors);
-        let builtin = Mechanics::builtin();
         let mut commands: Vec<ScriptCommand> = Vec::new();
         for command in reg.commands {
             if is_engine_command(&command.spec.name) {
@@ -232,26 +243,32 @@ impl Scripts {
         }
         let mut mixins = Vec::new();
         for mut mixin in reg.mixins {
-            // Found like a typed command: own names, then built-in ones, then own aliases.
-            let own = |by: &dyn Fn(&CommandSpec) -> bool| {
+            // Found like a typed command: by name, then by alias.
+            let find = |by: &dyn Fn(&CommandSpec) -> bool| {
                 let found = commands.iter().find(|c| by(&c.spec));
                 found.map(|c| c.spec.name.clone())
             };
-            let canonical = own(&|spec| spec.name == mixin.target)
-                .or_else(|| builtin.knows(&mixin.target).map(|spec| spec.name))
-                .or_else(|| own(&|spec| spec.aliases.contains(&mixin.target)));
+            let canonical = find(&|spec| spec.name == mixin.target)
+                .or_else(|| find(&|spec| spec.aliases.contains(&mixin.target)));
             match canonical {
                 Some(name) => {
                     mixin.target = name;
                     mixins.push(mixin);
                 }
                 None => errors.push(format!(
-                    "{}: tc.mixin(\"command:{}\"): there is no `{}` command",
-                    mixin.file, mixin.target, mixin.target
+                    "{}: tc.mixin(\"command:{}\"): no script of this scenario has a `{}` command{}",
+                    mixin.file,
+                    mixin.target,
+                    mixin.target,
+                    rules::with_command(&mixin.target)
+                        .map(|rule| format!(" (the standard rule `{}` does)", rule.name))
+                        .unwrap_or_default()
                 )),
             }
         }
 
+        let mut panels = reg.panels;
+        panels.sort_by_key(|panel| panel.order);
         Scripts {
             inner: Rc::new(Inner {
                 lua,
@@ -259,10 +276,11 @@ impl Scripts {
                 tools,
                 mixins,
                 turns: reg.turns,
-                panels: reg.panels,
+                panels,
                 contexts: reg.contexts,
                 disabled: RefCell::new(BTreeMap::new()),
                 budget,
+                depth: Cell::new(0),
             }),
             errors,
         }
@@ -273,7 +291,7 @@ impl Scripts {
         &self.errors
     }
 
-    /// The built-in mechanics plus these scripts' commands and mixins.
+    /// These scripts' commands, mixins and the rest, for a game.
     pub fn into_mechanics(self) -> Mechanics {
         Mechanics::with(
             vec![Box::new(ScriptCommands(self.inner.clone()))],
@@ -357,11 +375,26 @@ fn install_api(
                 .unwrap_or_else(|| name.clone());
             let help: String = def.get::<Option<String>>("help")?.unwrap_or_default();
             let run: Function = def.get("run")?;
-            let aliases: Vec<&str> = aliases.iter().map(String::as_str).collect();
+            let shortcuts = def.get::<Option<BTreeMap<String, String>>>("shortcuts")?;
+            let (takes, listed) = match def.get::<Value>("takes")? {
+                Value::Nil => (Takes::Anything, None),
+                Value::Function(list) => (Takes::Listed, Some(list)),
+                Value::String(kind) => (takes(&name, &kind.to_str()?)?, None),
+                _ => return Err(takes_error(&name)),
+            };
             reg.borrow_mut().commands.push(ScriptCommand {
                 file: file.borrow().clone(),
-                spec: CommandSpec::new(&name, &aliases, &syntax, &help),
+                spec: CommandSpec {
+                    name,
+                    aliases,
+                    syntax,
+                    help,
+                    takes,
+                    takes_time: def.get::<Option<bool>>("takes_time")?.unwrap_or(false),
+                    shortcuts: shortcuts.unwrap_or_default().into_iter().collect(),
+                },
                 run,
+                takes: listed,
             });
             Ok(())
         })?,
@@ -438,6 +471,7 @@ fn install_api(
                 reg.borrow_mut().turns.push(ScriptFn {
                     file,
                     title: String::new(),
+                    order: 0,
                     run,
                 });
             } else {
@@ -456,6 +490,7 @@ fn install_api(
             reg.borrow_mut().panels.push(ScriptFn {
                 file: file.borrow().clone(),
                 title: def.get("title")?,
+                order: def.get::<Option<i32>>("order")?.unwrap_or(0),
                 run: def.get("lines")?,
             });
             Ok(())
@@ -469,6 +504,7 @@ fn install_api(
             reg.borrow_mut().contexts.push(ScriptFn {
                 file: file.borrow().clone(),
                 title: String::new(),
+                order: 0,
                 run,
             });
             Ok(())
@@ -490,6 +526,66 @@ fn install_api(
         })?,
     )?;
     Ok(())
+}
+
+/// What `takes = "..."` means.
+fn takes(command: &str, kind: &str) -> mlua::Result<Takes> {
+    match kind {
+        "exit" => Ok(Takes::Exit),
+        "place" => Ok(Takes::Place),
+        "here" => Ok(Takes::Here),
+        "carried" => Ok(Takes::Carried),
+        "item" => Ok(Takes::Item),
+        _ => Err(takes_error(command)),
+    }
+}
+
+fn takes_error(command: &str) -> mlua::Error {
+    mlua::Error::RuntimeError(format!(
+        "tc.command `{command}`: `takes` is \"exit\", \"place\", \"here\", \"carried\", \"item\" or a \
+         function that lists what it takes"
+    ))
+}
+
+/// Where `ctx.items("here")` and the like look.
+fn place(name: Option<String>) -> mlua::Result<Place> {
+    match name.as_deref() {
+        None => Ok(Place::Around),
+        Some("here") => Ok(Place::Here),
+        Some("carried") => Ok(Place::Carried),
+        Some(other) => Err(mlua::Error::RuntimeError(format!(
+            "`{other}` is no place for items: use \"here\", \"carried\", or nothing for both"
+        ))),
+    }
+}
+
+/// What a script returns to refuse: `ctx.fail(message)`.
+fn refusal(lua: &Lua, message: &str) -> mlua::Result<Table> {
+    let marker = lua.create_table()?;
+    marker.set("__talecraft_fail", message)?;
+    Ok(marker)
+}
+
+/// What a script returns when a phrase named nothing, or several things: then the
+/// player is asked which.
+fn not_found(lua: &Lua, why: NotFound) -> mlua::Result<Table> {
+    let marker = refusal(lua, &why.text)?;
+    if !why.choices.is_empty() {
+        marker.set("choices", why.choices)?;
+    }
+    Ok(marker)
+}
+
+/// An exit as scripts see it.
+fn exit_table(lua: &Lua, way: &Way) -> mlua::Result<Table> {
+    let exit = lua.create_table()?;
+    exit.set("name", way.name.as_str())?;
+    exit.set("to", way.to.as_str())?;
+    exit.set("place", way.place.as_deref())?;
+    exit.set("text", way.text.as_deref())?;
+    exit.set("way", way.spoken())?;
+    exit.set("compass", way.is_compass())?;
+    Ok(exit)
 }
 
 /// The first line of a Lua error, without the stack traceback.
@@ -524,6 +620,8 @@ enum Outcome {
     Text(String),
     /// `ctx.fail(message)`, or `false, message` from a `before`.
     Fail(String),
+    /// "Which do you mean...?": the question, and the ids to choose from.
+    Ask(String, Vec<String>),
 }
 
 impl Inner {
@@ -534,7 +632,27 @@ impl Inner {
         function: &Function,
         args: CallArgs<'_>,
     ) -> mlua::Result<Outcome> {
-        self.budget.set(0);
+        if self.depth.get() >= MAX_DEPTH {
+            return Err(mlua::Error::RuntimeError(
+                "commands run each other in a circle (ctx.run)".to_owned(),
+            ));
+        }
+        // What a function runs through `ctx.run` counts towards its own limit.
+        if self.depth.get() == 0 {
+            self.budget.set(0);
+        }
+        self.depth.set(self.depth.get() + 1);
+        let outcome = self.call_scoped(ctx, function, args);
+        self.depth.set(self.depth.get() - 1);
+        outcome
+    }
+
+    fn call_scoped(
+        &self,
+        ctx: &mut Ctx<'_>,
+        function: &Function,
+        args: CallArgs<'_>,
+    ) -> mlua::Result<Outcome> {
         let player = ctx.player.to_owned();
         let cell = RefCell::new(ctx);
         let lua = &self.lua;
@@ -609,11 +727,99 @@ impl Inner {
             )?;
             api.set(
                 "fail",
-                scope.create_function(|lua, message: String| {
-                    let marker = lua.create_table()?;
-                    marker.set("__talecraft_fail", message)?;
-                    Ok(marker)
+                scope.create_function(|lua, message: String| refusal(lua, &message))?,
+            )?;
+            api.set(
+                "run",
+                scope.create_function(|_, line: String| {
+                    let line = line.trim().trim_start_matches('/');
+                    let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+                    Ok(match cell.borrow_mut().run(name, args) {
+                        CommandResult::Done { text, .. } => (true, text),
+                        CommandResult::Refused { text } | CommandResult::Ask { text, .. } => {
+                            (false, text)
+                        }
+                        CommandResult::Unknown => {
+                            (false, format!("There is no /{name} command here."))
+                        }
+                    })
                 })?,
+            )?;
+            api.set(
+                "items",
+                scope
+                    .create_function(|_, at: Option<String>| Ok(cell.borrow().items(place(at)?)))?,
+            )?;
+            api.set(
+                "find_item",
+                scope.create_function(|lua, (phrase, at): (String, Option<String>)| {
+                    Ok(match cell.borrow_mut().find_item(&phrase, place(at)?) {
+                        Ok(id) => (Some(id), None),
+                        Err(why) => (None, Some(not_found(lua, why)?)),
+                    })
+                })?,
+            )?;
+            api.set(
+                "find_items",
+                scope.create_function(|lua, (phrase, at): (String, Option<String>)| {
+                    Ok(match cell.borrow_mut().find_items(&phrase, place(at)?) {
+                        Ok((ids, all)) => (Some(ids), None, all),
+                        Err(why) => (None, Some(not_found(lua, why)?), false),
+                    })
+                })?,
+            )?;
+            api.set(
+                "exits",
+                scope.create_function(|lua, ()| {
+                    let exits = cell.borrow().exits();
+                    let exits = exits.iter().map(|way| exit_table(lua, way));
+                    exits.collect::<mlua::Result<Vec<Table>>>()
+                })?,
+            )?;
+            api.set(
+                "find_exit",
+                scope.create_function(|lua, phrase: String| {
+                    Ok(match cell.borrow().find_exit(&phrase) {
+                        Ok(way) => (Some(exit_table(lua, &way)?), None),
+                        Err(why) => (None, Some(refusal(lua, &why)?)),
+                    })
+                })?,
+            )?;
+            api.set(
+                "find_route",
+                scope.create_function(|lua, phrase: String| {
+                    Ok(match cell.borrow().find_route(&phrase) {
+                        Ok(route) => {
+                            let route = route.iter().map(|way| exit_table(lua, way));
+                            (Some(route.collect::<mlua::Result<Vec<Table>>>()?), None)
+                        }
+                        Err(why) => (None, Some(refusal(lua, &why)?)),
+                    })
+                })?,
+            )?;
+            api.set(
+                "move_player",
+                scope.create_function(|_, room: String| {
+                    cell.borrow_mut()
+                        .move_player(&room)
+                        .map_err(mlua::Error::RuntimeError)
+                })?,
+            )?;
+            api.set(
+                "describe",
+                scope.create_function(|_, ()| Ok(cell.borrow().describe()))?,
+            )?;
+            api.set(
+                "ways",
+                scope.create_function(|_, ()| Ok(cell.borrow().ways_out()))?,
+            )?;
+            api.set(
+                "can_see",
+                scope.create_function(|_, ()| Ok(cell.borrow().can_see()))?,
+            )?;
+            api.set(
+                "name",
+                scope.create_function(|_, id: String| Ok(cell.borrow().name(&id)))?,
             )?;
             let (first, second): (Value, Value) = match args {
                 CallArgs::Command(args) => function.call((api, args))?,
@@ -624,7 +830,10 @@ impl Inner {
             Ok(match (first, second) {
                 (Value::String(s), _) => Outcome::Text(s.to_str()?.to_owned()),
                 (Value::Table(t), _) => match t.get::<Option<String>>("__talecraft_fail")? {
-                    Some(message) => Outcome::Fail(message),
+                    Some(message) => match t.get::<Option<Vec<String>>>("choices")? {
+                        Some(choices) => Outcome::Ask(message, choices),
+                        None => Outcome::Fail(message),
+                    },
                     None => {
                         let lines: Vec<String> =
                             t.sequence_values::<String>().collect::<mlua::Result<_>>()?;
@@ -651,7 +860,7 @@ impl Inner {
             Ok(Outcome::Nothing) => Ok(Vec::new()),
             Ok(Outcome::Text(text)) => Ok(vec![text]),
             Ok(Outcome::Lines(lines)) => Ok(lines),
-            Ok(Outcome::Fail(message)) => {
+            Ok(Outcome::Fail(message) | Outcome::Ask(message, _)) => {
                 ctx.roll_back(mark);
                 Ok(vec![message])
             }
@@ -713,6 +922,7 @@ impl Mechanic for ScriptCommands {
             Ok(Outcome::Lines(lines)) => ctx.done(lines.join("\n")),
             Ok(Outcome::Nothing) => ctx.done("Done."),
             Ok(Outcome::Fail(message)) => ctx.fail(message),
+            Ok(Outcome::Ask(question, choices)) => ctx.ask(question, choices),
             Err(e) => self.0.failed(ctx, &tool.file, &e),
         }
     }
@@ -725,8 +935,21 @@ impl Mechanic for ScriptCommands {
             .collect()
     }
 
-    fn keeps_time(&self) -> bool {
-        !self.0.turns.is_empty()
+    fn choices(&self, ctx: &mut Ctx<'_>, command: &str) -> Vec<String> {
+        let Some(script) = self.0.commands.iter().find(|c| c.spec.name == command) else {
+            return Vec::new();
+        };
+        let Some(list) = &script.takes else {
+            return Vec::new();
+        };
+        let list = ScriptFn {
+            file: script.file.clone(),
+            title: String::new(),
+            order: 0,
+            run: list.clone(),
+        };
+        // Nothing to suggest if it breaks; `!mechanics` says what did.
+        self.0.lines(ctx, &list).unwrap_or_default()
     }
 
     fn on_turn(&self, ctx: &mut Ctx<'_>) -> Vec<String> {
@@ -781,6 +1004,7 @@ impl Mechanic for ScriptCommands {
             Ok(Outcome::Lines(lines)) => ctx.done(lines.join("\n")),
             Ok(Outcome::Nothing) => ctx.done("Done."),
             Ok(Outcome::Fail(message)) => ctx.fail(message),
+            Ok(Outcome::Ask(question, choices)) => ctx.ask(question, choices),
             Err(e) => self.0.failed(ctx, &script.file, &e),
         }
     }
@@ -801,6 +1025,7 @@ impl CommandHooks for ScriptHooks {
                     Ok(Outcome::Lines(lines)) => return Some(ctx.done(lines.join("\n"))),
                     Ok(Outcome::Text(text)) => return Some(ctx.done(text)),
                     Ok(Outcome::Fail(message)) => return Some(ctx.fail(message)),
+                    Ok(Outcome::Ask(question, choices)) => return Some(ctx.ask(question, choices)),
                     Err(e) => return Some(self.0.failed(ctx, &mixin.file, &e)),
                 }
             }

@@ -322,7 +322,14 @@ data:
 A spiral of iron stairs. The lantern room smells of cold oil...
 ```
 
-**3. Add rules with a few lines of Lua** (`scripts/*.lua`, sandboxed):
+**3. Give it its rules.** A scenario has no commands but those its own scripts define. Start
+with copies of the standard ones, and change them as you like:
+
+```sh
+talecraft rules add my-scenario rooms inventory   # /go, /look... and /take, /drop...
+```
+
+**4. Add your own with a few lines of Lua** (`scripts/*.lua`, sandboxed):
 
 ```lua
 -- scripts/door.lua: a locked door, and a command to unlock it
@@ -348,7 +355,7 @@ tc.mixin("command:go", {
 
 `scenarios/02-locked-tower` is a complete example, with walkthrough tests.
 
-**4. Add images, NPC agents, minigames, hints and tests** when you're ready. Or open it
+**5. Add images, NPC agents, minigames, hints and tests** when you're ready. Or open it
 in **Create** and ask the author agent to build it with you. 🚧
 
 More in [How it works](docs/HOW-IT-WORKS.md#scenarios) and [Scripting in Lua](docs/SCRIPTING.md)

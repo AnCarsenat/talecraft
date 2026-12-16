@@ -5,6 +5,13 @@ use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::hints::parse;
 use talecraft_core::state::State;
+use talecraft_core::world::Mechanics;
+use talecraft_script::Scripts;
+
+/// The standard rules, as a scenario has them in its `scripts/`.
+fn rules() -> Mechanics {
+    Scripts::load(talecraft_script::rules::files()).into_mechanics()
+}
 
 const HINTS: &str = "# Hints\n\n## It's too dark in the hall\n1. You saw something at the cave mouth.\n2. Take the lamp.\n3. `/take lamp`, then `/light lamp`.\n\n## Where is the key?\n1. The hall is not the end.\n2. It's in the alcove.\n";
 
@@ -15,7 +22,10 @@ fn game(with_hints: bool) -> Game {
     )
     .unwrap_or_else(|e| panic!("{e}"))
     .0;
-    let mut game = Game::new(State::seed(&[map]).unwrap_or_else(|e| panic!("{e:?}")));
+    let mut game = Game::with_mechanics(
+        State::seed(&[map]).unwrap_or_else(|e| panic!("{e:?}")),
+        rules(),
+    );
     if with_hints {
         let doc = Doc::parse("hints.md", HINTS)
             .unwrap_or_else(|e| panic!("{e}"))

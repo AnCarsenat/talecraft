@@ -17,10 +17,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+talecraft-script.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-talecraft-script.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true
 

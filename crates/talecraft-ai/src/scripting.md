@@ -52,8 +52,14 @@ tc.mixin("command:go", {               -- change a command: guards, locks, costs
   (`"player"`, a room id, or nothing: gone), `ctx.roll("2d6+1")`, `ctx.fail(message)` (refuses,
   and undoes what the function changed), and `local ok = ctx.check("Skill", 65)` (percent).
 - Guard a way on `command:go` only: `/travel` walks known routes one `go` at a time.
-- A command named like a built-in one (`take`, `go`...) replaces it in this game; to change one a
-  little, mix into it. Built-in commands are there only if the world uses them (no items, no
-  `/take`); `/world/commands/<name>` set to false or true decides it. Panels and context can't
-  change anything.
+- The game has no commands of its own: each one is defined by a script, `go` and `take` too.
+  `mechanic` lists them: to change how `/take` works, read that script and write it again, or mix
+  into `command:take`. A mixin needs its command to exist.
+- `tc.command` also has `takes` (what goes after it, for completion: "exit", "place", "here",
+  "carried", "item", or a function returning a list of names) and `takes_time = true` (like `/wait`).
+- `local id, why = ctx.find_item(args, "here")` ("here", "carried", or nothing for both) finds the
+  item a player means; `if not id then return why end`. Likewise `ctx.find_exit(args)` (a table:
+  name, to, place). Also `ctx.items(where)`, `ctx.name(id)`, `ctx.move_player(room_id)`,
+  `ctx.describe()`, and `local ok, reply = ctx.run("go north")`. Panels and context can't change
+  anything.
 - Make rooms, items and flags the mechanic needs with edit_state.

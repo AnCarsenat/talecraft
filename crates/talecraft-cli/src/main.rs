@@ -23,7 +23,7 @@ use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
 use talecraft_core::world::start_player;
 use talecraft_mcp::Hub;
-use talecraft_script::{LuaHost, Scripts};
+use talecraft_script::{LuaHost, Scripts, rules};
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
@@ -272,6 +272,12 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
+    /// The standard rules (/take, /go, /light...): Lua scripts a scenario can have. Lists
+    /// them, or adds copies to a scenario.
+    Rules {
+        #[command(subcommand)]
+        action: Option<RulesAction>,
+    },
     /// How Talecraft works, and how to write rules in Lua.
     Docs {
         /// `guide` (how it works) or `scripting` (the Lua library).
@@ -384,6 +390,7 @@ fn main() -> ExitCode {
         Some(Command::Test { path }) => test(path),
         Some(Command::List) => list(),
         Some(Command::Docs { which }) => docs(&which),
+        Some(Command::Rules { action }) => rules_command(action),
         Some(Command::Key { action }) => key(action),
         Some(Command::Mcp { action }) => mcp(action),
         Some(Command::Menu { remove }) => menu_entry(remove),
@@ -696,10 +703,103 @@ fn resolve(arg: &Path) -> Result<PathBuf, String> {
         return Ok(arg.to_path_buf());
     }
     let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    let mut library = Library::open(&data)?;
+    let mut library = open_library_in(&data)?;
     library
         .playable(&arg.to_string_lossy())
         .map(|entry| entry.path)
+}
+
+/// What `talecraft rules` can do besides listing.
+#[derive(Subcommand, Debug)]
+enum RulesAction {
+    /// Copy rules into a scenario's `scripts/` folder, where they are yours to change.
+    Add {
+        /// The scenario: its name in the library, or its folder.
+        scenario: PathBuf,
+        /// Which ones, e.g. `rooms inventory`. Without any: those its world has a use for.
+        names: Vec<String>,
+    },
+}
+
+/// `talecraft rules`: lists the standard rules, or copies some into a scenario.
+fn rules_command(action: Option<RulesAction>) -> ExitCode {
+    let Some(RulesAction::Add { scenario, names }) = action else {
+        println!("Standard rules, to copy into a scenario and change as you like:\n");
+        for rule in &rules::ALL {
+            println!("  {:<12} {}", rule.name, rule.about);
+        }
+        println!("\nA scenario has no commands but those its scripts define.");
+        println!("Add some: talecraft rules add <scenario> rooms inventory");
+        return ExitCode::SUCCESS;
+    };
+    match resolve(&scenario).and_then(|folder| add_rules(&folder, &names)) {
+        Ok(added) if added.is_empty() => {
+            println!("Nothing to add: its scripts cover what its world has.");
+            ExitCode::SUCCESS
+        }
+        Ok(added) => {
+            for path in added {
+                println!("Added {}", path.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Copies rules into a scenario: the named ones, or else those its world has a use for and
+/// no script covers. Never overwrites a file.
+fn add_rules(folder: &Path, names: &[String]) -> Result<Vec<PathBuf>, String> {
+    let chosen = if names.is_empty() {
+        let (scenario, state) = load(folder).map_err(|errors| errors.join("; "))?;
+        let world = state.get("/world").cloned().unwrap_or_default();
+        rules::missing(&world, &script_files(&scenario))
+    } else {
+        let find = |name: &String| {
+            rules::find(name).ok_or_else(|| {
+                let known: Vec<&str> = rules::ALL.iter().map(|rule| rule.name).collect();
+                format!("there is no rule `{name}`: {}", known.join(", "))
+            })
+        };
+        names.iter().map(find).collect::<Result<_, _>>()?
+    };
+    let mut added = Vec::new();
+    for rule in chosen {
+        let path = folder.join(rule.path());
+        if path.exists() {
+            return Err(format!("{} is already there", path.display()));
+        }
+        let write = || -> io::Result<()> {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&path, rule.source)
+        };
+        write().map_err(|e| format!("{}: {e}", path.display()))?;
+        added.push(path);
+    }
+    Ok(added)
+}
+
+/// Opens the library. Scenarios from before commands were scripts get, once, the rules
+/// they were played with; from then on nothing is ever added to a scenario by itself.
+fn open_library_in(data: &Path) -> Result<Library, String> {
+    let library = Library::open(data)?;
+    let marker = data.join(".rules-are-scripts");
+    if !marker.exists() {
+        for entry in library.entries() {
+            // One that can't be loaded stays as it is: `talecraft check` says why.
+            if entry.source == Source::Mine {
+                let _ = add_rules(&entry.path, &[]);
+            }
+        }
+        let note = "Your scenarios were given their rules as scripts. Leave this file here.\n";
+        fs::write(&marker, note).map_err(|e| format!("{}: {e}", marker.display()))?;
+    }
+    Ok(library)
 }
 
 /// `talecraft docs`: prints a guide, as it was when this build was made.
@@ -722,7 +822,7 @@ fn list() -> ExitCode {
         eprintln!("error: no data folder (HOME is not set)");
         return ExitCode::FAILURE;
     };
-    let library = match Library::open(&data) {
+    let library = match open_library_in(&data) {
         Ok(library) => library,
         Err(e) => {
             eprintln!("error: {e}");
@@ -888,7 +988,7 @@ fn improvise(
         talecraft_ai::keys::lookup,
     )?;
     let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    Library::open(&data)?;
+    open_library_in(&data)?;
     println!(
         "{} with {}. This can take a minute...",
         if premise.trim().is_empty() {
@@ -971,11 +1071,28 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
     let script_errors = game.script_errors().to_vec();
     game.set_puzzles(talecraft_core::hints::parse(&scenario.docs));
     let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
-    let own = game.own_commands();
-    if !own.is_empty() {
+    let commands = game.commands();
+    let unusual = commands
+        .iter()
+        .filter(|name| rules::with_command(name).is_none());
+    let unusual: Vec<&str> = unusual.map(String::as_str).collect();
+    if !unusual.is_empty() {
         intro.push_str(&format!(
-            "\n\n(Commands only this scenario has: /{}. /actions says what you can do.)",
-            own.join(", /")
+            "\n\n(Special commands here: /{}. /actions says what you can do.)",
+            unusual.join(", /")
+        ));
+    }
+    let world = game.state().get("/world").cloned().unwrap_or_default();
+    let missing = rules::missing(&world, &script_files(&scenario)).into_iter();
+    let missing: Vec<String> = missing
+        .flat_map(|rule| rule.commands)
+        .map(|c| format!("/{c}"))
+        .collect();
+    if !missing.is_empty() {
+        intro.push_str(&format!(
+            "\n\n(No script of this scenario defines {}. To add them: talecraft rules add {})",
+            missing.join(", "),
+            path.display()
         ));
     }
     if !script_errors.is_empty() {
@@ -1146,7 +1263,7 @@ fn library_items(library: &Library) -> Vec<LibraryItem> {
 
 fn open_library() -> Result<Library, String> {
     let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    Library::open(&data)
+    open_library_in(&data)
 }
 
 fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
@@ -2946,8 +3063,24 @@ fn report(s: &Scenario, world: Option<&State>, errors: &[String]) -> String {
     let mut world_warnings = world
         .map(talecraft_core::world::warnings)
         .unwrap_or_default();
-    if let (Some(world), true) = (world, s.scripts.is_empty()) {
-        world_warnings.extend(talecraft_core::world::loose_ends(world));
+    if let Some(world) = world {
+        let files = script_files(s);
+        // The standard rules don't open ways or hand out items; other scripts may.
+        if files
+            .iter()
+            .all(|(_, source)| rules::ALL.iter().any(|rule| rule.source == source))
+        {
+            world_warnings.extend(talecraft_core::world::loose_ends(world));
+        }
+        let name = s.root.file_name().unwrap_or_default().to_string_lossy();
+        for rule in rules::missing(world, &files) {
+            world_warnings.push(format!(
+                "no script defines /{}: players can't use it. `talecraft rules add {} {}` adds it",
+                rule.commands.join(", /"),
+                short_name(&name),
+                rule.name
+            ));
+        }
     }
     for warning in s.warnings.iter().chain(&world_warnings) {
         let _ = writeln!(out, "warning: {warning}");

@@ -6,7 +6,7 @@ use serde_json::json;
 use talecraft_core::doc::Doc;
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::state::State;
-use talecraft_script::Scripts;
+use talecraft_script::{Scripts, rules};
 
 const MAP: &str = "---\ndata:\n  start: mouth\n  rooms:\n    mouth: { name: Cave mouth, exits: { n: hall }, items: [lamp] }\n    hall: { name: The hall, exits: { s: mouth } }\n  items:\n    lamp: { name: brass lamp }\n---\n";
 
@@ -34,7 +34,9 @@ fn game(source: &str) -> (Game, Vec<String>) {
         .unwrap_or_else(|e| panic!("{e}"))
         .0;
     let state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
-    let scripts = Scripts::load(vec![("scripts/test.lua".to_owned(), source.to_owned())]);
+    let mut files = rules::files();
+    files.push(("scripts/test.lua".to_owned(), source.to_owned()));
+    let scripts = Scripts::load(files);
     let errors = scripts.errors().to_vec();
     let mut game = Game::with_mechanics(state, scripts.into_mechanics());
     game.join("ana").unwrap_or_else(|e| panic!("{e}"));
@@ -105,7 +107,7 @@ fn a_story_turn_ends_with_the_hooks_once() {
 
 #[test]
 fn panels_and_context_cannot_change_the_game() {
-    let (mut g, _) = game(
+    let (g, _) = game(
         r#"
         tc.panel { title = "Body", lines = function(ctx) ctx.set("/world/flags/x", 1); return "one line" end }
         tc.context(function(ctx) ctx.set("/world/flags/y", 1); return "note" end)

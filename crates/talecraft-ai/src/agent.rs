@@ -942,14 +942,19 @@ fn mechanic_spec() -> ToolSpec {
             "Director only: add, change or remove a game mechanic, so that the game itself \
              enforces it from now on: health, hunger, money and shops, magic, combat, locks \
              and guards, timers, weather, quests, anything. Actions: list; read (name); \
-             write (name, source: adds or replaces the whole script); remove (name). A script \
+             write (name, source: adds or replaces the whole script); standard (name: adds a \
+             ready-made one); remove (name). The game has no commands of its own: scripts \
+             define them all. Ready-made: rooms (/look /exits /go /travel), inventory \
+             (/inventory /take /drop /examine), light (/light /extinguish), time (/wait). When \
+             the story starts to have places, things or lamps and the commands for them are \
+             missing, add those. A script \
              with errors is refused with the reason: fix it and write it again. Everything \
              undoes with the turn.\n\n{SCRIPTING}"
         ),
         parameters: json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["list", "read", "write", "remove"] },
+                "action": { "type": "string", "enum": ["list", "read", "write", "standard", "remove"] },
                 "name": { "type": "string", "description": "lowercase, e.g. hunger" },
                 "source": { "type": "string", "description": "for write: the whole Lua script" },
             },
@@ -987,11 +992,20 @@ fn mechanic(
                 .unwrap_or_else(|| format!("error: there is no mechanic `{name}`"));
         }
         "write" => game.write_mechanic(player, name, text("source")),
+        "standard" => match talecraft_script::rules::find(name) {
+            _ if game.read_mechanic(name).is_some() => {
+                Err(format!("there is a mechanic `{name}` already"))
+            }
+            Some(rule) => game.write_mechanic(player, name, rule.source),
+            None => Err(format!(
+                "there is no standard mechanic `{name}`: rooms, inventory, light or time"
+            )),
+        },
         "remove" => game
             .remove_mechanic(name)
             .map(|change| (format!("`{name}` is off"), change)),
         other => Err(format!(
-            "unknown action `{other}`: use list, read, write or remove"
+            "unknown action `{other}`: use list, read, write, standard or remove"
         )),
     };
     match result {

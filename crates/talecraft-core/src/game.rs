@@ -308,8 +308,8 @@ impl Game {
         self.sync_scripts();
     }
 
-    /// A game over a starting state with the given mechanics (built-ins plus, e.g.,
-    /// scenario scripts and their mixins).
+    /// A game over a starting state with the given mechanics: the scenario's
+    /// scripts and their mixins.
     pub fn with_mechanics(state: State, mechanics: Mechanics) -> Self {
         Game {
             mechanics,
@@ -317,12 +317,13 @@ impl Game {
         }
     }
 
-    /// A game over a starting state, with the built-in mechanics.
+    /// A game over a starting state without any mechanics: it has no commands but the
+    /// game's own. A scenario's scripts bring the rest ([`Game::with_scripts`]).
     pub fn new(state: State) -> Self {
         Game {
             state,
             log: Log::default(),
-            mechanics: Mechanics::builtin(),
+            mechanics: Mechanics::default(),
             scripting: None,
             puzzles: Vec::new(),
             sessions: HashMap::new(),
@@ -353,12 +354,22 @@ impl Game {
         {
             return Ok(String::new()); // a story-only scenario: the narrator opens it
         }
-        Ok(
-            match self.mechanics.run_any(&mut self.state, player, "look", "") {
-                CommandResult::Done { text, .. } | CommandResult::Refused { text } => text,
-                _ => String::new(),
-            },
-        )
+        Ok(self.look(player))
+    }
+
+    /// Where the player is: what `/look` says, if the scenario has one. Changes nothing.
+    fn look(&self, player: &str) -> String {
+        self.answer(player, "look")
+            .unwrap_or_else(|| crate::world::describe_room(&self.state, player))
+    }
+
+    /// What a command would reply, tried on a copy of the game.
+    fn answer(&self, player: &str, command: &str) -> Option<String> {
+        let mut copy = self.state.clone();
+        match self.mechanics.run(&mut copy, player, command, "") {
+            CommandResult::Done { text, .. } | CommandResult::Refused { text } => Some(text),
+            _ => None,
+        }
     }
 
     /// Moves the game to another point in the event log (`None`: before the first turn).
@@ -578,7 +589,7 @@ impl Game {
                 }
                 // Time passes when something happened (or the player waits for it to):
                 // looking around is free.
-                let waits = self.mechanics.knows(name).is_some_and(|s| s.name == "wait");
+                let waits = self.mechanics.spec(name).is_some_and(|s| s.takes_time);
                 if changes.is_empty() && !waits {
                     return Reply::Text(text);
                 }
@@ -604,37 +615,31 @@ impl Game {
         }
     }
 
-    /// The world commands (from the mechanics), one per line, for help and for the
-    /// main agent's instructions.
+    /// The scenario's commands, one per line, for the main agent's instructions.
     pub fn world_help(&self) -> String {
-        let own = command_lines(&self.mechanics.own_commands(&self.state));
-        let built_in = self.mechanics.built_in_commands(&self.state);
-        let mut lines = command_lines(&built_in);
-        lines.extend(own);
-        if self.mechanics.spec(&self.state, "go").is_some() {
-            lines.push(MOVING.to_owned());
+        let lines = command_lines(&self.mechanics.commands());
+        if lines.is_empty() {
+            return "(none: this is a story without commands)".to_owned();
         }
         lines.join("\n")
     }
 
-    /// The names of the scenario's own commands (from its scripts and from mechanics
-    /// added while playing).
-    pub fn own_commands(&self) -> Vec<String> {
-        let own = self.mechanics.own_commands(&self.state);
-        own.into_iter().map(|spec| spec.name).collect()
+    /// The names of the scenario's commands (from its scripts and from mechanics added
+    /// while playing).
+    pub fn commands(&self) -> Vec<String> {
+        let commands = self.mechanics.commands().into_iter();
+        commands.map(|spec| spec.name).collect()
     }
 
-    /// `/actions`: the scenario's own commands, and what can be done here and now.
+    /// `/actions`: the scenario's commands, and what can be done here and now.
     fn actions(&self, player: &str) -> String {
-        let own = command_lines(&self.mechanics.own_commands(&self.state));
-        let mut parts = vec![if own.is_empty() {
-            "This scenario has no commands of its own.".to_owned()
+        let commands = command_lines(&self.mechanics.commands());
+        let mut parts = vec![if commands.is_empty() {
+            "This scenario has no commands.".to_owned()
         } else {
-            format!("{OWN_COMMANDS}\n{}", own.join("\n"))
+            format!("{COMMANDS}\n{}", commands.join("\n"))
         }];
-        let built_in = self.mechanics.built_in_commands(&self.state);
-        let names: Vec<String> = built_in.into_iter().map(|spec| spec.name).collect();
-        let here = crate::world::possible_here(&self.state, player, &names);
+        let here = self.mechanics.possible_here(&self.state, player);
         if !here.is_empty() {
             parts.push(format!("Here and now:\n  {}", here.join("\n  ")));
         }
@@ -644,23 +649,13 @@ impl Game {
 
     /// Where the player is and what they carry, as the commands would describe it.
     /// Changes nothing.
-    pub fn situation(&mut self, player: &str) -> String {
+    pub fn situation(&self, player: &str) -> String {
         let mut parts = Vec::new();
-        if self
-            .state
-            .get(&format!("/players/{player}/location"))
-            .is_some()
-            && let CommandResult::Done { text, .. } =
-                self.mechanics.run_any(&mut self.state, player, "look", "")
-        {
-            parts.push(text);
+        let at = self.state.get(&format!("/players/{player}/location"));
+        if at.is_some() {
+            parts.push(self.look(player));
         }
-        if let CommandResult::Done { text, .. } =
-            self.mechanics
-                .run_any(&mut self.state, player, "inventory", "")
-        {
-            parts.push(text);
-        }
+        parts.extend(self.answer(player, "inventory"));
         parts.extend(self.mechanics.context(&self.state, player));
         parts.join("\n")
     }
@@ -710,9 +705,8 @@ impl Game {
         // (name, aliases, usage, help) for every mechanic command and engine command.
         let mut entries: Vec<(String, Vec<String>, String, String)> = self
             .mechanics
-            .built_in_commands(&self.state)
+            .commands()
             .into_iter()
-            .chain(self.mechanics.own_commands(&self.state))
             .map(|spec| (spec.name, spec.aliases, spec.syntax, spec.help))
             .collect();
         entries.extend(GAME_COMPLETIONS.iter().map(|(name, usage, help)| {
@@ -772,12 +766,7 @@ impl Game {
                 })
                 .collect()
         } else {
-            let Some(spec) = self.mechanics.spec(&self.state, command) else {
-                return Vec::new();
-            };
-            crate::world::argument_candidates(&self.state, player, &spec.name)
-                .into_iter()
-                .collect()
+            self.mechanics.candidates(&self.state, player, command)
         };
         candidates
             .into_iter()
@@ -794,43 +783,10 @@ impl Game {
             .collect()
     }
 
-    /// The side panels for a player (UI.md §5): where they are, and what they carry.
-    /// Frontends only draw these.
+    /// The side panels for a player (UI.md §5), from the scenario's scripts. Frontends
+    /// only draw these.
     pub fn panels(&self, player: &str) -> Vec<Panel> {
-        let mut panels = Vec::new();
-        let get = |path: String| self.state.get(&path);
-        if let Some(here) = get(format!("/players/{player}/location")).and_then(|v| v.as_str()) {
-            let room = get(format!("/world/rooms/{here}"));
-            let name = room
-                .and_then(|r| r.get("name"))
-                .and_then(|n| n.as_str())
-                .map_or_else(|| here.replace(['_', '-'], " "), str::to_owned);
-            let mut lines = vec![name];
-            lines.extend(crate::world::exit_lines(&self.state, player));
-            panels.push(Panel {
-                title: "Location".to_owned(),
-                lines,
-            });
-        }
-        let mut items: Vec<String> = get(format!("/players/{player}/inventory"))
-            .and_then(|v| v.as_array())
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| id.as_str())
-                    .map(|id| crate::world::display_name(&self.state, id))
-                    .collect()
-            })
-            .unwrap_or_default();
-        items.sort();
-        if items.is_empty() {
-            items.push("(empty-handed)".to_owned());
-        }
-        panels.push(Panel {
-            title: "Inventory".to_owned(),
-            lines: items,
-        });
-        panels.extend(self.mechanics.panels(&self.state, player));
-        panels
+        self.mechanics.panels(&self.state, player)
     }
 
     /// Runs one `/` command for the main agent's `run_command` tool. Nothing is logged:
@@ -1129,18 +1085,10 @@ impl Game {
 
     fn help(&self) -> String {
         let mut lines = Vec::new();
-        let own = command_lines(&self.mechanics.own_commands(&self.state));
-        if !own.is_empty() {
-            lines.push(OWN_COMMANDS.to_owned());
-            lines.extend(own);
-        }
-        let built_in = command_lines(&self.mechanics.built_in_commands(&self.state));
-        if !built_in.is_empty() {
-            lines.push("World:".to_owned());
-            lines.extend(built_in);
-        }
-        if self.mechanics.spec(&self.state, "go").is_some() {
-            lines.push(MOVING.to_owned());
+        let commands = command_lines(&self.mechanics.commands());
+        if !commands.is_empty() {
+            lines.push(COMMANDS.to_owned());
+            lines.extend(commands);
         }
         lines.push("Game:".to_owned());
         for (usage, help) in GAME_COMMANDS {
@@ -1154,9 +1102,8 @@ impl Game {
     }
 }
 
-/// The heading over a scenario's own commands.
-const OWN_COMMANDS: &str = "Only in this scenario:";
-const MOVING: &str = "  /n /s /e /w /u /d /in /out          Move in a direction.";
+/// The heading over a scenario's commands.
+const COMMANDS: &str = "In this scenario:";
 
 /// Commands as help shows them: usage, aliases, what it does.
 fn command_lines(commands: &[CommandSpec]) -> Vec<String> {
