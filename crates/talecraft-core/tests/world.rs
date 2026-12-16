@@ -71,7 +71,7 @@ fn look_describes_the_room_exits_and_items() {
         "{t}"
     );
     assert!(
-        t.contains("You can go north, into the dark hall; or east."),
+        t.contains("You can go north, into the dark hall; or east (Ledge)."),
         "{t}"
     );
     assert!(!t.contains("Exits:"), "no bare list: {t}");
@@ -178,7 +178,7 @@ fn go_follows_exits_by_full_or_short_name() {
     let (mut state, m) = world();
     assert_eq!(
         text(&m.run(&mut state, "ana", "go", "e")),
-        "Ledge\nYou can go west."
+        "Ledge\nYou can go west (Cave mouth)."
     );
     assert_eq!(
         text(&m.run(&mut state, "ana", "w", "")),
@@ -190,11 +190,11 @@ fn go_follows_exits_by_full_or_short_name() {
     );
     assert_eq!(
         text(&m.run(&mut state, "ana", "go", "south")),
-        "You can't go that way."
+        "You can't go that way. You can go north, into the dark hall; or east (Ledge)."
     );
     assert_eq!(
         text(&m.run(&mut state, "ana", "go", "sideways")),
-        "Which way? Try north, south, east, west, up, down, in or out."
+        "You can't go there from here. You can go north, into the dark hall; or east (Ledge)."
     );
 }
 
@@ -387,12 +387,12 @@ fn exits_lists_the_ways_out_in_words() {
     let (mut state, m) = world();
     assert_eq!(
         text(&m.run(&mut state, "ana", "exits", "")),
-        "You can go north, into the dark hall; or east."
+        "You can go north, into the dark hall; or east (Ledge)."
     );
     m.run(&mut state, "ana", "go", "e");
     assert_eq!(
         text(&m.run(&mut state, "ana", "exits", "")),
-        "You can go west."
+        "You can go west (Cave mouth)."
     );
 }
 
@@ -416,5 +416,121 @@ fn descriptions_that_promise_a_missing_way_are_warned_about() {
             "room `hall` has `ways` text for `west`, which is not one of its exits".to_owned(),
         ],
         "whole words only: `eastward` and `Southern` don't count"
+    );
+}
+
+/// Exits named after places, the way people say them.
+const BRIDGE: &str = "---\ndata:\n  start: head\n  rooms:\n    head:\n      name: Bridge head\n      exits: { field: field, bridge: far, trail: trail, down: cave }\n      ways:\n        field: to the field of stones\n        bridge: towards the bridge, where the philosopher stands\n        down: through a narrow cut\n    field: { name: Cairn Field, exits: { back: head } }\n    far: { name: Harrowmere Gate, exits: { bridge: head } }\n    trail: { name: Switchback Trail, exits: { up: head } }\n    cave: { name: Sparrow Cave, exits: { up: head } }\n---\n";
+
+fn bridge() -> (State, Mechanics) {
+    let doc = Doc::parse("map.md", BRIDGE)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0;
+    let mut state = State::seed(&[doc]).unwrap_or_else(|e| panic!("{e:?}"));
+    start_player(&mut state, "ana").unwrap_or_else(|e| panic!("{e}"));
+    (state, Mechanics::builtin())
+}
+
+#[test]
+fn exits_can_be_named_after_places() {
+    let (mut state, m) = bridge();
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "exits", "")),
+        "You can go down, through a narrow cut; towards the bridge, where the philosopher \
+         stands; to the field of stones; or to the trail."
+    );
+    for (typed, room) in [
+        ("to the field", "Cairn Field"),
+        ("field of stones", "Cairn Field"),
+        ("towards the bridge", "Harrowmere Gate"),
+        ("harrowmere", "Harrowmere Gate"),
+        ("trail", "Switchback Trail"),
+        ("through the narrow cut", "Sparrow Cave"),
+        ("d", "Sparrow Cave"),
+    ] {
+        let (mut state, m) = bridge();
+        let out = m.run(&mut state, "ana", "go", typed);
+        assert!(text(&out).starts_with(room), "/go {typed}: {}", text(&out));
+    }
+    let out = m.run(&mut state, "ana", "go", "to the moon");
+    assert!(text(&out).starts_with("You can't go there from here. You can go down"));
+    let out = m.run(&mut state, "ana", "go", "north");
+    assert!(text(&out).starts_with("You can't go that way. You can go down"));
+}
+
+#[test]
+fn places_work_for_compass_exits_too() {
+    let (mut state, m) = world();
+    assert!(text(&m.run(&mut state, "ana", "go", "to the ledge")).starts_with("Ledge"));
+    let names = talecraft_core::world::argument_candidates(&state, "ana", "go");
+    assert_eq!(names, vec![("west".to_owned(), "Cave mouth".to_owned())]);
+}
+
+/// Refuses to let anyone go east.
+struct Guard;
+
+impl talecraft_core::world::CommandHooks for Guard {
+    fn before(
+        &self,
+        ctx: &mut talecraft_core::world::Ctx<'_>,
+        command: &str,
+        args: &str,
+    ) -> Option<CommandResult> {
+        (command == "go" && args == "east").then(|| ctx.fail("Not this way."))
+    }
+    fn after(
+        &self,
+        _: &mut talecraft_core::world::Ctx<'_>,
+        _: &str,
+        _: &str,
+        text: String,
+    ) -> String {
+        text
+    }
+}
+
+#[test]
+fn a_guarded_way_is_guarded_however_you_take_it() {
+    let (mut state, _) = world();
+    let m = Mechanics::with(Vec::new(), Some(Box::new(Guard)));
+    state
+        .set(
+            "/players/ana/visited",
+            serde_json::json!(["ledge", "hall", "cave_mouth"]),
+        )
+        .unwrap();
+    for (command, args) in [
+        ("go", "east"),
+        ("go", "e"),
+        ("e", ""),
+        ("go", "to the ledge"),
+        ("travel", "ledge"),
+    ] {
+        let out = m.run(&mut state, "ana", command, args);
+        assert!(
+            text(&out).ends_with("Not this way."),
+            "/{command} {args}: {}",
+            text(&out)
+        );
+        assert_eq!(state.get("/players/ana/location").unwrap(), "cave_mouth");
+    }
+    // Halfway through a journey, you get as far as the guard.
+    m.run(&mut state, "ana", "go", "north");
+    let out = m.run(&mut state, "ana", "travel", "ledge");
+    let t = text(&out);
+    assert!(
+        t.starts_with("You go south.") && t.ends_with("Not this way."),
+        "{t}"
+    );
+    assert_eq!(state.get("/players/ana/location").unwrap(), "cave_mouth");
+}
+
+#[test]
+fn the_dark_keeps_its_ways_out_to_itself() {
+    let (mut state, m) = world();
+    m.run(&mut state, "ana", "go", "north");
+    assert_eq!(
+        text(&m.run(&mut state, "ana", "go", "east")),
+        "You can't go that way."
     );
 }

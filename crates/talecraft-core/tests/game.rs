@@ -188,12 +188,12 @@ fn again_repeats_the_last_command() {
     say(&mut g, "/n");
     assert_eq!(
         say(&mut g, "/s"),
-        "Cave mouth\nYou can go north.\nYou see: brass key, brass lamp, iron key."
+        "Cave mouth\nYou can go north (The hall).\nYou see: brass key, brass lamp, iron key."
     );
     say(&mut g, "/n");
     assert_eq!(
         say(&mut g, "/g"),
-        "You can't go that way.",
+        "You can't go that way. You can go south (Cave mouth).",
         "/g repeats /n, from the hall"
     );
 }
@@ -258,7 +258,7 @@ fn panels_show_the_location_and_the_inventory() {
     let panels = g.panels("ana");
     assert_eq!(panels.len(), 2);
     assert_eq!(panels[0].title, "Location");
-    assert_eq!(panels[0].lines, vec!["Cave mouth", "Exits: north"]);
+    assert_eq!(panels[0].lines, vec!["Cave mouth", "north: The hall"]);
     assert_eq!(panels[1].title, "Inventory");
     assert_eq!(panels[1].lines, vec!["brass lamp"]);
 }

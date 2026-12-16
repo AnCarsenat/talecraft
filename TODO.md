@@ -32,6 +32,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: mechanic interface, first cut (Rust `Mechanic` trait: commands; tools, hooks, panels and context snippets come with their milestones)
 - [x] feat: built-in mechanics: `rooms`, `inventory`, `flags` (rooms/items in `/world`, inventory per player)
 - [x] feat: world commands with synonyms and noun matching: look, go + directions, take, drop, inventory, examine, light, extinguish
+- [x] feat: exits named after places (`/go to the bridge`), destinations shown, `/travel` guarded like `/go`
 - [x] feat: exits in words: `ways` text per exit, a sentence instead of `Exits:`, `/exits`, check warns when a description promises a missing way
 - [x] feat: IF conveniences: `x`/`i`/`l`/`n,s,e,w,u,d`/`g`, pronouns, disambiguation answers
 - [x] feat: IF conveniences: `all`/`except` (item by item), `/oops`

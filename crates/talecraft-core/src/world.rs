@@ -373,12 +373,16 @@ impl Mechanics {
             else {
                 continue;
             };
-            // Mixins see one spelling of a direction: `/go e`, `/e` and `/go east` are
-            // all "east", so a guard on "east" holds.
-            let args = match canonical_direction(args) {
-                Some(direction) if spec.name == "go" => direction,
-                _ => args,
+            // Mixins see one name per exit: `/go e`, `/e` and `/go to the bridge` are all
+            // "east" when the bridge lies east, so a guard on "east" holds.
+            let exit = match spec.name.as_str() {
+                "go" => find_exit(state, player, args).ok(),
+                _ => None,
             };
+            let args = exit.as_deref().unwrap_or(args);
+            if spec.name == "travel" {
+                return self.travel(state, player, args);
+            }
             let mut ctx = Ctx {
                 state,
                 player,
@@ -416,6 +420,73 @@ impl Mechanics {
             };
         }
         CommandResult::Unknown
+    }
+}
+
+impl Mechanics {
+    /// `/travel`: walks the route one `go` at a time, so whatever guards a way (mixins
+    /// on `go`) guards it here too. Stops where a step is refused.
+    fn travel(&self, state: &mut State, player: &str, args: &str) -> CommandResult {
+        let mut ctx = Ctx {
+            state,
+            player,
+            changes: Vec::new(),
+            subject: None,
+        };
+        if let Some(hooks) = &self.hooks
+            && let Some(result) = hooks.before(&mut ctx, "travel", args)
+        {
+            return result;
+        }
+        let steps = match plan_travel(ctx.state, player, args) {
+            Ok(steps) => steps,
+            Err(text) => return ctx.fail(text),
+        };
+        let mut walked = Vec::new();
+        let mut text = String::new();
+        let mut refused = None;
+        for step in &steps {
+            match self.run(ctx.state, player, "go", step) {
+                CommandResult::Done {
+                    text: here,
+                    changes,
+                    ..
+                } => {
+                    ctx.changes.extend(changes);
+                    walked.push(by_way_of(step));
+                    text = here;
+                }
+                CommandResult::Refused { text } | CommandResult::Ask { text, .. } => {
+                    refused = Some(text);
+                    break;
+                }
+                CommandResult::Unknown => break,
+            }
+        }
+        let Some((last, rest)) = walked.split_last() else {
+            return ctx.fail(refused.unwrap_or_else(|| "You can't go that way.".to_owned()));
+        };
+        let path = if rest.is_empty() {
+            last.clone()
+        } else {
+            format!("{}, then {last}", rest.join(", "))
+        };
+        let mut text = format!("You go {path}.\n\n{text}");
+        if let Some(refused) = refused {
+            text.push_str(&format!("\n\n{refused}"));
+        }
+        if let Some(hooks) = &self.hooks {
+            text = hooks.after(&mut ctx, "travel", args, text);
+        }
+        ctx.done(text)
+    }
+}
+
+/// How a step reads in a sentence: `north`, or `to the bridge`.
+fn by_way_of(exit: &str) -> String {
+    match canonical_direction(exit) {
+        Some(direction) => direction.to_owned(),
+        None => format!("to the {}", humanize(exit)),
     }
 }
 
@@ -519,11 +590,7 @@ fn item<'s>(state: &'s State, id: &str) -> Option<&'s Value> {
 
 /// What could follow a world command, for autocompletion: `(name, where)` pairs, e.g.
 /// `("brass lamp", "here")` for `take`. Only what the player can see or carries.
-pub fn argument_candidates(
-    state: &State,
-    player: &str,
-    command: &str,
-) -> Vec<(String, &'static str)> {
+pub fn argument_candidates(state: &State, player: &str, command: &str) -> Vec<(String, String)> {
     let here = location(state, player);
     let seen_here = || -> Vec<String> {
         match &here {
@@ -531,8 +598,10 @@ pub fn argument_candidates(
             _ => Vec::new(),
         }
     };
-    let named = |ids: Vec<String>, place: &'static str| -> Vec<(String, &'static str)> {
-        ids.iter().map(|id| (item_name(state, id), place)).collect()
+    let named = |ids: Vec<String>, place: &str| -> Vec<(String, String)> {
+        ids.iter()
+            .map(|id| (item_name(state, id), place.to_owned()))
+            .collect()
     };
     let mut out = match command {
         "take" => named(seen_here(), "here"),
@@ -544,15 +613,18 @@ pub fn argument_candidates(
         }
         "travel" => visited(state, player)
             .iter()
-            .map(|id| (room_name(state, id), "visited"))
+            .map(|id| (room_name(state, id), "visited".to_owned()))
             .collect(),
         "go" => here
             .as_deref()
-            .and_then(|r| room(state, r))
-            .and_then(|r| r.get("exits"))
-            .and_then(Value::as_object)
-            .map(|exits| exits.keys().map(|k| (direction_name(k), "exit")).collect())
-            .unwrap_or_default(),
+            .map(|id| ways(state, id))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|way| {
+                let detail = way.text.or(way.place).unwrap_or_else(|| "exit".to_owned());
+                (humanize(&way.name), detail)
+            })
+            .collect(),
         _ => Vec::new(),
     };
     out.sort();
@@ -563,6 +635,22 @@ pub fn argument_candidates(
 /// The full name of a direction (`n` gives `north`); other exit names unchanged.
 pub fn direction_name(word: &str) -> String {
     canonical_direction(word).map_or_else(|| word.to_owned(), str::to_owned)
+}
+
+/// The exits of the player's room for the side panel: `north: The hall`, `bridge`.
+pub(crate) fn exit_lines(state: &State, player: &str) -> Vec<String> {
+    let Some(here) = location(state, player) else {
+        return Vec::new();
+    };
+    ways(state, &here)
+        .into_iter()
+        .map(|way| match way.place {
+            Some(place) if canonical_direction(&way.name).is_some() => {
+                format!("{}: {place}", way.name)
+            }
+            _ => humanize(&way.name),
+        })
+        .collect()
 }
 
 /// An item's display name: its `name`, or its id made readable.
@@ -618,43 +706,66 @@ pub fn warnings(world: &Value) -> Vec<String> {
     out
 }
 
-/// The ways out of a room as a sentence, from its `exits` and their `ways` text:
-/// "You can go north, into the dark hall; or east." Compass order, then the rest.
-fn ways_out(room: Option<&Value>) -> Option<String> {
-    let exits = room
-        .and_then(|r| r.get("exits"))
-        .and_then(Value::as_object)?;
-    let ways = room.and_then(|r| r.get("ways")).and_then(Value::as_object);
+/// An exit, as the player is told about it.
+struct Way {
+    /// Its name: a direction in full (`east`) or a place (`bridge`).
+    name: String,
+    /// What the scenario says about it, e.g. `over the rope bridge`.
+    text: Option<String>,
+    /// The name of the room it leads to.
+    place: Option<String>,
+}
+
+/// A room's exits: compass order first, then the named ones.
+fn ways(state: &State, room_id: &str) -> Vec<Way> {
+    let here = room(state, room_id);
+    let exits = here.and_then(|r| r.get("exits")).and_then(Value::as_object);
+    let texts = here.and_then(|r| r.get("ways")).and_then(Value::as_object);
     let order = |dir: &str| {
         DIRECTIONS
             .iter()
             .position(|(_, long)| *long == dir)
             .unwrap_or(DIRECTIONS.len())
     };
-    let mut parts: Vec<(usize, String, Option<String>)> = exits
-        .keys()
-        .map(|key| {
+    let mut ways: Vec<Way> = exits
+        .into_iter()
+        .flatten()
+        .map(|(key, to)| {
             let name = direction_name(key);
-            let text = ways.and_then(|w| {
+            let text = texts.and_then(|w| {
                 w.get(key)
                     .or_else(|| w.get(&name))
                     .and_then(Value::as_str)
                     .map(|t| t.trim().trim_end_matches('.').to_owned())
                     .filter(|t| !t.is_empty())
             });
-            (order(&name), name, text)
+            let place = to
+                .as_str()
+                .filter(|id| room(state, id).is_some())
+                .map(|id| room_name(state, id));
+            Way { name, text, place }
         })
         .collect();
-    if parts.is_empty() {
-        return None;
-    }
-    parts.sort();
-    let described = parts.iter().any(|(_, _, text)| text.is_some());
-    let words: Vec<String> = parts
+    ways.sort_by(|a, b| (order(&a.name), &a.name).cmp(&(order(&b.name), &b.name)));
+    ways
+}
+
+/// The ways out of a room as a sentence, from its `exits` and their `ways` text: "You
+/// can go north, into the dark hall; or east (Ledge)." Exits named after places read as
+/// they are: "You can go to the field of stones; or towards the bridge."
+fn ways_out(state: &State, room_id: &str) -> Option<String> {
+    let ways = ways(state, room_id);
+    let described = ways.iter().any(|w| w.text.is_some());
+    let words: Vec<String> = ways
         .into_iter()
-        .map(|(_, name, text)| match text {
-            Some(text) => format!("{name}, {text}"),
-            None => name,
+        .map(|way| {
+            let compass = canonical_direction(&way.name).is_some();
+            match (way.text, way.place) {
+                (Some(text), _) if compass => format!("{}, {text}", way.name),
+                (Some(text), _) => text,
+                (None, Some(place)) if compass => format!("{} ({place})", way.name),
+                (None, _) => by_way_of(&way.name),
+            }
         })
         .collect();
     let (comma, or) = if described {
@@ -668,6 +779,73 @@ fn ways_out(room: Option<&Value>) -> Option<String> {
         None => return None,
     };
     Some(format!("You can go {list}."))
+}
+
+/// Words of movement that don't say where: "back to", "over towards".
+const MOVING: [&str; 12] = [
+    "to", "toward", "towards", "into", "onto", "through", "over", "along", "across", "for", "via",
+    "by",
+];
+
+/// The exit a player means, by direction, by its name, or by words from its description
+/// or from the name of the place it leads to ("to the bridge"). `Err` says what to show.
+fn find_exit(state: &State, player: &str, wanted: &str) -> Result<String, String> {
+    let Some(here) = location(state, player) else {
+        return Err("You are nowhere at all.".to_owned());
+    };
+    let ways = ways(state, &here);
+    let lost = |start: &str| match ways_out(state, &here) {
+        _ if !can_see(state, player) => start.to_owned(),
+        Some(ways) => format!("{start} {ways}"),
+        None => format!("{start} There is no way out that you can see."),
+    };
+    let wanted = wanted.trim().to_lowercase();
+    if let Some(direction) = canonical_direction(&wanted) {
+        return match ways.into_iter().find(|w| w.name == direction) {
+            Some(way) => Ok(way.name),
+            None => Err(lost("You can't go that way.")),
+        };
+    }
+    if let Some(way) = ways.iter().find(|w| w.name.to_lowercase() == wanted) {
+        return Ok(way.name.clone());
+    }
+    let words: Vec<String> = noun_words(&wanted)
+        .into_iter()
+        .filter(|w| !MOVING.contains(&w.as_str()))
+        .collect();
+    if words.is_empty() {
+        return Err(lost("Which way?"));
+    }
+    let matches: Vec<&Way> = ways
+        .iter()
+        .filter(|way| {
+            let known = [
+                Some(humanize(&way.name)),
+                way.text.clone(),
+                way.place.clone(),
+            ];
+            let known: Vec<String> = known
+                .iter()
+                .flatten()
+                .flat_map(|text| text.split(|c: char| !c.is_alphanumeric()))
+                .map(str::to_lowercase)
+                .collect();
+            let of = |word: &String| {
+                word.split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .all(|w| known.iter().any(|k| k == w))
+            };
+            words.iter().all(of)
+        })
+        .collect();
+    match matches.as_slice() {
+        [way] => Ok(way.name.clone()),
+        [] => Err(lost("You can't go there from here.")),
+        many => {
+            let names: Vec<&str> = many.iter().map(|w| w.name.as_str()).collect();
+            Err(format!("Which way: {}?", names.join(" or ")))
+        }
+    }
 }
 
 fn humanize(id: &str) -> String {
@@ -728,7 +906,7 @@ fn describe_room(state: &State, player: &str) -> String {
     if let Some(desc) = room.and_then(|r| r.get("desc")).and_then(Value::as_str) {
         lines.push(desc.to_owned());
     }
-    if let Some(ways) = ways_out(room) {
+    if let Some(ways) = ways_out(state, &here) {
         lines.push(ways);
     }
     let items = room_items(state, &here);
@@ -864,8 +1042,8 @@ fn room_commands() -> Vec<CommandSpec> {
         CommandSpec::new(
             "go",
             &["walk"],
-            "go <direction>",
-            "Move: north, south, east, west, up, down, in, out (or n, s, e, w, u, d).",
+            "go <where>",
+            "Move: a direction (north, or n) or a place you can see from here.",
         ),
         CommandSpec::new(
             "travel",
@@ -893,12 +1071,12 @@ impl Mechanic for Rooms {
                 let here = location(ctx.state, ctx.player);
                 let text = here
                     .as_deref()
-                    .and_then(|h| ways_out(room(ctx.state, h)))
+                    .and_then(|h| ways_out(ctx.state, h))
                     .unwrap_or_else(|| "There is no way out that you can see.".to_owned());
                 ctx.done(text)
             }
             "go" => go(ctx, args),
-            "travel" => travel(ctx, args),
+            // `travel` is walked by [`Mechanics::travel`], one `go` at a time.
             "wait" => ctx.done("Time passes."),
             _ => CommandResult::Unknown,
         }
@@ -906,32 +1084,17 @@ impl Mechanic for Rooms {
 }
 
 fn go(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
-    let Some(here) = location(ctx.state, ctx.player) else {
-        return ctx.fail("You are nowhere at all.");
+    let exit = match find_exit(ctx.state, ctx.player, args) {
+        Ok(exit) => exit,
+        Err(text) => return ctx.fail(text),
     };
-    let exits = room(ctx.state, &here)
+    let here = location(ctx.state, ctx.player).unwrap_or_default();
+    let target = room(ctx.state, &here)
         .and_then(|r| r.get("exits"))
         .and_then(Value::as_object)
-        .cloned()
+        .and_then(|exits| exits.iter().find(|(key, _)| direction_name(key) == exit))
+        .and_then(|(_, target)| target.as_str().map(str::to_owned))
         .unwrap_or_default();
-    let wanted = args.to_lowercase();
-    let direction = canonical_direction(&wanted);
-    if direction.is_none() && !exits.contains_key(&wanted) {
-        return ctx.fail("Which way? Try north, south, east, west, up, down, in or out.");
-    }
-    let target = exits.iter().find_map(|(key, target)| {
-        let key_direction = canonical_direction(key);
-        let matches = match direction {
-            Some(d) => key_direction == Some(d),
-            None => *key == wanted,
-        };
-        matches
-            .then(|| target.as_str().map(str::to_owned))
-            .flatten()
-    });
-    let Some(target) = target else {
-        return ctx.fail("You can't go that way.");
-    };
     if room(ctx.state, &target).is_none() {
         return ctx.fail(format!(
             "That way leads nowhere: the exit points at a missing room `{target}`."
@@ -980,54 +1143,46 @@ fn room_name(state: &State, id: &str) -> String {
 }
 
 /// `/travel <place>`: the shortest route through visited rooms, walked in one go.
-fn travel(ctx: &mut Ctx<'_>, args: &str) -> CommandResult {
+fn plan_travel(state: &State, player: &str, args: &str) -> Result<Vec<String>, String> {
     let wanted = noun_words(args);
     if wanted.is_empty() {
-        return ctx.fail("Travel where? You can go to places you have visited.");
+        return Err("Travel where? You can go to places you have visited.".to_owned());
     }
-    let Some(here) = location(ctx.state, ctx.player) else {
-        return ctx.fail("You are nowhere at all.");
+    let Some(here) = location(state, player) else {
+        return Err("You are nowhere at all.".to_owned());
     };
-    let known = visited(ctx.state, ctx.player);
+    let known = visited(state, player);
     let matches: Vec<&String> = known
         .iter()
         .filter(|id| {
-            let mut words = noun_words(&room_name(ctx.state, id));
+            let mut words = noun_words(&room_name(state, id));
             words.extend(noun_words(&humanize(id)));
             wanted.iter().all(|w| words.contains(w))
         })
         .collect();
     let target = match matches.as_slice() {
         [] => {
-            return ctx.fail(format!(
+            return Err(format!(
                 "You haven't been anywhere called {}.",
                 noun_phrase(args)
             ));
         }
         [one] => (*one).clone(),
         many => {
-            let names: Vec<String> = many.iter().map(|id| room_name(ctx.state, id)).collect();
-            return ctx.fail(format!("Which place: {}?", names.join(" or ")));
+            let names: Vec<String> = many.iter().map(|id| room_name(state, id)).collect();
+            return Err(format!("Which place: {}?", names.join(" or ")));
         }
     };
     if target == here {
-        return ctx.fail("You are already there.");
+        return Err("You are already there.".to_owned());
     }
-    let Some(route) = route(ctx.state, &known, &here, &target) else {
-        return ctx.fail(format!(
+    let Some(route) = route(state, &known, &here, &target) else {
+        return Err(format!(
             "You don't know a way to {} from here.",
-            room_name(ctx.state, &target)
+            room_name(state, &target)
         ));
     };
-    if let Err(e) = move_to(ctx, &here, &target) {
-        return ctx.fail(e.to_string());
-    }
-    let steps = match route.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{}, then {last}", rest.join(", ")),
-        _ => route.join(""),
-    };
-    let description = describe_room(ctx.state, ctx.player);
-    ctx.done(format!("You go {steps}.\n\n{description}"))
+    Ok(route)
 }
 
 /// Directions of the shortest path from `from` to `to` through `known` rooms.

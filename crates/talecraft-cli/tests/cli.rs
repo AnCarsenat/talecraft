@@ -258,7 +258,7 @@ fn play_reads_lines_and_prints_replies() {
 
     assert!(out.status.success(), "{stdout}");
     assert!(
-        stdout.contains("You can go north."),
+        stdout.contains("You can go north (hall)."),
         "the intro describes the start room: {stdout}"
     );
     assert!(stdout.contains("Taken: lamp."), "{stdout}");
