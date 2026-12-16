@@ -174,3 +174,95 @@ fn a_scene_image_gets_a_box_with_its_alt_text() {
         talecraft_tui::scene_area(ratatui::layout::Rect::new(0, 0, 100, 30), &sample()).is_none()
     );
 }
+
+fn with(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+#[test]
+fn ctrl_backspace_deletes_a_word() {
+    // Ctrl+Backspace, what older terminals send for it (Ctrl+H), and the shell's Ctrl+W.
+    for press in [
+        with(KeyCode::Backspace, KeyModifiers::CONTROL),
+        with(KeyCode::Backspace, KeyModifiers::ALT),
+        ctrl('h'),
+        ctrl('w'),
+    ] {
+        let mut app = App::new("t", "s");
+        typed(&mut app, "open the  door ");
+        app.handle_key(press);
+        assert_eq!(app.input(), "open the  ", "{press:?}");
+        app.handle_key(press);
+        assert_eq!(app.input(), "open ");
+        app.handle_key(press);
+        app.handle_key(press);
+        assert_eq!(app.input(), "", "nothing left is fine");
+    }
+    // In the middle of a line, only what is before the cursor goes.
+    let mut app = App::new("t", "s");
+    typed(&mut app, "take lamp now");
+    app.handle_key(with(KeyCode::Left, KeyModifiers::CONTROL));
+    app.handle_key(with(KeyCode::Backspace, KeyModifiers::CONTROL));
+    assert_eq!(app.input(), "take now");
+    app.handle_key(with(KeyCode::Delete, KeyModifiers::CONTROL));
+    assert_eq!(app.input(), "take ");
+}
+
+#[test]
+fn shift_enter_starts_a_new_line_and_enter_sends_it_all() {
+    for newline in [
+        with(KeyCode::Enter, KeyModifiers::SHIFT),
+        with(KeyCode::Enter, KeyModifiers::ALT),
+        ctrl('j'),
+    ] {
+        let mut app = App::new("t", "s");
+        typed(&mut app, "I bow.");
+        assert_eq!(app.handle_key(newline), Action::None, "{newline:?}");
+        typed(&mut app, "\"Good evening.\"");
+        assert_eq!(app.input(), "I bow.\n\"Good evening.\"");
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            Action::Submit("I bow.\n\"Good evening.\"".into())
+        );
+    }
+}
+
+#[test]
+fn up_and_down_move_between_lines_before_history() {
+    let mut app = App::new("t", "s");
+    typed(&mut app, "earlier");
+    app.handle_key(key(KeyCode::Enter));
+    typed(&mut app, "first");
+    app.handle_key(with(KeyCode::Enter, KeyModifiers::SHIFT));
+    typed(&mut app, "second");
+
+    app.handle_key(key(KeyCode::Up));
+    typed(&mut app, "!");
+    assert_eq!(app.input(), "first!\nsecond", "same column, one line up");
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::End));
+    typed(&mut app, "?");
+    assert_eq!(app.input(), "first!\nsecond?");
+    app.handle_key(key(KeyCode::Home));
+    typed(&mut app, "-");
+    assert_eq!(
+        app.input(),
+        "first!\n-second?",
+        "Home is the start of the line"
+    );
+
+    app.handle_key(key(KeyCode::Up));
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.input(), "earlier", "from the first line, history");
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.input(), "first!\n-second?", "the draft comes back");
+}
+
+#[test]
+fn a_two_line_input_80x24() {
+    let mut app = sample();
+    typed(&mut app, "I bow.");
+    app.handle_key(with(KeyCode::Enter, KeyModifiers::SHIFT));
+    typed(&mut app, "\"Good evening.\"");
+    insta::assert_snapshot!("two_line_input_80x24", draw(&app, 80, 24));
+}

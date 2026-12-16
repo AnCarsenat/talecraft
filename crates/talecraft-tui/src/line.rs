@@ -45,7 +45,8 @@ pub(crate) fn dim() -> Style {
 }
 
 impl InputLine {
-    /// A line; `with_history` makes ↑/↓ walk earlier lines (the game screen).
+    /// A line; `with_history` is for the game screen: ↑/↓ walk earlier lines, and
+    /// Shift+Enter adds a line. The menus' lines are single commands.
     pub(crate) fn new(with_history: bool) -> Self {
         InputLine {
             with_history,
@@ -80,12 +81,31 @@ impl InputLine {
 
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> LineAction {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // Not every terminal tells Shift+Enter from Enter: Alt+Enter and Ctrl+J always work.
+        let newline = match key.code {
+            KeyCode::Enter => shift || alt || ctrl,
+            KeyCode::Char('j') => ctrl,
+            _ => false,
+        };
+        if newline && self.with_history {
+            self.text.insert(self.cursor, '\n');
+            self.cursor += 1;
+            return LineAction::None;
+        }
         if self.menu_visible()
             && let Some(action) = self.menu_key(key.code)
         {
             return action;
         }
         match key.code {
+            // Ctrl+Backspace is Ctrl+H in older terminals.
+            KeyCode::Backspace if ctrl || alt => self.delete_to(self.word_left()),
+            KeyCode::Char('h' | 'w') if ctrl => self.delete_to(self.word_left()),
+            KeyCode::Delete if ctrl || alt => self.delete_to(self.word_right()),
+            KeyCode::Left if ctrl || alt => self.cursor = self.word_left(),
+            KeyCode::Right if ctrl || alt => self.cursor = self.word_right(),
             KeyCode::Char(c) if !ctrl => {
                 self.text.insert(self.cursor, c);
                 self.cursor += 1;
@@ -102,15 +122,73 @@ impl InputLine {
             }
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.text.len()),
-            KeyCode::Home => self.cursor = 0,
-            KeyCode::End => self.cursor = self.text.len(),
+            KeyCode::Home => self.cursor = self.line_start(self.cursor),
+            KeyCode::End => self.cursor = self.line_end(self.cursor),
             KeyCode::Esc if !self.text.is_empty() => self.set_text(""),
+            KeyCode::Up if self.line_start(self.cursor) > 0 => {
+                let start = self.line_start(self.cursor);
+                let above = self.line_start(start - 1);
+                self.cursor = (above + self.cursor - start).min(start - 1);
+            }
+            KeyCode::Down if self.line_end(self.cursor) < self.text.len() => {
+                let below = self.line_end(self.cursor) + 1;
+                let column = self.cursor - self.line_start(self.cursor);
+                self.cursor = (below + column).min(self.line_end(below));
+            }
             KeyCode::Up if self.with_history => self.history_step(-1),
             KeyCode::Down if self.with_history => self.history_step(1),
             KeyCode::Enter if !self.text().trim().is_empty() => return self.submit(),
             _ => return LineAction::Unhandled,
         }
         LineAction::None
+    }
+
+    /// Deletes between the cursor and `to`, on either side of it.
+    fn delete_to(&mut self, to: usize) {
+        let (from, to) = (self.cursor.min(to), self.cursor.max(to));
+        self.text.drain(from..to);
+        self.cursor = from;
+        self.dismissed = false;
+    }
+
+    /// Where the word before the cursor starts (spaces after it are skipped).
+    fn word_left(&self) -> usize {
+        let mut i = self.cursor;
+        while i > 0 && self.text[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        while i > 0 && !self.text[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        i
+    }
+
+    /// Where the word after the cursor ends.
+    fn word_right(&self) -> usize {
+        let mut i = self.cursor;
+        while i < self.text.len() && self.text[i].is_whitespace() {
+            i += 1;
+        }
+        while i < self.text.len() && !self.text[i].is_whitespace() {
+            i += 1;
+        }
+        i
+    }
+
+    /// The start of the line that holds position `at`.
+    fn line_start(&self, at: usize) -> usize {
+        self.text[..at]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map_or(0, |i| i + 1)
+    }
+
+    /// The end of the line that holds position `at` (its `\n`, or the end of the text).
+    fn line_end(&self, at: usize) -> usize {
+        self.text[at..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(self.text.len(), |i| at + i)
     }
 
     /// Keys for the open completion menu. `None` lets the key through.
@@ -174,18 +252,43 @@ impl InputLine {
         self.set_text(&text);
     }
 
-    /// The text as rows of at most `width` characters, starting with the `> ` prompt.
-    fn rows(&self, width: usize) -> Vec<String> {
-        let text: Vec<char> = "> ".chars().chain(self.text.iter().copied()).collect();
-        text.chunks(width.max(1))
-            .map(|c| c.iter().collect())
-            .collect()
+    /// The text as rows of at most `width` characters, starting with the `> ` prompt
+    /// (new lines line up with it), and the cursor's row and column.
+    fn rows(&self, width: usize) -> (Vec<String>, usize, usize) {
+        let width = width.max(1);
+        let mut rows = vec!["> ".to_owned()];
+        let mut column = 2;
+        let mut at = (0, 2);
+        for (i, &c) in self.text.iter().enumerate() {
+            if column >= width && c != '\n' {
+                rows.push(String::new());
+                column = 0;
+            }
+            if i == self.cursor {
+                at = (rows.len() - 1, column);
+            }
+            if c == '\n' {
+                rows.push("  ".to_owned());
+                column = 2;
+            } else if let Some(row) = rows.last_mut() {
+                row.push(c);
+                column += 1;
+            }
+        }
+        if self.cursor == self.text.len() {
+            if column >= width {
+                rows.push(String::new());
+                column = 0;
+            }
+            at = (rows.len() - 1, column);
+        }
+        (rows, at.0, at.1)
     }
 
     /// Height of the box for a screen `width` wide (borders included).
     pub(crate) fn box_height(&self, width: u16) -> u16 {
         let inner = width.saturating_sub(4).max(1) as usize;
-        self.rows(inner).len().clamp(1, INPUT_MAX_LINES) as u16 + 2
+        self.rows(inner).0.len().clamp(1, INPUT_MAX_LINES) as u16 + 2
     }
 
     /// Height of what goes under the box: the completion menu, or one footer line.
@@ -208,10 +311,8 @@ impl InputLine {
         frame.render_widget(block, area);
 
         let width = inner.width.max(1) as usize;
-        let rows = self.rows(width);
+        let (rows, cursor_row, cursor_column) = self.rows(width);
         // Keep the cursor's row visible when the text is longer than the box.
-        let cursor_index = self.cursor + 2;
-        let cursor_row = cursor_index / width;
         let first = cursor_row.saturating_sub(inner.height.saturating_sub(1) as usize);
         let lines: Vec<Line> = rows
             .iter()
@@ -231,7 +332,7 @@ impl InputLine {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), inner);
-        let x = inner.x + (cursor_index % width) as u16;
+        let x = inner.x + cursor_column as u16;
         let y = inner.y + (cursor_row - first) as u16;
         frame.set_cursor_position(Position::new(x.min(inner.right().saturating_sub(1)), y));
     }

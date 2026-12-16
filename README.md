@@ -261,7 +261,9 @@ working after a load.
 
 Like Claude Code, typing `/` opens a menu of commands under the input box, and after a
 command it suggests what fits: items here for `/take`, what you carry for `/drop`, exits
-for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Ctrl+Z` runs `/undo`, `F1` is
+for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Shift+Enter` starts a
+new line (`Alt+Enter` or `Ctrl+J` in terminals that can't tell), `Ctrl+Backspace`
+deletes a word, `Ctrl+←`/`→` jump by word. `Ctrl+Z` runs `/undo`, `F1` is
 `/help`, and `Ctrl+C` quits.
 
 Every game runs from your own folder, `~/.local/share/talecraft/scenarios/`. The bundled

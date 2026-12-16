@@ -97,6 +97,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: main menu (UI.md §4.2) and library (§4.3) with the shared input line; `talecraft` opens the menu, `/menu` returns to it
 - [ ] feat: new game setup, load game, settings screens
 - [x] feat: game screen: transcript (wrapped, scrollable), Location/Inventory panels from the core, input line with live prefix hint, status bar; `talecraft play` opens it in a terminal (`--plain` for line mode)
+- [x] feat: input editing: Ctrl+Backspace (a word), Shift+Enter (a new line), Ctrl+arrows
+- [ ] feat: paste several lines at once into the input (bracketed paste)
 - [ ] feat: streaming narration
 - [ ] feat: canvas: text + grid layers
 - [ ] feat: image layer via `ratatui-image` (kitty/sixel, then half-blocks, then alt text)
