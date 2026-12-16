@@ -148,6 +148,12 @@ impl App {
         status.clone_into(&mut self.status);
     }
 
+    /// Empties the transcript (another game was loaded over this one).
+    pub fn clear(&mut self) {
+        self.transcript.clear();
+        self.scroll_back = 0;
+    }
+
     /// Replaces the side panels.
     pub fn set_panels(&mut self, panels: Vec<Panel>) {
         self.panels = panels;

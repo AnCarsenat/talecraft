@@ -19,6 +19,8 @@ use crate::state::State;
 pub const FORMAT: u32 = 1;
 /// The name of the save written after every turn.
 pub const AUTOSAVE: &str = "autosave";
+/// The last autosave of an earlier playthrough, kept when a new game starts.
+pub const PREVIOUS: &str = "previous";
 
 /// Everything needed to resume a game.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +45,9 @@ pub struct SaveFile {
     pub state: State,
     /// The whole event log, every branch.
     pub log: Log,
+    /// The numbered choices on offer, so that typing a number works after loading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// A save as listed (without its state).
@@ -98,6 +103,7 @@ impl SaveFile {
             recap: recap.to_owned(),
             state: game.state().clone(),
             log: game.log().clone(),
+            choices: Vec::new(),
         }
     }
 
@@ -178,7 +184,8 @@ pub fn list(root: &Path) -> Vec<SaveInfo> {
     collect(root);
     if let Ok(entries) = fs::read_dir(root) {
         for entry in entries.flatten() {
-            if entry.path().is_dir() {
+            let hidden = entry.file_name().to_string_lossy().starts_with('.');
+            if !hidden && entry.path().is_dir() {
                 collect(&entry.path());
             }
         }
