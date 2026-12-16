@@ -272,6 +272,12 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
+    /// How Talecraft works, and how to write rules in Lua.
+    Docs {
+        /// `guide` (how it works) or `scripting` (the Lua library).
+        #[arg(default_value = "guide")]
+        which: String,
+    },
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
@@ -377,6 +383,7 @@ fn main() -> ExitCode {
         ),
         Some(Command::Test { path }) => test(path),
         Some(Command::List) => list(),
+        Some(Command::Docs { which }) => docs(&which),
         Some(Command::Key { action }) => key(action),
         Some(Command::Mcp { action }) => mcp(action),
         Some(Command::Menu { remove }) => menu_entry(remove),
@@ -693,6 +700,21 @@ fn resolve(arg: &Path) -> Result<PathBuf, String> {
     library
         .playable(&arg.to_string_lossy())
         .map(|entry| entry.path)
+}
+
+/// `talecraft docs`: prints a guide, as it was when this build was made.
+fn docs(which: &str) -> ExitCode {
+    let text = match which {
+        "guide" | "how-it-works" => include_str!("../../../docs/HOW-IT-WORKS.md"),
+        "scripting" | "lua" => include_str!("../../../docs/SCRIPTING.md"),
+        other => {
+            eprintln!("error: there is no guide `{other}`: guide or scripting");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Piping it into `head` closes the output early: not an error.
+    let _ = io::stdout().write_all(text.as_bytes());
+    ExitCode::SUCCESS
 }
 
 fn list() -> ExitCode {

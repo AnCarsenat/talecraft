@@ -350,6 +350,8 @@ expect flag escaped is false
 - Checks: `inventory has <item>`, `inventory lacks <item>`, `room is <room>`,
   `flag <name> is <JSON value>`, `state <JSON Pointer> is <JSON value>`, and
   `output contains "<text>"` (about the last line's reply).
+- `> !raise_alarm smoke` runs one of the scenario's narrator tools, so what words should
+  solve (a guard, a bribe) can be played too.
 - Lines meant for the AI go to a mock narrator that changes nothing, so walkthroughs are
   deterministic.
 - `talecraft test <scenario>`, or `talecraft test <folder of scenarios>`, runs them and

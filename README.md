@@ -351,7 +351,9 @@ tc.mixin("command:go", {
 **4. Add images, NPC agents, minigames, hints and tests** when you're ready. Or open it
 in **Create** and ask the author agent to build it with you. 🚧
 
-The full format is in [`docs/SPEC.md` §5–§7](docs/SPEC.md#5-the-scenario-folder).
+More in [How it works](docs/HOW-IT-WORKS.md#scenarios) and [Scripting in Lua](docs/SCRIPTING.md)
+(also as `talecraft docs` and `talecraft docs scripting`). The full format is in
+[`docs/SPEC.md` §5–§7](docs/SPEC.md#5-the-scenario-folder).
 
 ## Play with friends 🚧
 
@@ -430,6 +432,8 @@ Details in [`TODO.md`](TODO.md).
 
 | Doc | What's in it |
 |---|---|
+| [`docs/HOW-IT-WORKS.md`](docs/HOW-IT-WORKS.md) | **Start here:** playing, directing, saving, narrators, and writing a scenario |
+| [`docs/SCRIPTING.md`](docs/SCRIPTING.md) | The Lua library for rules of your own, with recipes: locks, guards, health, shops, clocks, magic |
 | [`docs/SPEC.md`](docs/SPEC.md) | The full design: scenarios, scripts, mixins, agents, story control, multiplayer, MCP, providers |
 | [`docs/UI.md`](docs/UI.md) | Every screen, layout, flow and keybinding |
 | [`docs/INSPIRATION.md`](docs/INSPIRATION.md) | What similar games do well, and what Talecraft takes from them |
