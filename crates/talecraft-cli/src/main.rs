@@ -236,6 +236,25 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
+    /// Play without a scenario: the narrator builds one from your premise (or invents
+    /// one), saves it with your scenarios, and the game starts.
+    Improvise {
+        /// What the story is about, e.g. `a haunted lighthouse in 1920s Maine`. Left
+        /// out: the narrator surprises you.
+        premise: Vec<String>,
+        /// The text profile to use (default: the config's default profile).
+        #[arg(long)]
+        profile: Option<String>,
+        /// The config file (default: ~/.config/talecraft/config.toml).
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Show the narrator's tool calls.
+        #[arg(long)]
+        show_tools: bool,
+        /// Plain line mode instead of the full-screen terminal UI.
+        #[arg(long)]
+        plain: bool,
+    },
     /// List the scenarios in the library: the bundled examples and your own
     /// (in ~/.local/share/talecraft/scenarios).
     List,
@@ -290,6 +309,27 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Check { path }) => check(path),
+        Some(Command::Improvise {
+            premise,
+            profile,
+            config,
+            show_tools,
+            plain,
+        }) => {
+            let options = PlayOptions {
+                profile,
+                config,
+                show_tools,
+            };
+            let built = runtime().and_then(|rt| improvise(&premise.join(" "), &options, &rt));
+            match built {
+                Ok(path) => play(Some(path), options, plain),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Play {
             path,
             profile,
@@ -737,6 +777,47 @@ fn attach_mcp(
     (!errors.is_empty()).then(|| format!("(Some MCP servers are off: {})", errors.join("; ")))
 }
 
+/// Builds a scenario with the narrator's model (Improvise) and returns its folder.
+/// Prints progress, so it runs outside the full-screen UI.
+fn improvise(
+    premise: &str,
+    options: &PlayOptions,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<PathBuf, String> {
+    let path = options
+        .config
+        .clone()
+        .or_else(Config::default_path)
+        .ok_or("no config location (HOME is not set)")?;
+    let config = Config::load(&path)?.with_key_fallback(has_key);
+    if config.text.is_empty() && options.profile.is_none() {
+        return Err("Improvise needs a narrator: run `talecraft setup` first.".to_owned());
+    }
+    let provider = Provider::from_config(
+        &config,
+        options.profile.as_deref(),
+        talecraft_ai::keys::lookup,
+    )?;
+    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
+    Library::open(&data)?;
+    println!(
+        "{} with {}. This can take a minute...",
+        if premise.trim().is_empty() {
+            "Inventing a story".to_owned()
+        } else {
+            format!("Building \"{}\"", premise.trim())
+        },
+        provider.label()
+    );
+    let built = runtime.block_on(talecraft_ai::builder::build_scenario(
+        &provider,
+        premise,
+        &data.join("scenarios"),
+    ))?;
+    println!("Built \"{}\" in {}.", built.title, built.path.display());
+    Ok(built.path)
+}
+
 /// Settings shared by every way of starting a game.
 #[derive(Debug, Clone)]
 struct PlayOptions {
@@ -879,6 +960,46 @@ fn play_in_tui(
     tui.game(&mut app, &mut session)
 }
 
+/// The New game list's entry that builds a scenario instead of picking one.
+const IMPROVISE: &str = "+improvise";
+
+/// The New game list: Improvise first, then the library.
+fn new_game_items(library: &Library) -> Vec<LibraryItem> {
+    let mut items = vec![LibraryItem {
+        name: IMPROVISE.to_owned(),
+        title: "✨ Improvise a new story".to_owned(),
+        summary: Some(
+            "No scenario needed: tell the narrator what the story is about (or let it \
+             surprise you), and it builds a world to play, saved with your scenarios."
+                .to_owned(),
+        ),
+        facts: "built by the narrator · about a minute".to_owned(),
+        problem: None,
+    }];
+    items.extend(library_items(library));
+    items
+}
+
+/// Improvise from the TUI: steps out of the full screen to ask for the premise (unless
+/// given) and show progress, then returns the new scenario's folder.
+fn improvise_in_tui(
+    tui: &mut Tui,
+    premise: Option<String>,
+    options: &PlayOptions,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<PathBuf, String> {
+    tui.suspend(|| {
+        let premise = premise.unwrap_or_else(|| {
+            print!("What is the story about? (Enter: surprise me) ");
+            let _ = io::stdout().flush();
+            let mut line = String::new();
+            let _ = io::stdin().read_line(&mut line);
+            line.trim().to_owned()
+        });
+        improvise(&premise, options, runtime)
+    })
+}
+
 /// The library as the TUI shows it.
 fn library_items(library: &Library) -> Vec<LibraryItem> {
     library
@@ -932,14 +1053,20 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
             }
         };
         let mut tui = Tui::start();
-        let mut screen = LibraryScreen::new(library_items(&library));
+        let mut screen = LibraryScreen::new(new_game_items(&library));
         let Ok(Some(name)) = tui.library(&mut screen) else {
             return ExitCode::SUCCESS;
         };
-        let prepared = library
-            .playable(&name)
-            .map_err(|e| vec![e])
-            .and_then(|entry| prepare(&entry.path, &options));
+        let prepared = if name == IMPROVISE {
+            improvise_in_tui(&mut tui, None, &options, &runtime)
+                .map_err(|e| vec![e])
+                .and_then(|path| prepare(&path, &options))
+        } else {
+            library
+                .playable(&name)
+                .map_err(|e| vec![e])
+                .and_then(|entry| prepare(&entry.path, &options))
+        };
         let mut prepared = match prepared {
             Ok(prepared) => prepared,
             Err(errors) => {
@@ -1362,6 +1489,15 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 }
                 continue;
             }
+            MenuChoice::Improvise(premise) => {
+                match improvise_in_tui(&mut tui, premise, &options, &runtime) {
+                    Ok(path) => prepare(&path, &options),
+                    Err(e) => {
+                        message = Some(e);
+                        continue;
+                    }
+                }
+            }
             MenuChoice::Continue => match &latest {
                 Some(latest) => prepare_from_save(&mut library, &latest.path, &options),
                 None => continue,
@@ -1390,8 +1526,17 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 let query = match query {
                     Some(query) => query,
                     None => {
-                        let mut screen = LibraryScreen::new(library_items(&library));
+                        let mut screen = LibraryScreen::new(new_game_items(&library));
                         match tui.library(&mut screen) {
+                            Ok(Some(name)) if name == IMPROVISE => {
+                                match improvise_in_tui(&mut tui, None, &options, &runtime) {
+                                    Ok(path) => path.display().to_string(),
+                                    Err(e) => {
+                                        message = Some(e);
+                                        continue;
+                                    }
+                                }
+                            }
                             Ok(Some(name)) => name,
                             Ok(None) => continue,
                             Err(e) => {
@@ -1402,10 +1547,16 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                         }
                     }
                 };
-                library
-                    .playable(&query)
-                    .map_err(|e| vec![e])
-                    .and_then(|entry| prepare(&entry.path, &options))
+                // An improvised scenario comes back as its folder; names go through
+                // the library (which copies examples to your folder).
+                if Path::new(&query).is_dir() {
+                    prepare(Path::new(&query), &options)
+                } else {
+                    library
+                        .playable(&query)
+                        .map_err(|e| vec![e])
+                        .and_then(|entry| prepare(&entry.path, &options))
+                }
             }
         };
         let mut prepared = match prepared {

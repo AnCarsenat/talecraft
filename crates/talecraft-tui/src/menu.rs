@@ -19,6 +19,9 @@ pub enum MenuChoice {
     Continue,
     /// Start a new game: open the library, or the scenario named (`/new lamp`).
     NewGame(Option<String>),
+    /// Start without a scenario: the narrator builds one, from the premise given
+    /// (`/improvise a haunted lighthouse`) or one it asks for.
+    Improvise(Option<String>),
     /// Load a save: open the list, or the save named (`/load before-the-hall`).
     Load(Option<String>),
     /// Settings: set up the narrator (the AI model).
@@ -212,6 +215,12 @@ impl MainMenu {
                 (!args.is_empty()).then(|| args.to_owned()),
             ));
         }
+        if name == "/improvise" {
+            self.message = None;
+            return Some(MenuChoice::Improvise(
+                (!args.is_empty()).then(|| args.to_owned()),
+            ));
+        }
         if name == "/load" && !args.is_empty() {
             self.message = None;
             return Some(MenuChoice::Load(Some(args.to_owned())));
@@ -222,7 +231,7 @@ impl MainMenu {
         }
         if name == "/help" {
             self.message = Some(
-                "Commands: /continue, /new [scenario], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
+                "Commands: /continue, /new [scenario], /improvise [premise], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
                     .to_owned(),
             );
             return None;

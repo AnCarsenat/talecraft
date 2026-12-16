@@ -215,3 +215,19 @@ fn main_menu_with_continue_80x24() {
     let m = menu().with_continue("The Lamp and the Key · 14 min ago");
     insta::assert_snapshot!(draw(|f| render_menu(f, &m), 80, 24));
 }
+
+#[test]
+fn improvise_with_a_premise_from_the_menu_line() {
+    // Improvise itself is the first entry of the New game list; the main menu keeps
+    // only the typed command.
+    let mut m = menu();
+    for c in "/improvise a haunted lighthouse".chars() {
+        m.handle_key(key(KeyCode::Char(c)));
+    }
+    assert_eq!(
+        m.handle_key(key(KeyCode::Enter)),
+        Some(MenuChoice::Improvise(Some(
+            "a haunted lighthouse".to_owned()
+        )))
+    );
+}
