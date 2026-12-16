@@ -5,7 +5,7 @@
 //! | Path | Shape |
 //! |---|---|
 //! | `/world/start` | the room players start in (optional if there is only one room) |
-//! | `/world/rooms/<id>` | `{ name?, desc?, exits?: { <direction>: <room id> }, items?: [<item id>], dark? }` |
+//! | `/world/rooms/<id>` | `{ name?, desc?, exits?: { <direction>: <room id> }, ways?: { <direction>: <text> }, items?: [<item id>], dark? }` |
 //! | `/world/items/<id>` | `{ name?, aliases?: [..], desc?, portable? (default true), light?, lit? }` |
 //! | `/players/<id>` | `{ location: <room id>, inventory: [<item id>] }` |
 //!
@@ -446,6 +446,106 @@ pub fn display_name(state: &State, id: &str) -> String {
     item_name(state, id)
 }
 
+/// Problems in a world's rooms that won't stop play but mislead players: a
+/// description naming a compass direction the room has no exit for, and `ways` text for
+/// an exit that doesn't exist. Rooms in id order.
+pub fn warnings(world: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(rooms) = world.get("rooms").and_then(Value::as_object) else {
+        return out;
+    };
+    let mut ids: Vec<&String> = rooms.keys().collect();
+    ids.sort();
+    for id in ids {
+        let room = &rooms[id];
+        let exits: Vec<String> = room
+            .get("exits")
+            .and_then(Value::as_object)
+            .map(|e| e.keys().map(|k| direction_name(k)).collect())
+            .unwrap_or_default();
+        let desc = room
+            .get("desc")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let words: Vec<&str> = desc
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .filter(|w| !w.is_empty())
+            .collect();
+        for (_, direction) in DIRECTIONS.iter().take(8) {
+            if words.contains(direction) && !exits.iter().any(|e| e == direction) {
+                out.push(format!(
+                    "room `{id}` mentions `{direction}` but has no {direction} exit"
+                ));
+            }
+        }
+        if let Some(ways) = room.get("ways").and_then(Value::as_object) {
+            let mut keys: Vec<&String> = ways.keys().collect();
+            keys.sort();
+            for key in keys {
+                if !exits.contains(&direction_name(key)) {
+                    out.push(format!(
+                        "room `{id}` has `ways` text for `{key}`, which is not one of its exits"
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The ways out of a room as a sentence, from its `exits` and their `ways` text:
+/// "You can go north, into the dark hall; or east." Compass order, then the rest.
+fn ways_out(room: Option<&Value>) -> Option<String> {
+    let exits = room
+        .and_then(|r| r.get("exits"))
+        .and_then(Value::as_object)?;
+    let ways = room.and_then(|r| r.get("ways")).and_then(Value::as_object);
+    let order = |dir: &str| {
+        DIRECTIONS
+            .iter()
+            .position(|(_, long)| *long == dir)
+            .unwrap_or(DIRECTIONS.len())
+    };
+    let mut parts: Vec<(usize, String, Option<String>)> = exits
+        .keys()
+        .map(|key| {
+            let name = direction_name(key);
+            let text = ways.and_then(|w| {
+                w.get(key)
+                    .or_else(|| w.get(&name))
+                    .and_then(Value::as_str)
+                    .map(|t| t.trim().trim_end_matches('.').to_owned())
+                    .filter(|t| !t.is_empty())
+            });
+            (order(&name), name, text)
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    parts.sort();
+    let described = parts.iter().any(|(_, _, text)| text.is_some());
+    let words: Vec<String> = parts
+        .into_iter()
+        .map(|(_, name, text)| match text {
+            Some(text) => format!("{name}, {text}"),
+            None => name,
+        })
+        .collect();
+    let (comma, or) = if described {
+        ("; ", "; or ")
+    } else {
+        (", ", " or ")
+    };
+    let list = match words.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{}{or}{last}", rest.join(comma)),
+        None => return None,
+    };
+    Some(format!("You can go {list}."))
+}
+
 fn humanize(id: &str) -> String {
     id.replace(['_', '-'], " ")
 }
@@ -504,19 +604,8 @@ fn describe_room(state: &State, player: &str) -> String {
     if let Some(desc) = room.and_then(|r| r.get("desc")).and_then(Value::as_str) {
         lines.push(desc.to_owned());
     }
-    let mut exits: Vec<String> = room
-        .and_then(|r| r.get("exits"))
-        .and_then(Value::as_object)
-        .map(|exits| {
-            exits
-                .keys()
-                .map(|k| canonical_direction(k).map_or_else(|| k.clone(), str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    exits.sort();
-    if !exits.is_empty() {
-        lines.push(format!("Exits: {}.", exits.join(", ")));
+    if let Some(ways) = ways_out(room) {
+        lines.push(ways);
     }
     let items = room_items(state, &here);
     if !items.is_empty() {
@@ -643,6 +732,12 @@ fn room_commands() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", &["l"], "look", "Describe where you are."),
         CommandSpec::new(
+            "exits",
+            &["ways"],
+            "exits",
+            "Say which ways lead out of here.",
+        ),
+        CommandSpec::new(
             "go",
             &["walk"],
             "go <direction>",
@@ -669,6 +764,14 @@ impl Mechanic for Rooms {
     fn run(&self, ctx: &mut Ctx<'_>, command: &str, args: &str) -> CommandResult {
         match command {
             "look" => ctx.done(describe_room(ctx.state, ctx.player)),
+            "exits" => {
+                let here = location(ctx.state, ctx.player);
+                let text = here
+                    .as_deref()
+                    .and_then(|h| ways_out(room(ctx.state, h)))
+                    .unwrap_or_else(|| "There is no way out that you can see.".to_owned());
+                ctx.done(text)
+            }
             "go" => go(ctx, args),
             "travel" => travel(ctx, args),
             _ => CommandResult::Unknown,

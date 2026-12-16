@@ -374,13 +374,21 @@ The world mechanics read and write these paths, so a scenario's `data:` sets the
 | Path | Shape |
 |---|---|
 | `/world/start` | The room players start in (optional when there is only one room) |
-| `/world/rooms/<id>` | `{ name?, desc?, exits?: { <direction>: <room id> }, items?: [<item id>], dark? }` |
+| `/world/rooms/<id>` | `{ name?, desc?, exits?: { <direction>: <room id> }, ways?: { <direction>: <text> }, items?: [<item id>], dark? }` |
 | `/world/items/<id>` | `{ name?, aliases?: [...], desc?, portable? (default true), light?, lit? }` |
 | `/players/<id>` | `{ location: <room id>, inventory: [<item id>] }` |
 | `/world/flags/<name>` | Any value |
 
 - Exits can use full or short direction names (`north` or `n`). Other exit names
   (`portal`) work too, with `/go portal`.
+- A room ends with its ways out as a sentence, not a bare list: "You can go north, into
+  the dark hall; or east." Compass order comes first. Each exit's `ways` text (a short
+  phrase, e.g. `over the rope bridge to Harrowmere`) describes it, and exits without one
+  are just named. `/exits` (`/ways`) says the same sentence again. The side panel keeps a
+  compact list.
+- `talecraft check` warns when a room's `desc` names a compass direction the room has
+  no exit for (whole words only: "eastward" doesn't count), and when `ways` describes a
+  direction that isn't an exit.
 - A `dark` room hides its items until a lit light (`light: true, lit: true`) is carried
   or lying there.
 - Nouns match when every word typed is in the item's name, aliases or id. Articles are
