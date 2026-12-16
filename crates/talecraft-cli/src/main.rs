@@ -2163,6 +2163,9 @@ impl Session<'_> {
                                 entries.push((EntryKind::Narration, format!("{name}: {text}")));
                             }
                             entries.push((EntryKind::Narration, turn.narration));
+                            for event in turn.events {
+                                entries.push((EntryKind::System, event));
+                            }
                             if !turn.choices.is_empty() {
                                 let list: Vec<String> = turn
                                     .choices

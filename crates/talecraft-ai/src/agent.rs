@@ -63,6 +63,9 @@ pub struct TurnResult {
     pub choices: Vec<String>,
     /// Images drawn this turn (`illustrate`): the file and its prompt (the alt text).
     pub images: Vec<(std::path::PathBuf, String)>,
+    /// What the mechanics did as the turn ended (hunger, poison, clocks), to show after
+    /// the narration.
+    pub events: Vec<String>,
 }
 
 /// Sub-agent runs allowed per turn (SPEC §10.6).
@@ -436,9 +439,21 @@ impl Narrator {
             (TurnKind::Story, known) => known,
             _ => None,
         };
+        // Time passes in the story, not when the director steps out of it.
+        let mut events = Vec::new();
+        if matches!(kind, TurnKind::Story | TurnKind::Narration) {
+            let (lines, more) = game.end_turn(player);
+            events = lines;
+            changes.extend(more);
+        }
         if kind != TurnKind::Answer {
-            game.record_turn(player, &typed, &narration, changes);
-            self.remember(player, &typed, &narration);
+            let mut output = narration.clone();
+            for event in &events {
+                output.push_str("\n\n");
+                output.push_str(event);
+            }
+            game.record_turn(player, &typed, &output, changes);
+            self.remember(player, &typed, &output);
         }
         Ok(TurnResult {
             kind,
@@ -450,6 +465,7 @@ impl Narrator {
             checks,
             choices,
             images,
+            events,
         })
     }
 
