@@ -22,6 +22,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: crash-safe autosave every turn; named saves with recap (`/save`, `/load`); Continue and Load game in the menu
 - [ ] feat: save thumbnails (with images, M11)
 - [x] feat: scenario folder discovery (`*.md` docs, `*.lua` scripts, `*.walk` tests, `cover.*`, everything else is an asset; `.`/`_`/`.talecraftignore` skipped)
+- [x] feat: `check` finds worlds that can't be played as written: start room, dangling exits, undescribed items, typos, unreachable rooms
 - [x] feat: `talecraft check <scenario>`: report docs, scripts, assets and errors (first usable command)
 - [x] feat: optional `scenario.toml` manifest with defaults; validation errors that point to file:line (`[scenario]` parsed; other sections kept raw until their milestones)
 - [x] feat: doc parsing: frontmatter (`kind`, `audience`, `load`, `keys`, `when`, `for`, `priority`, `data`), kind guessing from path

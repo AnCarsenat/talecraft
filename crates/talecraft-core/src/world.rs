@@ -658,9 +658,95 @@ pub fn display_name(state: &State, id: &str) -> String {
     item_name(state, id)
 }
 
-/// Problems in a world's rooms that won't stop play but mislead players: a
-/// description naming a compass direction the room has no exit for, and `ways` text for
-/// an exit that doesn't exist. Rooms in id order.
+/// The fields rooms and items have. Others are allowed: scripts may use them.
+const ROOM_FIELDS: [&str; 6] = ["name", "desc", "exits", "ways", "items", "dark"];
+const ITEM_FIELDS: [&str; 6] = ["name", "desc", "aliases", "portable", "light", "lit"];
+
+/// Fields one slip away from a known one, which is missing: `drak` for `dark`.
+fn misspelled(what: &str, value: &Value, known: &[&str]) -> Vec<String> {
+    let Some(fields) = value.as_object() else {
+        return vec![format!("{what} should have fields, like `name` and `desc`")];
+    };
+    let slip = |field: &str| {
+        known
+            .iter()
+            .find(|k| !fields.contains_key(**k) && one_slip(field, k))
+    };
+    fields
+        .keys()
+        .filter(|field| !known.contains(&field.as_str()))
+        .filter_map(|field| {
+            slip(field).map(|k| format!("{what} has a field `{field}`: did you mean `{k}`?"))
+        })
+        .collect()
+}
+
+/// Whether two words differ by one typo: a letter added, missing or changed, or two
+/// neighbours swapped.
+fn one_slip(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    let end = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (a, b) = (&a[..a.len() - end], &b[..b.len() - end]);
+    match (a, b) {
+        ([x1, x2], [y1, y2]) => x1 == y2 && x2 == y1,
+        _ => a.len() + b.len() > 0 && a.len() <= 1 && b.len() <= 1,
+    }
+}
+
+/// Rooms no exit leads to, and items that are nowhere. Only worth a warning when no
+/// script could open a way or hand an item over.
+pub fn loose_ends(world: &Value) -> Vec<String> {
+    let object = |key: &str| world.get(key).and_then(Value::as_object);
+    let Some(rooms) = object("rooms") else {
+        return Vec::new();
+    };
+    let exits = |room: &Value| -> Vec<String> {
+        let exits = room.get("exits").and_then(Value::as_object);
+        let targets = exits.into_iter().flatten();
+        targets
+            .filter_map(|(_, to)| to.as_str().map(str::to_owned))
+            .collect()
+    };
+    let mut reached: Vec<String> = match world.get("start").and_then(Value::as_str) {
+        Some(start) if rooms.contains_key(start) => vec![start.to_owned()],
+        None if rooms.len() == 1 => rooms.keys().cloned().collect(),
+        _ => return Vec::new(), // there is no start: that is the problem to fix first
+    };
+    let mut next = 0;
+    while let Some(room) = reached.get(next).and_then(|id| rooms.get(id)) {
+        for id in exits(room) {
+            if rooms.contains_key(&id) && !reached.contains(&id) {
+                reached.push(id);
+            }
+        }
+        next += 1;
+    }
+    let placed: Vec<String> = rooms
+        .values()
+        .flat_map(|room| id_list(room.get("items")))
+        .collect();
+    let lost_rooms = rooms
+        .keys()
+        .filter(|id| !reached.contains(id))
+        .map(|id| format!("no way leads to room `{id}`"));
+    let lost_items = object("items")
+        .into_iter()
+        .flatten()
+        .filter(|(id, _)| !placed.contains(id))
+        .map(|(id, _)| format!("item `{id}` is in no room"));
+    lost_rooms.chain(lost_items).collect()
+}
+
+/// Problems in a world that won't stop play but mislead players: exits to rooms that
+/// don't exist, items nobody described, misspelled fields, a description naming a compass
+/// direction the room has no exit for, and `ways` text for an exit that doesn't exist. Rooms in id order.
 pub fn warnings(world: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let Some(rooms) = world.get("rooms").and_then(Value::as_object) else {
@@ -668,8 +754,31 @@ pub fn warnings(world: &Value) -> Vec<String> {
     };
     let mut ids: Vec<&String> = rooms.keys().collect();
     ids.sort();
+    let items = world.get("items").and_then(Value::as_object);
+    for (id, item) in items.into_iter().flatten() {
+        out.extend(misspelled(&format!("item `{id}`"), item, &ITEM_FIELDS));
+    }
     for id in ids {
         let room = &rooms[id];
+        out.extend(misspelled(&format!("room `{id}`"), room, &ROOM_FIELDS));
+        let targets = room.get("exits").and_then(Value::as_object);
+        for (name, target) in targets.into_iter().flatten() {
+            let target = target.as_str().unwrap_or_default();
+            if !rooms.contains_key(target) {
+                out.push(format!(
+                    "room `{id}` exit `{name}` leads to `{target}`, which is not a room"
+                ));
+            }
+        }
+        if let Some(items) = items {
+            for item in id_list(room.get("items")) {
+                if !items.contains_key(&item) {
+                    out.push(format!(
+                        "room `{id}` holds `{item}`, which is not described under `items`"
+                    ));
+                }
+            }
+        }
         let exits: Vec<String> = room
             .get("exits")
             .and_then(Value::as_object)

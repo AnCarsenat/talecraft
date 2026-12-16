@@ -415,6 +415,10 @@ The world mechanics read and write these paths, so a scenario's `data:` sets the
   without one shows the name of the room it leads to. For an exit named after a place,
   the text stands alone: "You can go to the field of stones; or towards the bridge." `/exits` (`/ways`) says the same sentence again. The side panel keeps a
   compact list.
+- `talecraft check` fails a scenario nobody can start (no start room, or one that doesn't
+  exist). It warns about exits to missing rooms, items nobody described, fields one typo
+  away from a known one (`drak`; other extra fields are the scenario's own), and, when
+  there are no scripts, rooms no way leads to and items that are in no room.
 - `talecraft check` warns when a room's `desc` names a compass direction the room has
   no exit for (whole words only: "eastward" doesn't count), and when `ways` describes a
   direction that isn't an exit.

@@ -534,3 +534,29 @@ fn the_dark_keeps_its_ways_out_to_itself() {
         "You can't go that way."
     );
 }
+
+#[test]
+fn broken_worlds_are_warned_about() {
+    let world = serde_json::json!({
+        "start": "hall",
+        "rooms": {
+            "hall": { "name": "Hall", "exits": { "north": "nowhere" }, "items": ["ghost", "lamp"], "drak": true },
+            "lost": { "name": "Lost", "exits": { "south": "hall" }, "mood": "grim" }
+        },
+        "items": { "lamp": { "nmae": "lamp", "price": 3 }, "spare": { "name": "spare key" } }
+    });
+    assert_eq!(
+        talecraft_core::world::warnings(&world),
+        vec![
+            "item `lamp` has a field `nmae`: did you mean `name`?",
+            "room `hall` has a field `drak`: did you mean `dark`?",
+            "room `hall` exit `north` leads to `nowhere`, which is not a room",
+            "room `hall` holds `ghost`, which is not described under `items`",
+        ],
+        "fields of a scenario's own (`mood`, `price`) are fine"
+    );
+    assert_eq!(
+        talecraft_core::world::loose_ends(&world),
+        vec!["no way leads to room `lost`", "item `spare` is in no room"]
+    );
+}

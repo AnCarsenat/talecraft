@@ -142,7 +142,7 @@ fn check_summarizes_the_starting_world() {
     let tmp = TempDir::new().unwrap();
     fs::write(
         tmp.path().join("map.md"),
-        "---\ndata:\n  rooms:\n    hall: { dark: true }\n    mouth: { items: [lamp] }\n---\n# Map\n",
+        "---\ndata:\n  start: mouth\n  rooms:\n    hall: { dark: true }\n    mouth: { exits: { n: hall }, items: [lamp] }\n---\n# Map\n",
     )
     .unwrap();
     fs::write(
@@ -155,7 +155,10 @@ fn check_summarizes_the_starting_world() {
     let stdout = String::from_utf8(out.stdout).unwrap();
 
     assert!(out.status.success(), "{stdout}");
-    assert!(stdout.contains("  world: items (1), rooms (2)"), "{stdout}");
+    assert!(
+        stdout.contains("  world: items (1), rooms (2), start"),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -1155,4 +1158,41 @@ fn where_images_go_is_remembered() {
         "kept for the next game, and across providers: {out}"
     );
     assert!(out.contains("in a box above the story"), "{out}");
+}
+
+#[test]
+fn check_finds_worlds_that_cannot_be_played_as_written() {
+    let check = |map: &str, script: bool| {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("map.md"),
+            format!("---\ndata:\n{map}\n---\n"),
+        )
+        .unwrap();
+        if script {
+            fs::write(dir.path().join("a.lua"), "-- opens the way").unwrap();
+        }
+        let out = talecraft().arg("check").arg(dir.path()).output().unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    };
+    let (ok, text) = check("  start: typo\n  rooms: { a: { name: A } }", false);
+    assert!(
+        !ok && text.contains("start room `typo` is not in /world/rooms"),
+        "{text}"
+    );
+    let (ok, text) = check("  rooms: { a: { name: A }, b: { name: B } }", false);
+    assert!(!ok && text.contains("no start room"), "{text}");
+
+    let lost = "  start: a\n  rooms: { a: { exits: { n: c } }, b: { name: B } }";
+    let (ok, text) = check(lost, false);
+    assert!(
+        ok && text.contains("leads to `c`") && text.contains("no way leads to room `b`"),
+        "{text}"
+    );
+    assert!(text.contains("2 warnings"), "{text}");
+    let (_, text) = check(lost, true);
+    assert!(
+        !text.contains("no way leads"),
+        "a script may open one: {text}"
+    );
 }
