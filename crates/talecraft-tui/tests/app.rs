@@ -150,3 +150,27 @@ fn the_status_bar_shows_when_the_narrator_is_busy() {
     app.set_busy(Some("the narrator is writing…"));
     assert!(draw(&app, 80, 24).contains("the narrator is writing…"));
 }
+
+#[test]
+fn a_scene_image_gets_a_box_with_its_alt_text() {
+    let mut app = sample();
+    app.set_scene(
+        std::path::PathBuf::from("/tmp/cave.jpg"),
+        "the mouth of a cave at grey dawn",
+    );
+    let wide = draw(&app, 100, 30);
+    insta::assert_snapshot!("game_screen_with_scene_100x30", wide);
+    let area = talecraft_tui::scene_area(ratatui::layout::Rect::new(0, 0, 100, 30), &app)
+        .expect("room for the scene");
+    assert!(area.height >= 6 && area.width >= 40, "{area:?}");
+    assert!(
+        wide.contains("the mouth of a cave at grey dawn"),
+        "alt text is the fallback"
+    );
+
+    // Too small for a picture: no scene box, the transcript keeps the room.
+    assert!(talecraft_tui::scene_area(ratatui::layout::Rect::new(0, 0, 80, 14), &app).is_none());
+    assert!(
+        talecraft_tui::scene_area(ratatui::layout::Rect::new(0, 0, 100, 30), &sample()).is_none()
+    );
+}

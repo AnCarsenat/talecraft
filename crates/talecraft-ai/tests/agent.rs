@@ -1033,37 +1033,6 @@ async fn narration_written_beside_tool_calls_is_kept() {
 }
 
 #[tokio::test]
-async fn say_do_tags_never_reach_the_player() {
-    let part = |text: &str| ChatResponse {
-        text: text.into(),
-        ..ChatResponse::tool_call("c1", "offer_choices", json!({ "choices": ["a", "b"] }))
-    };
-    let (mut game, mut narrator, _mock) = setup(vec![
-        part("[do]"),
-        part("[do] You step up."),
-        ChatResponse::text("[do]\n\nShe waits."),
-    ]);
-    let turn = narrator
-        .turn(&mut game, "ana", &story("north"))
-        .await
-        .unwrap();
-    assert_eq!(turn.narration, "You step up.\n\nShe waits.");
-}
-
-#[tokio::test]
-async fn narration_may_start_with_any_character() {
-    // The tags are 4 to 6 bytes long: these have a wider character across that edge.
-    for text in ["“I’m here,” she says.", "A — no.", "«Où ?»", "…", "é"] {
-        let (mut game, mut narrator, _mock) = setup(vec![ChatResponse::text(text)]);
-        let turn = narrator
-            .turn(&mut game, "ana", &story("hello"))
-            .await
-            .unwrap();
-        assert_eq!(turn.narration, text);
-    }
-}
-
-#[tokio::test]
 async fn the_narrator_illustrates_scenes_when_images_are_on() {
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1111,4 +1080,35 @@ async fn the_narrator_illustrates_scenes_when_images_are_on() {
             .any(|t| t.name == "illustrate"),
         "no images, no tool"
     );
+}
+
+#[tokio::test]
+async fn say_do_tags_never_reach_the_player() {
+    let part = |text: &str| ChatResponse {
+        text: text.into(),
+        ..ChatResponse::tool_call("c1", "offer_choices", json!({ "choices": ["a", "b"] }))
+    };
+    let (mut game, mut narrator, _mock) = setup(vec![
+        part("[do]"),
+        part("[do] You step up."),
+        ChatResponse::text("[do]\n\nShe waits."),
+    ]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("north"))
+        .await
+        .unwrap();
+    assert_eq!(turn.narration, "You step up.\n\nShe waits.");
+}
+
+#[tokio::test]
+async fn narration_may_start_with_any_character() {
+    // The tags are 4 to 6 bytes long: these have a wider character across that edge.
+    for text in ["“I’m here,” she says.", "A — no.", "«Où ?»", "…", "é"] {
+        let (mut game, mut narrator, _mock) = setup(vec![ChatResponse::text(text)]);
+        let turn = narrator
+            .turn(&mut game, "ana", &story("hello"))
+            .await
+            .unwrap();
+        assert_eq!(turn.narration, text);
+    }
 }

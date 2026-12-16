@@ -982,6 +982,7 @@ fn play_in_tui(
         start_profile: options.profile.clone(),
         choices: Vec::new(),
         dev: DevLog::default(),
+        scene: None,
     };
     tui.game(&mut app, &mut session)
 }
@@ -1163,6 +1164,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
         start_profile: options.profile.clone(),
         choices: Vec::new(),
         dev: DevLog::default(),
+        scene: None,
     };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -1618,6 +1620,9 @@ impl talecraft_tui::Driver for Session<'_> {
             app.push(kind, &text);
         }
         app.set_panels(self.game.panels(PLAYER));
+        if let Some((file, alt)) = self.scene.take() {
+            app.set_scene(file, &alt);
+        }
         if let Some(narrator) = self.narrator.as_deref() {
             app.set_status(&narrator.label());
         }
@@ -1650,6 +1655,8 @@ struct Session<'a> {
     choices: Vec<String>,
     /// Developer info for `!usage` and `!logs`.
     dev: DevLog,
+    /// The newest image, for the TUI's scene box.
+    scene: Option<(PathBuf, String)>,
 }
 
 /// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
@@ -1683,7 +1690,11 @@ impl Session<'_> {
             format!("Atmospheric digital painting of a scene from a text adventure. {scene}")
         });
         match self.runtime.block_on(images.generate(&prompt)) {
-            Ok(file) => image_line(&file, &prompt),
+            Ok(file) => {
+                let line = image_line(&file, &prompt);
+                self.scene = Some((file, prompt));
+                line
+            }
             Err(e) => format!("Could not draw it: {e}"),
         }
     }
@@ -2138,6 +2149,7 @@ impl Session<'_> {
                             }
                             for (file, alt) in turn.images {
                                 entries.push((EntryKind::System, image_line(&file, &alt)));
+                                self.scene = Some((file, alt));
                             }
                             for line in turn.checks {
                                 entries.push((EntryKind::System, line));

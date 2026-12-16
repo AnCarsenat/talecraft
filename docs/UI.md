@@ -195,6 +195,16 @@ Selecting an item with the arrows and Enter runs the same command.
   provider; images will be skipped").
 - Scenarios that fail to load still appear, with the error and its file and line.
 
+### 4.3b Scene images
+
+- **As built:** the newest image (from `/illustrate` or the narrator's `illustrate` tool)
+  shows in a **scene** box above the transcript: up to 40% of the height, at most 14 rows.
+  It only appears when the transcript area is at least 40×16.
+- At startup the TUI asks the terminal which graphics it supports: kitty, sixel or
+  iTerm2. Otherwise it draws coloured half-blocks, which any colour terminal can show.
+- The box always holds the image's prompt as alt text. That is what shows when the file
+  can't be decoded, and the text fallback. Line mode prints the alt text and the file path.
+
 ### 4.4 New game setup (solo) and Host setup
 
 One screen with sensible defaults. **Enter** starts with the defaults.
