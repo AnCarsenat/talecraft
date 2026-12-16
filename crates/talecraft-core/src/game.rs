@@ -61,7 +61,17 @@ pub struct Completion {
 
 /// Developer commands (`!`): (completion, usage, help). `state` and `history` are
 /// answered by the core; the frontend answers the rest.
-pub const DEV_COMMANDS: [(&str, &str, &str); 9] = [
+pub const DEV_COMMANDS: [(&str, &str, &str); 11] = [
+    (
+        "!mechanics",
+        "!mechanics",
+        "The mechanics from scripts: the scenario's, and this game's.",
+    ),
+    (
+        "!keep",
+        "!keep",
+        "Save the mechanics added in this game into the scenario.",
+    ),
     (
         "!edit ",
         "!edit [file]",
@@ -220,9 +230,10 @@ const GAME_COMMANDS: [(&str, &str); 16] = [
 
 /// A running game.
 pub struct Game {
-    state: State,
+    pub(crate) state: State,
     log: Log,
-    mechanics: Mechanics,
+    pub(crate) mechanics: Mechanics,
+    pub(crate) scripting: Option<crate::live::Scripting>,
     puzzles: Vec<crate::hints::Puzzle>,
     sessions: HashMap<String, PlayerSession>,
 }
@@ -247,6 +258,7 @@ impl Game {
         self.state = state;
         self.log = log;
         self.sessions.clear();
+        self.sync_scripts();
     }
 
     /// A game over a starting state with the given mechanics (built-ins plus, e.g.,
@@ -264,6 +276,7 @@ impl Game {
             state,
             log: Log::default(),
             mechanics: Mechanics::builtin(),
+            scripting: None,
             puzzles: Vec::new(),
             sessions: HashMap::new(),
         }
@@ -303,13 +316,19 @@ impl Game {
 
     /// Moves the game to another point in the event log (`None`: before the first turn).
     pub fn switch_to(&mut self, turn: Option<usize>) -> Result<(), String> {
-        self.log
-            .switch_to(&mut self.state, turn)
-            .map_err(|e| e.to_string())
+        let moved = self.log.switch_to(&mut self.state, turn);
+        self.sync_scripts();
+        moved.map_err(|e| e.to_string())
     }
 
     /// Handles one typed line from a player.
     pub fn submit(&mut self, player: &str, line: &str) -> Reply {
+        let reply = self.submit_line(player, line);
+        self.sync_scripts(); // undo and rewind can bring mechanics back, or take them
+        reply
+    }
+
+    fn submit_line(&mut self, player: &str, line: &str) -> Reply {
         let input = parse(line);
         let pending = self.session(player).pending.take();
 
@@ -788,6 +807,7 @@ impl Game {
             // These changes were just applied, in order, so reverting them cannot fail.
             let _ = self.state.revert(change);
         }
+        self.sync_scripts();
     }
 
     /// The tools the scenario's mechanics offer the narrator (e.g. from scripts).
@@ -833,6 +853,9 @@ impl Game {
                 "`{path}`: the director can edit paths under /world/ or /players/ only"
             ));
         }
+        if path.starts_with(crate::live::PATH) {
+            return Err("write mechanics with the `mechanic` tool, which checks them".to_owned());
+        }
         // `/world/items`, `/world/rooms`, `/players/<id>`: replacing or removing a whole
         // collection would wipe everything in it; edit one entry instead.
         let depth = path.split('/').count() - 1;
@@ -870,11 +893,6 @@ impl Game {
         chance: u32,
     ) -> Result<(crate::dice::Check, crate::state::Change), String> {
         crate::dice::check(&mut self.state, chance)
-    }
-
-    /// Swaps the scenario's mechanics (its scripts), e.g. after editing them mid-game.
-    pub fn set_mechanics(&mut self, mechanics: Mechanics) {
-        self.mechanics = mechanics;
     }
 
     /// Merges a freshly loaded world (`/world` from the scenario's docs) into the game,
@@ -951,6 +969,7 @@ impl Game {
                     None => format!("Nothing at {pointer}."),
                 })
             }
+            "mechanics" => Reply::Text(self.mechanics_text()),
             "history" => {
                 let turns = self.log.current_branch();
                 if turns.is_empty() {

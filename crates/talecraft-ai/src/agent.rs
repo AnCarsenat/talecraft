@@ -233,10 +233,18 @@ impl Narrator {
         let mut tools = tools(read_only);
         if kind == TurnKind::Direction {
             tools.push(edit_state_spec());
+            if game.can_script() {
+                tools.push(mechanic_spec());
+            }
         }
         if self.images.is_some() && !read_only {
             tools.push(illustrate_spec());
         }
+        // Writing a mechanic can take a few tries.
+        let max_calls = match kind {
+            TurnKind::Direction => self.max_calls * 2,
+            _ => self.max_calls,
+        };
         if !read_only {
             tools.extend(scenario_tools(game));
             if let Some(spec) = self.agent_run_spec() {
@@ -261,7 +269,7 @@ impl Narrator {
         let mut tag = None;
         let narration = loop {
             // D. Call the model (F: without tools once the budget is spent).
-            let with_tools = calls < self.max_calls;
+            let with_tools = calls < max_calls;
             if !with_tools {
                 messages.push(Message::user(
                     "(No more tool calls this turn: narrate the outcome now.)",
@@ -323,8 +331,13 @@ impl Narrator {
                     messages.push(message);
                     continue;
                 }
-                if call.name == "edit_state" && kind == TurnKind::Direction {
-                    let result = edit_state(game, call, &mut changes, &mut tool_lines);
+                let directing = kind == TurnKind::Direction;
+                if directing && matches!(call.name.as_str(), "edit_state" | "mechanic") {
+                    let result = if call.name == "mechanic" {
+                        mechanic(game, player, call, &mut changes, &mut tool_lines)
+                    } else {
+                        edit_state(game, call, &mut changes, &mut tool_lines)
+                    };
                     messages.push(if result.starts_with("error") {
                         Message::tool_error(call.id.clone(), result)
                     } else {
@@ -842,6 +855,81 @@ fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
         .collect()
 }
 
+/// The scripting reference for the model. Its example is loaded by a test.
+pub const SCRIPTING: &str = include_str!("scripting.md");
+
+fn mechanic_spec() -> ToolSpec {
+    ToolSpec {
+        name: "mechanic".to_owned(),
+        description: format!(
+            "Director only: add, change or remove a game mechanic, so that the game itself \
+             enforces it from now on: health, hunger, money and shops, magic, combat, locks \
+             and guards, timers, weather, quests, anything. Actions: list; read (name); \
+             write (name, source: adds or replaces the whole script); remove (name). A script \
+             with errors is refused with the reason: fix it and write it again. Everything \
+             undoes with the turn.\n\n{SCRIPTING}"
+        ),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["list", "read", "write", "remove"] },
+                "name": { "type": "string", "description": "lowercase, e.g. hunger" },
+                "source": { "type": "string", "description": "for write: the whole Lua script" },
+            },
+            "required": ["action"],
+        }),
+    }
+}
+
+/// The director's `mechanic` tool.
+fn mechanic(
+    game: &mut Game,
+    player: &str,
+    call: &ToolCall,
+    changes: &mut Vec<Change>,
+    lines: &mut Vec<String>,
+) -> String {
+    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let name = text("name");
+    let result = match text("action") {
+        "list" => {
+            let list = game.list_mechanics();
+            if list.is_empty() {
+                return "There are no scripted mechanics yet.".to_owned();
+            }
+            let describe = |m: &talecraft_core::live::ScriptInfo| match &m.problem {
+                Some(problem) => format!("{} (broken and off: {problem})", m.name),
+                None => m.name.clone(),
+            };
+            return list.iter().map(describe).collect::<Vec<_>>().join("\n");
+        }
+        "read" => {
+            return game
+                .read_mechanic(name)
+                .unwrap_or_else(|| format!("error: there is no mechanic `{name}`"));
+        }
+        "write" => game.write_mechanic(player, name, text("source")),
+        "remove" => game
+            .remove_mechanic(name)
+            .map(|change| (format!("`{name}` is off"), change)),
+        other => Err(format!(
+            "unknown action `{other}`: use list, read, write or remove"
+        )),
+    };
+    match result {
+        Ok((summary, change)) => {
+            changes.push(change);
+            lines.push(format!("✎ mechanic: {summary}"));
+            format!("ok: {summary}")
+        }
+        Err(e) => {
+            lines.push(format!("✎ mechanic `{name}` ✗ {e}"));
+            format!("error: {e}. Nothing changed.")
+        }
+    }
+}
+
 fn edit_state_spec() -> ToolSpec {
     ToolSpec {
         name: "edit_state".to_owned(),
@@ -1079,7 +1167,10 @@ fn turn_prompt(
              first, then do it anyway. Never refuse or bargain. Make it real in the game with \
              edit_state (items under /world/items/<id>, rooms under /world/rooms/<id>, the \
              player under /players/{player}, e.g. append an item id to \
-             /players/{player}/inventory), so the game agrees with the story. Then continue \
+             /players/{player}/inventory), so the game agrees with the story. When they want \
+             something that keeps happening or must be enforced (health, hunger, money, magic, \
+             combat, a lock, a guard, a timer, a new command), add it with the mechanic tool, \
+             and say in one line how it works. Then continue \
              the story."
         ),
         (TurnKind::Narration, _) => {

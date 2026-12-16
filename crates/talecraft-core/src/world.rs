@@ -110,6 +110,10 @@ pub trait Mechanic {
         let _ = ctx;
         Vec::new()
     }
+    /// What broke while playing and is off now: `(file, problem)`.
+    fn problems(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// Side panels for the player. Works on a copy of the state: writes are lost.
     fn panels(&self, ctx: &mut Ctx<'_>) -> Vec<Panel> {
         let _ = ctx;
@@ -295,6 +299,11 @@ impl Mechanics {
         (lines, ctx.changes)
     }
 
+    /// What broke while playing and is off now: `(file, problem)`.
+    pub fn problems(&self) -> Vec<(String, String)> {
+        self.list.iter().flat_map(|m| m.problems()).collect()
+    }
+
     /// The mechanics' side panels. Runs on a copy of the state, so it changes nothing.
     pub fn panels(&self, state: &State, player: &str) -> Vec<Panel> {
         let mut copy = state.clone();
@@ -363,6 +372,12 @@ impl Mechanics {
                 .find(|c| c.answers_to(command))
             else {
                 continue;
+            };
+            // Mixins see one spelling of a direction: `/go e`, `/e` and `/go east` are
+            // all "east", so a guard on "east" holds.
+            let args = match canonical_direction(args) {
+                Some(direction) if spec.name == "go" => direction,
+                _ => args,
             };
             let mut ctx = Ctx {
                 state,

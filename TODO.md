@@ -145,6 +145,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: script API for whole mechanics: `tc.on("turn")`, `tc.panel`, `tc.context`, `ctx.move_item`; `/wait`
 - [ ] feat: script API: `tc.mechanic`, `tc.minigame`, more `tc.on` events, `tc.alias`; `ctx.emit`
 - [x] feat: mixins on `command:` targets (`before`, `replace`, `after`), in load order
+- [x] feat: mechanics written while playing: director `mechanic` tool (checked, undoable, saved), `!mechanics`, `!keep`
 - [ ] feat: mixins on `tool:`, `mechanic:`, `minigame:`, `context:`, `panel:`, `agent:`; `append`, overrides, `priority`
 - [ ] feat: mixin-only scenarios as mods via `extends`
 - [ ] feat: built-ins: `stats`, `clock`, `journal`, `relationships`, `score`, `achievements`

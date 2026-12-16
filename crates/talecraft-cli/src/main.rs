@@ -21,7 +21,7 @@ use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
 use talecraft_mcp::Hub;
-use talecraft_script::Scripts;
+use talecraft_script::{LuaHost, Scripts};
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
@@ -735,7 +735,12 @@ fn list() -> ExitCode {
 
 /// The scenario's scripts, loaded into a sandbox. Problems are in `errors()`.
 fn scripts_for(scenario: &Scenario) -> Scripts {
-    let files = scenario
+    Scripts::load(script_files(scenario))
+}
+
+/// The scenario's script files: path and source.
+fn script_files(scenario: &Scenario) -> Vec<(String, String)> {
+    scenario
         .scripts
         .iter()
         .map(|path| {
@@ -745,8 +750,7 @@ fn scripts_for(scenario: &Scenario) -> Scripts {
             });
             (path.clone(), source)
         })
-        .collect();
-    Scripts::load(files)
+        .collect()
 }
 
 /// Loads a scenario and its starting state, or explains why it can't be played.
@@ -930,9 +934,8 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
             serde_json::json!(save::now() ^ u64::from(std::process::id())),
         );
     }
-    let scripts = scripts_for(&scenario);
-    let script_errors = scripts.errors().to_vec();
-    let mut game = Game::with_mechanics(state, scripts.into_mechanics());
+    let mut game = Game::with_scripts(state, Box::new(LuaHost), script_files(&scenario));
+    let script_errors = game.script_errors().to_vec();
     game.set_puzzles(talecraft_core::hints::parse(&scenario.docs));
     let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
     if !script_errors.is_empty() {
@@ -1986,6 +1989,46 @@ impl Session<'_> {
         }
     }
 
+    /// `!keep`: writes the mechanics added in this game into the scenario's scripts.
+    fn keep(&mut self) -> String {
+        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
+            return "This game has no scenario folder.".to_owned();
+        };
+        let files = self.game.live_files();
+        if files.is_empty() {
+            return "This game has no mechanics of its own to keep.".to_owned();
+        }
+        let mut kept = Vec::new();
+        for (path, source) in files {
+            let file = dir.join(&path);
+            let done = if source.is_empty() {
+                kept.push(format!("{path} (removed: it was turned off)"));
+                match fs::remove_file(&file) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                }
+            } else {
+                kept.push(path);
+                file.parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::write(&file, source))
+            };
+            if let Err(e) = done {
+                return format!(
+                    "Could not write {}: {e}. Nothing is lost: the mechanics stay in this game.",
+                    file.display()
+                );
+            }
+        }
+        self.game.adopt_live(PLAYER);
+        self.autosave();
+        format!(
+            "Kept in {}:\n  {}\nNew games of this scenario have them too.",
+            dir.display(),
+            kept.join("\n  ")
+        )
+    }
+
     /// `!reload`: reads the scenario again and brings the changes into this game.
     fn reload(&mut self) -> String {
         let Some(dir) = self.saves.map(|s| s.path.clone()) else {
@@ -2008,9 +2051,8 @@ impl Session<'_> {
                 return format!("Not reloaded, fix these first:\n  {}", errors.join("\n  "));
             }
         };
-        let scripts = scripts_for(&scenario);
-        let script_errors = scripts.errors().to_vec();
-        self.game.set_mechanics(scripts.into_mechanics());
+        self.game.set_script_files(script_files(&scenario));
+        let script_errors = self.game.script_errors().to_vec();
         self.game
             .set_puzzles(talecraft_core::hints::parse(&scenario.docs));
         let world = seed.get("/world").cloned().unwrap_or_default();
@@ -2104,6 +2146,7 @@ impl Session<'_> {
             }
             "edit" => self.edit(args.trim()),
             "reload" => self.reload(),
+            "keep" => self.keep(),
             other => format!("Unknown developer command `!{other}`. Type !help for the list."),
         }
     }

@@ -42,7 +42,7 @@
 //! (its commands and mixins stop) with a message naming the file; the game goes on.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
@@ -120,7 +120,8 @@ struct Inner {
     turns: Vec<ScriptFn>,
     panels: Vec<ScriptFn>,
     contexts: Vec<ScriptFn>,
-    disabled: RefCell<HashSet<String>>,
+    /// Files that broke while playing, and how. Their code doesn't run any more.
+    disabled: RefCell<BTreeMap<String, String>>,
     budget: Rc<Cell<u32>>,
 }
 
@@ -135,7 +136,7 @@ impl Inner {
             turns: Vec::new(),
             panels: Vec::new(),
             contexts: Vec::new(),
-            disabled: RefCell::new(HashSet::new()),
+            disabled: RefCell::new(BTreeMap::new()),
             budget: Rc::new(Cell::new(0)),
         }
     }
@@ -258,7 +259,7 @@ impl Scripts {
                 turns: reg.turns,
                 panels: reg.panels,
                 contexts: reg.contexts,
-                disabled: RefCell::new(HashSet::new()),
+                disabled: RefCell::new(BTreeMap::new()),
                 budget,
             }),
             errors,
@@ -276,6 +277,19 @@ impl Scripts {
             vec![Box::new(ScriptCommands(self.inner.clone()))],
             Some(Box::new(ScriptHooks(self.inner))),
         )
+    }
+}
+
+/// Lua for [`Game::with_scripts`](talecraft_core::game::Game::with_scripts): loads the
+/// scenario's scripts, and the mechanics written while playing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LuaHost;
+
+impl talecraft_core::live::ScriptHost for LuaHost {
+    fn load(&self, files: Vec<(String, String)>) -> (Mechanics, Vec<String>) {
+        let scripts = Scripts::load(files);
+        let errors = scripts.errors().to_vec();
+        (scripts.into_mechanics(), errors)
     }
 }
 
@@ -641,7 +655,7 @@ impl Inner {
             }
             Err(e) => {
                 ctx.roll_back(mark);
-                self.disabled.borrow_mut().insert(f.file.clone());
+                self.disable(&f.file, &e);
                 Err(format!(
                     "(script error in {}: {}. The script is now disabled; the game goes on.)",
                     f.file,
@@ -651,13 +665,19 @@ impl Inner {
         }
     }
 
+    fn disable(&self, file: &str, error: &mlua::Error) {
+        self.disabled
+            .borrow_mut()
+            .insert(file.to_owned(), short_error(error));
+    }
+
     fn is_disabled(&self, file: &str) -> bool {
-        self.disabled.borrow().contains(file)
+        self.disabled.borrow().contains_key(file)
     }
 
     /// Turns a runtime error into a refusal and disables the script's file.
     fn failed(&self, ctx: &mut Ctx<'_>, file: &str, error: &mlua::Error) -> CommandResult {
-        self.disabled.borrow_mut().insert(file.to_owned());
+        self.disable(file, error);
         ctx.fail(format!(
             "(script error in {file}: {}. The script is now disabled; the game goes on.)",
             short_error(error)
@@ -693,6 +713,14 @@ impl Mechanic for ScriptCommands {
             Ok(Outcome::Fail(message)) => ctx.fail(message),
             Err(e) => self.0.failed(ctx, &tool.file, &e),
         }
+    }
+
+    fn problems(&self) -> Vec<(String, String)> {
+        let disabled = self.0.disabled.borrow();
+        disabled
+            .iter()
+            .map(|(f, p)| (f.clone(), p.clone()))
+            .collect()
     }
 
     fn on_turn(&self, ctx: &mut Ctx<'_>) -> Vec<String> {
@@ -786,7 +814,7 @@ impl CommandHooks for ScriptHooks {
                 Ok(Outcome::Text(new)) => text = new,
                 Ok(_) => {}
                 Err(e) => {
-                    self.0.disabled.borrow_mut().insert(mixin.file.clone());
+                    self.0.disable(&mixin.file, &e);
                     text.push_str(&format!(
                         "\n(script error in {}: {}. The script is now disabled.)",
                         mixin.file,

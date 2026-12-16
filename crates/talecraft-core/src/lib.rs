@@ -10,6 +10,7 @@ pub mod game;
 pub mod hints;
 pub mod input;
 pub mod library;
+pub mod live;
 pub mod log;
 pub mod save;
 pub mod scenario;
