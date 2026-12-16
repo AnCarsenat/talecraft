@@ -206,9 +206,14 @@ game list; `/improvise <premise>` in the main menu) starts without a scenario:
   text, every listed item is defined, ids are lowercase words, and no description
   names a compass direction the room has no exit for (the same rule `talecraft check`
   warns about). Problems go back to the model, which gets
-  three tries.
+  five tries.
+- It also writes **mechanics** (Lua scripts, §6.5) for what the game must enforce: a guard
+  who blocks the way, a lock, danger, money, time. When words should solve it, the script
+  guards the way and gives the narrator a tool that opens it. Each mechanic is tried in a
+  game of that world before anything is written; a broken one goes back to the model.
 - It is written as an ordinary folder in `scenarios/` (`scenario.toml` tagged
-  `improvised`, `story.md`, `map.md` and `items.md` with the world as frontmatter data),
+  `improvised`, `story.md`, `map.md` and `items.md` with the world as frontmatter data,
+  `scripts/*.lua`),
   so it plays, saves, `!edit`s and `!reload`s like any other.
 - With no premise, the model invents one.
 

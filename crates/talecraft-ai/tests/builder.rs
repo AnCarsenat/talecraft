@@ -8,6 +8,10 @@ use talecraft_ai::provider::Provider;
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 
+fn lua() -> Box<dyn talecraft_core::live::ScriptHost> {
+    Box::new(talecraft_script::LuaHost)
+}
+
 fn world(exit_to: &str) -> serde_json::Value {
     json!({
         "title": "The Drowned Lighthouse",
@@ -33,6 +37,7 @@ async fn the_narrator_builds_a_checked_scenario_and_fixes_mistakes() {
         &Provider::Mock(mock.clone()),
         "a haunted lighthouse, 1920s",
         dir.path(),
+        lua,
     )
     .await
     .unwrap();
@@ -74,13 +79,13 @@ async fn a_name_that_exists_gets_a_number_and_giving_up_is_an_error() {
         "create_scenario",
         world("tower"),
     )]);
-    let built = build_scenario(&Provider::Mock(mock), "", dir.path())
+    let built = build_scenario(&Provider::Mock(mock), "", dir.path(), lua)
         .await
         .unwrap();
     assert_eq!(built.path, dir.path().join("the-drowned-lighthouse-2"));
 
     let lazy = MockProvider::new(vec![ChatResponse::text("Once upon a time...")]);
-    let err = build_scenario(&Provider::Mock(lazy), "anything", dir.path())
+    let err = build_scenario(&Provider::Mock(lazy), "anything", dir.path(), lua)
         .await
         .unwrap_err();
     assert!(err.contains("didn't build"), "{err}");
@@ -96,7 +101,7 @@ async fn exits_need_words_and_descriptions_must_match_them() {
         ChatResponse::tool_call("c2", "create_scenario", world("tower")),
     ]);
     let dir = tempfile::tempdir().unwrap();
-    build_scenario(&Provider::Mock(mock.clone()), "lighthouse", dir.path())
+    build_scenario(&Provider::Mock(mock.clone()), "lighthouse", dir.path(), lua)
         .await
         .unwrap();
     let feedback = mock.requests()[1].messages.last().unwrap().content.clone();
@@ -104,5 +109,44 @@ async fn exits_need_words_and_descriptions_must_match_them() {
     assert!(
         feedback.contains("`tower` exit `south` has no `ways` text"),
         "{feedback}"
+    );
+}
+
+#[tokio::test]
+async fn mechanics_are_tried_before_the_scenario_is_written() {
+    let mut bad = world("tower");
+    bad["mechanics"] = json!({ "guard": "tc.on('turn', function(ctx) ctx.nope() end)" });
+    let mut good = world("tower");
+    good["story"] = json!("# The Drowned Lighthouse\n\nTone: salt.");
+    good["mechanics"] = json!({
+        "guard": "tc.mixin('command:go', { before = function(ctx) if not ctx.get('/world/flags/ok') then return false, 'The keeper shakes his head.' end end })\ntc.tool { name = 'convince_keeper', run = function(ctx) ctx.set('/world/flags/ok', true) end }",
+        "unused": ""
+    });
+    let mock = MockProvider::new(vec![
+        ChatResponse::tool_call("c1", "create_scenario", bad),
+        ChatResponse::tool_call("c2", "create_scenario", good),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let built = build_scenario(&Provider::Mock(mock.clone()), "lighthouse", dir.path(), lua)
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    assert!(
+        requests[0].messages[0].content.contains("tc.mixin"),
+        "the reference is there"
+    );
+    let feedback = &requests[1].messages.last().unwrap().content;
+    assert!(
+        feedback.contains("mechanic `guard`") && feedback.contains("nope"),
+        "{feedback}"
+    );
+
+    let scenario = Scenario::discover(&built.path).unwrap();
+    assert_eq!(scenario.scripts, vec!["scripts/guard.lua"]);
+    let story = std::fs::read_to_string(built.path.join("story.md")).unwrap();
+    assert_eq!(
+        story.matches("# The Drowned Lighthouse").count(),
+        1,
+        "{story}"
     );
 }
