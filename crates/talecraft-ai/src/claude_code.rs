@@ -22,6 +22,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::chat::{ChatRequest, ChatResponse, Conversation, Message, Role, ToolSpec, Usage};
 use crate::config::Profile;
+use crate::live::Live;
 use crate::provider::ProviderError;
 
 /// Numbers each call's system prompt file, so concurrent calls never share one.
@@ -138,9 +139,13 @@ impl ClaudeCodeClient {
         format!("Claude Code (`{}`)", self.program)
     }
 
-    pub(crate) async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+    pub(crate) async fn chat(
+        &self,
+        request: &ChatRequest,
+        live: &Live,
+    ) -> Result<ChatResponse, ProviderError> {
         match &request.conversation {
-            Some(conversation) => self.converse(request, conversation).await,
+            Some(conversation) => self.converse(request, conversation, live).await,
             None => self.ask_once(request).await,
         }
     }
@@ -150,6 +155,7 @@ impl ClaudeCodeClient {
         &self,
         request: &ChatRequest,
         conversation: &Conversation,
+        live: &Live,
     ) -> Result<ChatResponse, ProviderError> {
         let mut slot = self.session.lock().await;
         let system = system_text(request);
@@ -160,14 +166,14 @@ impl ClaudeCodeClient {
                 let prompt = session.news(request, conversation);
                 (session, prompt)
             }
-            _ => self.start(request, conversation, system.clone())?,
+            _ => self.start(request, conversation, system.clone(), live)?,
         };
-        let mut answer = self.exchange(&mut session, &prompt).await;
+        let mut answer = self.exchange(&mut session, &prompt, live).await;
         if resumed && matches!(answer, Err(Trouble::Gone(_))) {
             // It stopped between turns: go on with a new one, from the transcript.
-            let (fresh, prompt) = self.start(request, conversation, system)?;
+            let (fresh, prompt) = self.start(request, conversation, system, live)?;
             session = fresh;
-            answer = self.exchange(&mut session, &prompt).await;
+            answer = self.exchange(&mut session, &prompt, live).await;
         }
         // After an error the session is not kept: it may have half a turn in it.
         let response = answer.map_err(|trouble| ProviderError::BadReply {
@@ -186,11 +192,15 @@ impl ClaudeCodeClient {
         request: &ChatRequest,
         conversation: &Conversation,
         system: String,
+        live: &Live,
     ) -> Result<(Session, String), ProviderError> {
         let text = crate::text_tools::to_text_request(request);
         let (mut command, prompt_file) = self.command(&system_text(&text))?;
         command.args(["--input-format", "stream-json"]);
         command.args(["--output-format", "stream-json", "--verbose"]);
+        if live.followed() {
+            command.arg("--include-partial-messages");
+        }
         let mut child = self.spawn(&mut command)?;
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (Some(input), Some(output), Some(errors)) = pipes else {
@@ -227,7 +237,12 @@ impl ClaudeCodeClient {
     }
 
     /// Sends a prompt and waits for the reply.
-    async fn exchange(&self, session: &mut Session, prompt: &str) -> Result<ChatResponse, Trouble> {
+    async fn exchange(
+        &self,
+        session: &mut Session,
+        prompt: &str,
+        live: &Live,
+    ) -> Result<ChatResponse, Trouble> {
         let message = serde_json::json!({
             "type": "user",
             "message": { "role": "user", "content": prompt },
@@ -254,10 +269,15 @@ impl ClaudeCodeClient {
                     return None;
                 };
                 let event: Option<Value> = serde_json::from_str(&line).ok();
-                if let Some(event) = event
-                    && event.get("type").and_then(Value::as_str) == Some("result")
-                {
-                    return Some(event);
+                let Some(event) = event else { continue };
+                match event.get("type").and_then(Value::as_str) {
+                    Some("result") => return Some(event),
+                    // `--include-partial-messages`: the reply as it is written.
+                    Some("stream_event") if event["event"]["delta"]["type"] == "text_delta" => {
+                        let text = event.pointer("/event/delta/text");
+                        live.push(text.and_then(Value::as_str).unwrap_or_default());
+                    }
+                    _ => {}
                 }
             }
         };

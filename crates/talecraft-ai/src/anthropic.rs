@@ -13,6 +13,7 @@
 //!   (`fallbacks: "default"`); a refusal that still happens is [`ProviderError::Refused`].
 //! - Top-level prompt caching (`cache_control`): the system prompt is stable across turns.
 //! - 429, 5xx and 529 are retried twice, honouring `retry-after`.
+//! - When someone follows the turn ([`crate::live`]), the reply is streamed.
 
 use std::time::Duration;
 
@@ -20,11 +21,12 @@ use serde_json::{Value, json};
 
 use crate::chat::{ChatRequest, ChatResponse, Message, Role, ToolCall, Usage};
 use crate::config::Profile;
+use crate::live::Live;
 use crate::provider::ProviderError;
 
 pub(crate) const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
-/// Non-streaming requests: room for reasoning plus narration, within HTTP timeouts.
+/// Room for reasoning plus narration, within HTTP timeouts.
 const DEFAULT_MAX_TOKENS: u32 = 16_000;
 const DEFAULT_EFFORT: &str = "medium";
 const RETRIES: usize = 2;
@@ -109,8 +111,15 @@ impl AnthropicClient {
         self.fallbacks && FALLBACK_MODELS.contains(&self.model.as_str())
     }
 
-    pub(crate) async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
-        let body = self.body(request);
+    pub(crate) async fn chat(
+        &self,
+        request: &ChatRequest,
+        live: &Live,
+    ) -> Result<ChatResponse, ProviderError> {
+        let mut body = self.body(request);
+        if live.followed() {
+            body["stream"] = json!(true);
+        }
         let mut attempt = 0;
         loop {
             let mut call = self
@@ -135,10 +144,15 @@ impl AnthropicClient {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok());
-            let text = response.text().await.map_err(|e| ProviderError::BadReply {
+            let bad = |detail: String| ProviderError::BadReply {
                 url: self.url.clone(),
-                detail: e.to_string(),
-            })?;
+                detail,
+            };
+            let text = if status == 200 && crate::sse::is_stream(&response) {
+                read_stream(response, live).await.map_err(bad)?
+            } else {
+                response.text().await.map_err(|e| bad(e.to_string()))?
+            };
             let retryable = status == 429 || status == 529 || (500..600).contains(&status);
             if retryable && attempt < RETRIES {
                 attempt += 1;
@@ -273,6 +287,82 @@ fn convert_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
     }
     flush(&mut turns, &mut pending_user);
     (system, turns)
+}
+
+/// Puts a streamed message together again, as the JSON a request without streaming
+/// returns: its blocks must be replayed exactly, thinking and signatures included.
+async fn read_stream(response: reqwest::Response, live: &Live) -> Result<String, String> {
+    let mut events = crate::sse::Events::new(response);
+    let mut message = json!({});
+    let mut blocks: Vec<Value> = Vec::new();
+    // Tool inputs arrive as pieces of JSON text.
+    let mut inputs: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    let mut finished = false;
+    while let Some(data) = events.next().await.map_err(|e| e.to_string())? {
+        let event: Value = serde_json::from_str(&data).map_err(|e| format!("not JSON: {e}"))?;
+        let index = event.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        match event.get("type").and_then(Value::as_str).unwrap_or("") {
+            "message_start" => message = event["message"].clone(),
+            "content_block_start" => {
+                // Blocks come in order, each at its place in the message.
+                if index != blocks.len() {
+                    return Err(format!("content block {index} out of order"));
+                }
+                let block = event["content_block"].clone();
+                if block["type"] == "text" {
+                    live.push(block["text"].as_str().unwrap_or(""));
+                }
+                blocks.push(block);
+            }
+            "content_block_delta" => {
+                let delta = &event["delta"];
+                let Some(block) = blocks.get_mut(index) else {
+                    return Err(format!("a delta for a missing content block {index}"));
+                };
+                let mut append = |field: &str| {
+                    let more = delta[field].as_str().unwrap_or("");
+                    let text = block[field].as_str().unwrap_or("").to_owned() + more;
+                    block[field] = json!(text);
+                };
+                match delta["type"].as_str().unwrap_or("") {
+                    "text_delta" => {
+                        append("text");
+                        live.push(delta["text"].as_str().unwrap_or(""));
+                    }
+                    "thinking_delta" => append("thinking"),
+                    "signature_delta" => append("signature"),
+                    "input_json_delta" => inputs
+                        .entry(index)
+                        .or_default()
+                        .push_str(delta["partial_json"].as_str().unwrap_or("")),
+                    _ => {}
+                }
+            }
+            "message_delta" => {
+                for (key, value) in event["delta"].as_object().into_iter().flatten() {
+                    message[key] = value.clone();
+                }
+                // Cumulative counts: the last ones are the whole.
+                for (key, value) in event["usage"].as_object().into_iter().flatten() {
+                    message["usage"][key] = value.clone();
+                }
+            }
+            "message_stop" => finished = true,
+            "error" => return Err(crate::provider::error_body(&data)),
+            _ => {} // pings, and whatever is added later
+        }
+    }
+    if !finished {
+        return Err("the reply broke off".to_owned());
+    }
+    for (index, input) in inputs {
+        // An input cut off by max_tokens stays `{}`; such calls are never run.
+        if let Ok(input) = serde_json::from_str::<Value>(&input) {
+            blocks[index]["input"] = input;
+        }
+    }
+    message["content"] = Value::Array(blocks);
+    Ok(message.to_string())
 }
 
 enum Parsed {

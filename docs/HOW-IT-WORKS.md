@@ -51,6 +51,8 @@ You type *"I take the lamp and go north"*:
 5. **Time passes:** the scenario's clocks run. Hunger grows, water rises, wounds heal.
 6. The whole turn is saved as one step, which `/undo` takes back.
 
+The story appears while it is being written. `Esc` stops it: then the turn never happened.
+
 Without a narrator, everything with a `/` still works.
 
 ## Commands

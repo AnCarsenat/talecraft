@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chat::{ChatRequest, ChatResponse, Message, Role, ToolCall, Usage};
 use crate::config::Profile;
+use crate::live::Live;
 use crate::provider::ProviderError;
 
 /// A client for one OpenAI-compatible server and model.
@@ -74,18 +75,22 @@ impl OpenAiCompat {
         format!("{} · {}", self.kind, self.model)
     }
 
-    pub(crate) async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+    pub(crate) async fn chat(
+        &self,
+        request: &ChatRequest,
+        live: &Live,
+    ) -> Result<ChatResponse, ProviderError> {
         if self.text_tools.load(Ordering::Relaxed) {
-            return self.chat_with_text_tools(request).await;
+            return self.chat_with_text_tools(request, live).await;
         }
-        match self.send(request).await {
+        match self.send(request, live).await {
             Err(ProviderError::Http { status, body, .. })
                 if self.tools == ToolsMode::Auto
                     && !request.tools.is_empty()
                     && crate::text_tools::means_no_tool_support(status, &body) =>
             {
                 self.text_tools.store(true, Ordering::Relaxed);
-                self.chat_with_text_tools(request).await
+                self.chat_with_text_tools(request, live).await
             }
             other => other,
         }
@@ -94,16 +99,36 @@ impl OpenAiCompat {
     async fn chat_with_text_tools(
         &self,
         request: &ChatRequest,
+        live: &Live,
     ) -> Result<ChatResponse, ProviderError> {
         let response = self
-            .send(&crate::text_tools::to_text_request(request))
+            .send(&crate::text_tools::to_text_request(request), live)
             .await?;
         Ok(crate::text_tools::parse_reply(response))
     }
 
-    async fn send(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
-        let body = self.body(request);
-        let mut call = self.http.post(&self.url).json(&body);
+    /// Sends a request, streaming if someone follows and the server can.
+    async fn send(
+        &self,
+        request: &ChatRequest,
+        live: &Live,
+    ) -> Result<ChatResponse, ProviderError> {
+        let mut body = self.body(request);
+        if live.followed() {
+            body["stream"] = json!(true);
+            body["stream_options"] = json!({ "include_usage": true });
+            match self.post(&body, live).await {
+                // A server that doesn't know these fields: ask for it in one piece.
+                Err(ProviderError::Http { status, body, .. })
+                    if matches!(status, 400 | 422) && body.to_lowercase().contains("stream") => {}
+                other => return other,
+            }
+        }
+        self.post(&self.body(request), live).await
+    }
+
+    async fn post(&self, body: &Value, live: &Live) -> Result<ChatResponse, ProviderError> {
+        let mut call = self.http.post(&self.url).json(body);
         if let Some(key) = &self.key {
             call = call.bearer_auth(key);
         }
@@ -112,6 +137,9 @@ impl OpenAiCompat {
             detail: e.to_string(),
         })?;
         let status = response.status();
+        if status.is_success() && crate::sse::is_stream(&response) {
+            return self.read_stream(response, live).await;
+        }
         let text = response.text().await.map_err(|e| ProviderError::BadReply {
             url: self.url.clone(),
             detail: e.to_string(),
@@ -133,6 +161,34 @@ impl OpenAiCompat {
             url: self.url.clone(),
             detail,
         })
+    }
+
+    async fn read_stream(
+        &self,
+        response: reqwest::Response,
+        live: &Live,
+    ) -> Result<ChatResponse, ProviderError> {
+        let bad = |detail: String| ProviderError::BadReply {
+            url: self.url.clone(),
+            detail,
+        };
+        let mut events = crate::sse::Events::new(response);
+        let mut reply = Streamed::default();
+        while let Some(data) = events.next().await.map_err(|e| bad(e.to_string()))? {
+            if data == "[DONE]" {
+                break;
+            }
+            let event: Value =
+                serde_json::from_str(&data).map_err(|e| bad(format!("not JSON: {e}")))?;
+            if event.get("error").is_some_and(|error| !error.is_null()) {
+                return Err(bad(crate::provider::error_body(&data)));
+            }
+            reply.add(&event, live);
+        }
+        if !reply.finished {
+            return Err(bad("the reply broke off".to_owned()));
+        }
+        Ok(reply.response())
     }
 
     fn body(&self, request: &ChatRequest) -> Value {
@@ -158,6 +214,82 @@ impl OpenAiCompat {
             body["temperature"] = json!(t);
         }
         body
+    }
+}
+
+/// A streamed reply, put together.
+#[derive(Default)]
+struct Streamed {
+    text: String,
+    /// By the index the server gives them.
+    calls: std::collections::BTreeMap<u64, ToolCall>,
+    usage: Usage,
+    /// Whether the server said how it ended.
+    finished: bool,
+}
+
+impl Streamed {
+    fn add(&mut self, event: &Value, live: &Live) {
+        if let Some(usage) = event.get("usage").filter(|usage| usage.is_object()) {
+            self.usage = read_usage(usage);
+        }
+        let Some(choice) = event.pointer("/choices/0") else {
+            return; // the last event may hold nothing but the usage
+        };
+        self.finished |= choice.get("finish_reason").is_some_and(|r| !r.is_null());
+        let Some(delta) = choice.get("delta") else {
+            return;
+        };
+        if let Some(text) = delta.get("content").and_then(Value::as_str) {
+            self.text.push_str(text);
+            live.push(text);
+        }
+        let calls = delta.get("tool_calls").and_then(Value::as_array);
+        for call in calls.into_iter().flatten() {
+            let text = |path: &str| call.pointer(path).and_then(Value::as_str);
+            // Some servers leave the index out, and send each call whole.
+            let index = call.get("index").and_then(Value::as_u64);
+            let index = index.unwrap_or(self.calls.len() as u64);
+            let known = self.calls.entry(index).or_insert_with(|| ToolCall {
+                id: format!("call_{index}"),
+                name: String::new(),
+                arguments: String::new(),
+            });
+            if let Some(id) = text("/id").filter(|id| !id.is_empty()) {
+                id.clone_into(&mut known.id);
+            }
+            known
+                .name
+                .push_str(text("/function/name").unwrap_or_default());
+            match call.pointer("/function/arguments") {
+                Some(Value::String(part)) => known.arguments.push_str(part),
+                Some(whole) if whole.is_object() => known.arguments = whole.to_string(),
+                _ => {}
+            }
+        }
+    }
+
+    fn response(self) -> ChatResponse {
+        let calls = self.calls.into_values().map(|mut call| {
+            if call.arguments.trim().is_empty() {
+                call.arguments = "{}".to_owned();
+            }
+            call
+        });
+        ChatResponse {
+            text: self.text,
+            tool_calls: calls.collect(),
+            usage: self.usage,
+            raw: None,
+        }
+    }
+}
+
+fn read_usage(usage: &Value) -> Usage {
+    let count = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
+    Usage {
+        input: count("prompt_tokens"),
+        output: count("completion_tokens"),
     }
 }
 
@@ -216,16 +348,7 @@ fn parse_reply(text: &str) -> Result<ChatResponse, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let usage = Usage {
-        input: json
-            .pointer("/usage/prompt_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        output: json
-            .pointer("/usage/completion_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-    };
+    let usage = json.get("usage").map(read_usage).unwrap_or_default();
     Ok(ChatResponse {
         text: message
             .get("content")

@@ -10,11 +10,11 @@ use clap::{Parser, Subcommand};
 
 mod setup;
 use serde_json::Value;
-use talecraft_ai::agent::Narrator;
+use talecraft_ai::agent::{Narrator, RetryError};
 use talecraft_ai::by_hand;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::detect::{detect, local_candidates};
-use talecraft_ai::provider::Provider;
+use talecraft_ai::provider::{Provider, ProviderError};
 use talecraft_core::game::{Game, Reply};
 use talecraft_core::library::{Library, Source, data_dir, short_name};
 use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile, SaveInfo, saves_root};
@@ -1429,7 +1429,7 @@ fn play_prepared(
         if let Some(choice) = chosen(&session.choices, &line) {
             println!("> {choice}");
         }
-        let Some(entries) = session.handle(&line) else {
+        let Some(entries) = session.handle(&line, None) else {
             break;
         };
         for (kind, text) in entries {
@@ -1920,10 +1920,21 @@ fn main_menu(options: PlayOptions) -> ExitCode {
 }
 
 impl talecraft_tui::Driver for Session<'_> {
-    fn submit(&mut self, app: &mut App, line: String) -> bool {
+    fn submit(
+        &mut self,
+        app: &mut App,
+        line: String,
+        screen: &mut dyn talecraft_tui::Screen,
+    ) -> bool {
         let line = chosen(&self.choices, &line).map_or(line, str::to_owned);
         app.push(EntryKind::Player, &line);
-        let Some(entries) = self.handle(&line) else {
+        let mut follow = |text: &str| {
+            app.set_live(text);
+            screen.tick(app)
+        };
+        let entries = self.handle(&line, Some(&mut follow));
+        app.set_live("");
+        let Some(entries) = entries else {
             return false;
         };
         if std::mem::take(&mut self.loaded) {
@@ -2472,7 +2483,11 @@ impl Session<'_> {
 
     /// Handles one typed line. `None` means quit; otherwise the entries to show.
     /// Turns that change the game are autosaved.
-    fn handle(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
+    fn handle(
+        &mut self,
+        line: &str,
+        follow: Option<Follow<'_>>,
+    ) -> Option<Vec<(EntryKind, String)>> {
         let picked = chosen(&self.choices, line).map(str::to_owned);
         let line = picked.as_deref().unwrap_or(line);
         // Where the story stands: a new turn, an undo and a load all move it.
@@ -2480,7 +2495,7 @@ impl Session<'_> {
         let before = place(self.game);
         self.choices_set = false;
         self.loaded = false;
-        let entries = self.reply(line)?;
+        let entries = self.reply(line, follow)?;
         if place(self.game) != before && !self.choices_set {
             self.choices.clear(); // they were for a moment that has passed
         }
@@ -2590,7 +2605,11 @@ impl Session<'_> {
         Ok(entries)
     }
 
-    fn reply(&mut self, line: &str) -> Option<Vec<(EntryKind, String)>> {
+    fn reply(
+        &mut self,
+        line: &str,
+        follow: Option<Follow<'_>>,
+    ) -> Option<Vec<(EntryKind, String)>> {
         Some(match self.game.submit(PLAYER, line) {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => self.load(name),
@@ -2609,8 +2628,8 @@ impl Session<'_> {
             Reply::Quit => return None,
             Reply::Text(text) | Reply::Ask(text) => vec![(EntryKind::System, text)],
             Reply::Chat(text) => vec![(EntryKind::System, format!("(table chat) {text}"))],
-            Reply::NeedsAgent(input) => self.narrate(&Play::Turn(input)),
-            Reply::Retry { note } => self.narrate(&Play::Again(note)),
+            Reply::NeedsAgent(input) => self.narrate(&Play::Turn(input), follow),
+            Reply::Retry { note } => self.narrate(&Play::Again(note), follow),
             Reply::Version { text, number, of } => {
                 if let Some(narrator) = self.narrator.as_deref_mut() {
                     narrator.restore_history(self.game, PLAYER);
@@ -2622,15 +2641,29 @@ impl Session<'_> {
     }
 
     /// Has the narrator play a turn, and returns what to show.
-    fn narrate(&mut self, play: &Play) -> Vec<(EntryKind, String)> {
+    fn narrate(&mut self, play: &Play, follow: Option<Follow<'_>>) -> Vec<(EntryKind, String)> {
         let Some(narrator) = self.narrator.as_deref_mut() else {
             return vec![(
                 EntryKind::System,
                 "(No narrator configured: only /commands work. /help lists them.)".to_owned(),
             )];
         };
-        let turn = match logged_turn(narrator, self.game, self.runtime, &mut self.dev, play) {
+        let turn = match logged_turn(
+            narrator,
+            self.game,
+            self.runtime,
+            &mut self.dev,
+            play,
+            follow,
+        ) {
             Ok(turn) => turn,
+            Err(RetryError::Provider(ProviderError::Stopped)) => {
+                let text = match play {
+                    Play::Turn(_) => "(Stopped: nothing happened.)",
+                    Play::Again(_) => "(Stopped: the turn is as it was.)",
+                };
+                return vec![(EntryKind::System, text.to_owned())];
+            }
             Err(e) => return vec![(EntryKind::System, format!("(narrator error: {e})"))],
         };
         let mut entries = Vec::new();
@@ -2685,6 +2718,10 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// Follows a turn while it is played: gets the narration so far, many times a second, and
+/// returns whether to stop.
+type Follow<'a> = &'a mut dyn FnMut(&str) -> bool;
+
 /// What the narrator is asked to play.
 enum Play {
     /// A new turn.
@@ -2700,18 +2737,34 @@ fn logged_turn(
     runtime: &tokio::runtime::Runtime,
     dev: &mut DevLog,
     play: &Play,
-) -> Result<talecraft_ai::agent::TurnResult, String> {
+    follow: Option<Follow<'_>>,
+) -> Result<talecraft_ai::agent::TurnResult, RetryError> {
     let started = std::time::Instant::now();
     let label = narrator.label();
-    let result = runtime.block_on(async {
+    let live = follow.is_some().then(|| narrator.live());
+    let turn = async {
         match play {
             Play::Turn(input) => {
                 let turn = narrator.turn(game, PLAYER, input).await;
-                turn.map_err(|e| e.to_string())
+                turn.map_err(RetryError::Provider)
             }
-            Play::Again(note) => {
-                let turn = narrator.retry(game, note).await;
-                turn.map_err(|e| e.to_string())
+            Play::Again(note) => narrator.retry(game, note).await,
+        }
+    };
+    let result = runtime.block_on(async {
+        let (Some(follow), Some(live)) = (follow, live) else {
+            return turn.await;
+        };
+        let mut turn = std::pin::pin!(turn);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut turn => return result,
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                    if follow(&live.text()) {
+                        live.stop();
+                    }
+                }
             }
         }
     });

@@ -5,6 +5,7 @@ use crate::anthropic::AnthropicClient;
 use crate::chat::{ChatRequest, ChatResponse};
 use crate::config::Kind;
 use crate::config::{Config, Profile};
+use crate::live::Live;
 use crate::mock::MockProvider;
 use crate::openai::OpenAiCompat;
 
@@ -67,6 +68,9 @@ pub enum ProviderError {
         /// The refusal category reported by the API, or `unspecified`.
         category: String,
     },
+    /// The player stopped the turn ([`Live::stop`]).
+    #[error("stopped")]
+    Stopped,
     /// The reply was not in the expected format.
     #[error("unexpected reply from {url}: {detail}")]
     BadReply {
@@ -129,11 +133,26 @@ impl Provider {
 
     /// Sends one chat request.
     pub async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ProviderError> {
+        self.chat_live(request, &Live::default()).await
+    }
+
+    /// Sends one chat request, and if someone follows `live`, streams the text there as
+    /// it is written. The returned reply is whole either way.
+    pub async fn chat_live(
+        &self,
+        request: &ChatRequest,
+        live: &Live,
+    ) -> Result<ChatResponse, ProviderError> {
+        live.clear();
         match self {
-            Provider::OpenAi(client) => client.chat(request).await,
-            Provider::Anthropic(client) => client.chat(request).await,
-            Provider::ClaudeCode(client) => client.chat(request).await,
-            Provider::Mock(mock) => Ok(mock.chat(request)),
+            Provider::OpenAi(client) => client.chat(request, live).await,
+            Provider::Anthropic(client) => client.chat(request, live).await,
+            Provider::ClaudeCode(client) => client.chat(request, live).await,
+            Provider::Mock(mock) => {
+                let reply = mock.chat(request);
+                live.push(&reply.text);
+                Ok(reply)
+            }
         }
     }
 
