@@ -996,3 +996,69 @@ async fn reloaded_docs_reach_the_narrator_and_the_story_is_kept() {
         "history kept"
     );
 }
+
+#[tokio::test]
+async fn narration_written_beside_tool_calls_is_kept() {
+    let with_choices = ChatResponse {
+        text: "Odile lowers the blade an inch. \"Say that again.\"".into(),
+        ..ChatResponse::tool_call(
+            "c1",
+            "offer_choices",
+            json!({ "choices": ["Say it again", "Step back"] }),
+        )
+    };
+    let (mut game, mut narrator, _mock) = setup(vec![
+        with_choices,
+        ChatResponse::text("The wind waits with her."),
+    ]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I matter because I am here"))
+        .await
+        .unwrap();
+    assert!(
+        turn.narration.contains("Odile lowers the blade"),
+        "{}",
+        turn.narration
+    );
+    assert!(
+        turn.narration.contains("The wind waits with her."),
+        "{}",
+        turn.narration
+    );
+    assert!(
+        turn.narration.find("Odile").unwrap() < turn.narration.find("wind").unwrap(),
+        "in order"
+    );
+    assert_eq!(turn.choices, vec!["Say it again", "Step back"]);
+}
+
+#[tokio::test]
+async fn say_do_tags_never_reach_the_player() {
+    let part = |text: &str| ChatResponse {
+        text: text.into(),
+        ..ChatResponse::tool_call("c1", "offer_choices", json!({ "choices": ["a", "b"] }))
+    };
+    let (mut game, mut narrator, _mock) = setup(vec![
+        part("[do]"),
+        part("[do] You step up."),
+        ChatResponse::text("[do]\n\nShe waits."),
+    ]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("north"))
+        .await
+        .unwrap();
+    assert_eq!(turn.narration, "You step up.\n\nShe waits.");
+}
+
+#[tokio::test]
+async fn narration_may_start_with_any_character() {
+    // The tags are 4 to 6 bytes long: these have a wider character across that edge.
+    for text in ["“I’m here,” she says.", "A — no.", "«Où ?»", "…", "é"] {
+        let (mut game, mut narrator, _mock) = setup(vec![ChatResponse::text(text)]);
+        let turn = narrator
+            .turn(&mut game, "ana", &story("hello"))
+            .await
+            .unwrap();
+        assert_eq!(turn.narration, text);
+    }
+}

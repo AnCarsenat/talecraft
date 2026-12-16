@@ -876,6 +876,10 @@ Each mode and agent allows a subset. Every call is validated, logged and can be 
 | mcp | `mcp.<server>.<tool>` | Approved servers only (§16) |
 | script | anything from `tc.tool` | Same rules |
 
+Text a model writes beside its tool calls is part of the turn's narration: a reply that
+narrates and then calls a tool (e.g. `offer_choices`) keeps its narration, joined in order
+with the final reply.
+
 Models without native tool calling get a JSON-in-text fallback with strict parsing and a
 retry.
 
