@@ -587,6 +587,7 @@ lists everything available right now, grouped like this:
 | **Table** | `/who`, `/w <player> <text>` (whisper), `/ready`, `/kick <player>` (host) |
 | **Modes** | `/mode play\|context\|author\|debug`, `/context [agent]`, `/debug <what>` |
 | **Directed story** | `/choices on\|off`: the narrator ends every turn with 2–4 numbered choices (its `offer_choices` tool, which it may also use in free play); type a number to pick one, or anything else. Stored at `/world/settings/choices`, so it's saved and undoable, and a scenario starts directed by setting it in its data |
+| **Actions** | `/actions`: the scenario's own commands (from scripts, and mechanics added while playing) with their help, then what can be done here and now, ready to type. A new game of a scenario with its own commands names them at the start, and `/help` lists them first. Takes no time |
 | **Narrator** | `/model` lists the narrator profiles (`*` marks the one in use); `/model <profile>` or `/model <provider> <model>` (e.g. `/model claude_code sonnet`) switches mid-game, keeping the story; the footer shows the new model |
 
 IF conveniences apply to world commands: `all` and `except` (`/take all except sword`),

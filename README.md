@@ -248,6 +248,9 @@ on its own. Images are off until you turn them on. They show in a box above the 
 in the story itself with `/images inline`. `Esc` closes one, `F3` brings it back.
 
 In the game:
+Not sure what you can do? `/actions` lists the commands only this scenario has, and what is
+possible right here.
+
 Everything goes through one input line:
 
 | Type | What happens | Example |

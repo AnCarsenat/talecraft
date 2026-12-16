@@ -949,6 +949,13 @@ fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> 
     let script_errors = game.script_errors().to_vec();
     game.set_puzzles(talecraft_core::hints::parse(&scenario.docs));
     let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
+    let own = game.own_commands();
+    if !own.is_empty() {
+        intro.push_str(&format!(
+            "\n\n(Commands only this scenario has: /{}. /actions says what you can do.)",
+            own.join(", /")
+        ));
+    }
     if !script_errors.is_empty() {
         intro.push_str(&format!(
             "\n\n(Some scripts could not load and are off: {})",
