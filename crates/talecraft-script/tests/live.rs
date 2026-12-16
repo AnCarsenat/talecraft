@@ -84,8 +84,8 @@ fn broken_mechanics_are_refused_and_change_nothing() {
     for (source, expected) in [
         ("this is not lua", "scripts/bad.lua"),
         (
-            r#"tc.command { name = "look", run = function() end }"#,
-            "built-in",
+            r#"tc.command { name = "undo", run = function() end }"#,
+            "belongs to the game",
         ),
         // Loads, but fails as soon as time passes, or when its panel is drawn.
         (

@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
-use talecraft_core::game::Panel;
+use talecraft_core::game::{Panel, is_engine_command};
 use talecraft_core::world::{
     CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics, ToolDef,
 };
@@ -200,10 +200,10 @@ impl Scripts {
         let builtin = Mechanics::builtin();
         let mut commands: Vec<ScriptCommand> = Vec::new();
         for command in reg.commands {
-            if builtin.spec(&command.spec.name).is_some() {
+            if is_engine_command(&command.spec.name) {
                 errors.push(format!(
-                    "{}: `{}` is a built-in command; change it with tc.mixin(\"command:{}\", {{ replace = ... }}) instead",
-                    command.file, command.spec.name, command.spec.name
+                    "{}: `/{}` belongs to the game itself; pick another name",
+                    command.file, command.spec.name
                 ));
             } else if commands.iter().any(|c| c.spec.name == command.spec.name) {
                 errors.push(format!(
@@ -232,12 +232,14 @@ impl Scripts {
         }
         let mut mixins = Vec::new();
         for mut mixin in reg.mixins {
-            let canonical = builtin.spec(&mixin.target).map(|s| s.name).or_else(|| {
-                commands
-                    .iter()
-                    .find(|c| c.spec.name == mixin.target || c.spec.aliases.contains(&mixin.target))
-                    .map(|c| c.spec.name.clone())
-            });
+            // Found like a typed command: own names, then built-in ones, then own aliases.
+            let own = |by: &dyn Fn(&CommandSpec) -> bool| {
+                let found = commands.iter().find(|c| by(&c.spec));
+                found.map(|c| c.spec.name.clone())
+            };
+            let canonical = own(&|spec| spec.name == mixin.target)
+                .or_else(|| builtin.knows(&mixin.target).map(|spec| spec.name))
+                .or_else(|| own(&|spec| spec.aliases.contains(&mixin.target)));
             match canonical {
                 Some(name) => {
                     mixin.target = name;
@@ -721,6 +723,10 @@ impl Mechanic for ScriptCommands {
             .iter()
             .map(|(f, p)| (f.clone(), p.clone()))
             .collect()
+    }
+
+    fn keeps_time(&self) -> bool {
+        !self.0.turns.is_empty()
     }
 
     fn on_turn(&self, ctx: &mut Ctx<'_>) -> Vec<String> {

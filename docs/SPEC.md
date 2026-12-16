@@ -455,8 +455,7 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
   `tc.tool{ name, description, params = { reason = "string" }, run = function(ctx, p) }`
   (a tool the narrator can call; `params` becomes its JSON Schema; the narrator's own
   tool names are reserved), and `tc.mixin("command:<name>", { before, replace, after })`. Aliases reach a mixin
-  through their command. A script command can't reuse a built-in name; the error says
-  to use `replace` instead.
+  through their command.
 - **Return values:**
   - `run` returns the reply text, or `ctx.fail(message)` to refuse. A refusal rolls
     back the changes the script made.
@@ -480,6 +479,8 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
   - `tc.context(function(ctx) return "The player is poisoned." end)` adds to what the
     narrator is told about the situation.
   - Panels and context work on a copy of the game: they can't change it.
+- **Any command name is yours**, except the game's own (`/undo`, `/save`, `/help`, `/actions`...):
+  `tc.command{ name = "take", ... }` replaces the built-in `/take` in this scenario.
 - **Not yet:** `tc.mechanic`, `tc.minigame`, `tc.alias`, other `tc.on` events, and
   mixins on `tool:`, `context:`, `panel:` and `agent:` targets.
 - Scripts load in path order. A load problem is reported by `talecraft check` (and
@@ -574,6 +575,21 @@ Rules:
   (`/ command`, `@ direct the narrator`...), so new players learn by typing.
 
 ### 8.1 Commands (`/`)
+
+**World commands belong to the scenario.** It has the built-in ones its world uses:
+
+| Commands | There when |
+|---|---|
+| `/look` `/exits` `/go` `/travel` (and `/n`, `/s`...) | the world has rooms |
+| `/inventory` `/take` `/drop` `/examine` | the world has items |
+| `/light` `/extinguish` | some item has `light: true` |
+| `/wait` | a script does something as time passes |
+
+A story with none of these has no world commands at all: you say what you do. They appear
+when the world grows while playing. A scenario decides for itself with `commands` in its
+data, for built-in commands and its own: `commands: { travel: false, light: true }`
+(`/world/commands/<name>` in the state). `/help`, `/actions`, completion and the narrator
+only know the commands there are.
 
 Commands share one namespace. Scenario scripts and mechanics add their own. `/help`
 lists everything available right now, grouped like this:

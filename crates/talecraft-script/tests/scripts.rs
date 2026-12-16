@@ -177,7 +177,7 @@ fn load_errors_name_the_file_and_the_rest_still_loads() {
         ("scripts/broken.lua", "tc.command { name = "),
         (
             "scripts/clash.lua",
-            r#"tc.command { name = "look", syntax = "look", help = "", run = function() return "x" end }"#,
+            r#"tc.command { name = "save", syntax = "save", help = "", run = function() return "x" end }"#,
         ),
         (
             "scripts/target.lua",
@@ -191,7 +191,7 @@ fn load_errors_name_the_file_and_the_rest_still_loads() {
     assert_eq!(errors.len(), 3, "{errors:?}");
     assert!(errors[0].starts_with("scripts/broken.lua:"), "{errors:?}");
     assert!(
-        errors[1].contains("scripts/clash.lua") && errors[1].contains("mixin"),
+        errors[1].contains("scripts/clash.lua") && errors[1].contains("belongs to the game"),
         "{errors:?}"
     );
     assert!(
