@@ -270,6 +270,9 @@ for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Shift+Enter` starts
 new line (`Alt+Enter` or `Ctrl+J` in terminals that can't tell), `Ctrl+Backspace`
 deletes a word, `Ctrl+←`/`→` jump by word. `Ctrl+Z` runs `/undo`, `F1` is
 `/help`, and `Ctrl+C` quits.
+for `/go`. `↑`/`↓` pick, `Tab` completes, `Enter` runs. `Ctrl+Z` runs `/undo`, `F1` is
+`/help`, and `Ctrl+C` quits. The wheel or touchpad scrolls the story, as do
+`PageUp`/`PageDown`; hold `Shift` to select text with the mouse.
 
 Every game runs from your own folder, `~/.local/share/talecraft/scenarios/`. The bundled
 examples are a catalog: the first time you play one, it is copied there, and from then

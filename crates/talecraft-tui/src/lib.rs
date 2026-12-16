@@ -15,7 +15,9 @@
 
 use std::io;
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -34,6 +36,8 @@ use menu::{LibraryScreen, MainMenu, MenuChoice, render_library, render_menu};
 const PANELS_MIN_WIDTH: u16 = 80;
 const PANEL_WIDTH: u16 = 30;
 const SCROLL_STEP: usize = 10;
+/// Lines per wheel notch. Touchpads send many notches, so it stays small.
+const WHEEL_STEP: isize = 2;
 
 /// What a transcript entry is, which decides its style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +132,21 @@ impl App {
             text: text.to_owned(),
         });
         self.scroll_back = 0;
+    }
+
+    /// Scrolls the transcript `lines` back (towards the start) or, if negative, forward,
+    /// on a screen of `area`. Stops at both ends.
+    pub fn scroll(&mut self, lines: isize, area: Rect) {
+        let transcript = regions(area, self).transcript;
+        let width = transcript.width.saturating_sub(2) as usize;
+        let most = transcript_lines(self, width)
+            .len()
+            .saturating_sub(transcript.height as usize);
+        self.scroll_back = self
+            .scroll_back
+            .min(most)
+            .saturating_add_signed(lines)
+            .min(most);
     }
 
     /// Shows an image above the transcript (the latest scene), with its alt text.
@@ -376,6 +395,30 @@ fn render_panels(frame: &mut Frame, area: Rect, panels: &[Panel]) {
     }
 }
 
+/// What the terminal reported.
+enum Happened {
+    Key(KeyEvent),
+    /// The wheel or touchpad moved: lines back (positive) or forward.
+    Scroll(isize),
+    /// The window changed size.
+    Redraw,
+}
+
+/// Asks the terminal for wheel and touchpad events, or stops asking. Only presses and
+/// the wheel (not every movement): selecting text then takes Shift, as in any
+/// full-screen program that scrolls.
+fn mouse_wheel(on: bool) {
+    use std::io::Write as _;
+    let mut out = io::stdout();
+    let codes = if on {
+        "\x1b[?1000h\x1b[?1006h"
+    } else {
+        "\x1b[?1006l\x1b[?1000l"
+    };
+    // Failing is fine: PageUp and PageDown scroll too.
+    let _ = out.write_all(codes.as_bytes()).and_then(|()| out.flush());
+}
+
 /// The terminal, taken over for the whole session (alternate screen, raw mode), and
 /// given back when dropped.
 pub struct Tui {
@@ -400,6 +443,7 @@ impl Tui {
             .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
         // After the query: its answer is easier to read in the plain key mode.
         detailed_keys(true);
+        mouse_wheel(true);
         Tui {
             terminal,
             picker,
@@ -443,24 +487,56 @@ impl Tui {
         Ok(())
     }
 
-    fn next_key(&mut self) -> io::Result<KeyEvent> {
+    /// Waits for something to react to. Wheel movement that is already waiting is
+    /// added up, so a fast touchpad swipe is drawn once and not a hundred times.
+    fn next_event(&mut self) -> io::Result<Happened> {
+        let mut scrolled = 0;
         loop {
-            if let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                return Ok(key);
+            if scrolled != 0 && !event::poll(std::time::Duration::ZERO)? {
+                return Ok(Happened::Scroll(scrolled));
+            }
+            match event::read()? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    return Ok(Happened::Key(key));
+                }
+                Event::Mouse(mouse) => match mouse.kind {
+                    MouseEventKind::ScrollUp => scrolled += WHEEL_STEP,
+                    MouseEventKind::ScrollDown => scrolled -= WHEEL_STEP,
+                    _ => {}
+                },
+                Event::Resize(..) => return Ok(Happened::Redraw),
+                _ => {}
             }
         }
+    }
+
+    /// The next key, for the menus: there the wheel moves the selection, one step at
+    /// a time. `None`: just draw again.
+    fn next_key(&mut self) -> io::Result<Option<KeyEvent>> {
+        Ok(match self.next_event()? {
+            Happened::Key(key) => Some(key),
+            Happened::Scroll(lines) => Some(
+                if lines > 0 {
+                    KeyCode::Up
+                } else {
+                    KeyCode::Down
+                }
+                .into(),
+            ),
+            Happened::Redraw => None,
+        })
     }
 
     /// Gives the terminal back while `f` runs (for plain prompts, like a hidden key),
     /// then takes it over again.
     pub fn suspend<T>(&mut self, f: impl FnOnce() -> T) -> T {
         detailed_keys(false);
+        mouse_wheel(false);
         ratatui::restore();
         let result = f();
         self.terminal = ratatui::init();
         detailed_keys(true);
+        mouse_wheel(true);
         result
     }
 
@@ -468,7 +544,9 @@ impl Tui {
     pub fn menu(&mut self, menu: &mut MainMenu) -> io::Result<MenuChoice> {
         loop {
             self.terminal.draw(|frame| render_menu(frame, menu))?;
-            let key = self.next_key()?;
+            let Some(key) = self.next_key()? else {
+                continue;
+            };
             if let Some(choice) = menu.handle_key(key) {
                 return Ok(choice);
             }
@@ -481,7 +559,9 @@ impl Tui {
     pub fn library(&mut self, library: &mut LibraryScreen) -> io::Result<Option<String>> {
         loop {
             self.terminal.draw(|frame| render_library(frame, library))?;
-            let key = self.next_key()?;
+            let Some(key) = self.next_key()? else {
+                continue;
+            };
             if let Some(choice) = library.handle_key(key) {
                 return Ok(choice);
             }
@@ -494,9 +574,17 @@ impl Tui {
         app.set_completions(suggestions);
         loop {
             self.draw_game(app)?;
-            let key = self.next_key()?;
+            let key = match self.next_event()? {
+                Happened::Key(key) => key,
+                Happened::Scroll(lines) => {
+                    app.scroll(lines, self.terminal.size()?.into());
+                    continue;
+                }
+                Happened::Redraw => continue,
+            };
             match app.handle_key(key) {
-                Action::None => {}
+                // PageUp past the start must not need as many PageDowns to come back.
+                Action::None => app.scroll(0, self.terminal.size()?.into()),
                 Action::Quit => return Ok(GameExit::Quit),
                 Action::Submit(line) => {
                     if !matches!(parse(&line), Input::Command { .. }) {
@@ -537,6 +625,7 @@ fn detailed_keys(on: bool) {
 impl Drop for Tui {
     fn drop(&mut self) {
         detailed_keys(false);
+        mouse_wheel(false);
         ratatui::restore();
     }
 }
