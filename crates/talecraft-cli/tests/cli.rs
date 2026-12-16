@@ -875,3 +875,57 @@ fn improvise_needs_a_narrator_and_reports_a_failed_build() {
         "{text}"
     );
 }
+
+#[test]
+fn images_are_opt_in_and_saved_in_the_config() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[text.demo]\nprovider = \"mock\"\nmodel = \"stand-in\"\n",
+    )
+    .unwrap();
+    let play = |input: &[u8]| {
+        let mut child = talecraft()
+            .args([
+                "play",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenarios/00-hello-cave"),
+                "--plain",
+                "--config",
+            ])
+            .arg(&config)
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    let out = play(b"/illustrate\n/images\n/images automatic1111\n/quit\n");
+    assert!(
+        out.contains("Images are off") && out.contains("/images pollinations"),
+        "{out}"
+    );
+    assert!(out.contains("Images on: automatic1111"), "{out}");
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("provider = \"automatic1111\"")
+    );
+
+    // The next game starts with images on; nothing listens locally, so drawing fails cleanly.
+    let out = play(b"/images\n/illustrate a red door\n/images off\n/quit\n");
+    assert!(out.contains("Images: automatic1111"), "{out}");
+    assert!(
+        out.contains("Could not draw it") && out.contains("--api"),
+        "{out}"
+    );
+    assert!(out.contains("Images are off."), "{out}");
+    assert!(
+        !std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("[image]")
+    );
+}

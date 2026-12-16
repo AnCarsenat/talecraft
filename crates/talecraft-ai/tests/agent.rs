@@ -1062,3 +1062,53 @@ async fn narration_may_start_with_any_character() {
         assert_eq!(turn.narration, text);
     }
 }
+
+#[tokio::test]
+async fn the_narrator_illustrates_scenes_when_images_are_on() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0xFF, 0xD8, 0xFF, 0xE0]))
+        .mount(&server)
+        .await;
+    let cache = tempfile::tempdir().unwrap();
+    let mut spec = talecraft_ai::images::ImageSpec::new("pollinations");
+    spec.base_url = Some(server.uri());
+    let images = talecraft_ai::images::Images::new(&spec, cache.path()).unwrap();
+
+    let (mut game, narrator, mock) = setup(vec![
+        ChatResponse::tool_call(
+            "c1",
+            "illustrate",
+            json!({ "prompt": "a long low hall, lamplight" }),
+        ),
+        ChatResponse::text("The hall stretches away."),
+        ChatResponse::text("Plain turn."),
+    ]);
+    let (mut game2, plain, plain_mock) = setup(vec![ChatResponse::text("x")]);
+    let mut narrator = narrator.with_images(images);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("look"))
+        .await
+        .unwrap();
+    assert_eq!(turn.images.len(), 1);
+    assert_eq!(turn.images[0].1, "a long low hall, lamplight");
+    assert!(turn.images[0].0.is_file());
+    assert!(
+        mock.requests()[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "illustrate")
+    );
+
+    let mut plain = plain;
+    plain.turn(&mut game2, "ana", &story("look")).await.unwrap();
+    assert!(
+        !plain_mock.requests()[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "illustrate"),
+        "no images, no tool"
+    );
+}

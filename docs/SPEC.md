@@ -933,6 +933,16 @@ endpoint) or API (Anthropic, OpenAI, OpenRouter, Google, any OpenAI-compatible s
 official API, so support is only an optional community adapter, off by default and
 respecting its terms of service.
 
+As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
+- `pollinations`: pollinations.ai, free and keyless. Scene descriptions are sent to
+  their server, and `/images` says so when turning it on.
+- `automatic1111`: a local AUTOMATIC1111/Forge with `--api`, free and private.
+- Images are cached in `<data>/images/`, keyed by provider, model, size and prompt. The
+  same prompt gets the same seed, so a scene keeps its picture.
+- With images on, the narrator gets an `illustrate(prompt)` tool for new places and
+  striking moments. `/illustrate [prompt]` draws the current scene or the prompt.
+- Every image carries its prompt as alt text (the text fallback).
+
 **Config:** `~/.config/talecraft/config.toml` holds named provider profiles
 (`[text.<name>]` with `provider`, `model`, and optional `base_url`, `api_key_env`,
 `temperature`, `max_tokens`, `timeout_secs`) and MCP servers. Presets: `ollama`,

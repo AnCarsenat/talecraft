@@ -236,6 +236,11 @@ talecraft check path/to/scenario            # validate a scenario: docs, scripts
 talecraft test scenarios                    # run the walkthrough tests of every example
 ```
 
+**Images:** in a game, `/images pollinations` turns on free scene images
+(pollinations.ai, no key; scene descriptions are sent there), or `/images automatic1111`
+for a local Forge/A1111. `/illustrate` draws the scene, and the narrator draws new places
+on its own. Images are off until you turn them on.
+
 In the game:
 Everything goes through one input line:
 

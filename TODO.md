@@ -191,7 +191,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] test: leak tests (keys, hidden docs, whispers never reach other clients)
 
 ## M11 — Media
-- [ ] feat: image provider interface + capability gating of `image.generate`
+- [x] feat: image providers: pollinations (free, online) and AUTOMATIC1111/Forge (free, local), cached; `/images`, `/illustrate`, narrator `illustrate` tool
+- [ ] feat: images shown in the TUI (kitty/sixel/iTerm2, half-block fallback)
 - [ ] feat: providers: ComfyUI, AUTOMATIC1111/Forge, OpenAI images, any image MCP server
 - [ ] feat: generated images saved as session assets, with prompts stored for reproducibility
 - [ ] feat: optional community Perchance adapter (off by default, ToS-respecting)

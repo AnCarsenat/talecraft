@@ -61,6 +61,8 @@ pub struct TurnResult {
     pub checks: Vec<String>,
     /// Numbered choices offered for the player's next move (`offer_choices`).
     pub choices: Vec<String>,
+    /// Images drawn this turn (`illustrate`): the file and its prompt (the alt text).
+    pub images: Vec<(std::path::PathBuf, String)>,
 }
 
 /// Sub-agent runs allowed per turn (SPEC §10.6).
@@ -94,6 +96,8 @@ pub struct Narrator {
     all_docs: Vec<Doc>,
     /// Connected MCP servers, whose tools the narrator may call.
     mcp: Option<talecraft_mcp::Hub>,
+    /// An image generator, when images are on.
+    images: Option<crate::images::Images>,
     history: Vec<Message>,
     max_calls: usize,
 }
@@ -109,9 +113,26 @@ impl Narrator {
             agents: docs.iter().filter_map(sub_agent).collect(),
             all_docs: docs.to_vec(),
             mcp: None,
+            images: None,
             history: Vec::new(),
             max_calls: DEFAULT_MAX_CALLS,
         }
+    }
+
+    /// Lets the narrator draw scenes (the `illustrate` tool).
+    pub fn with_images(mut self, images: crate::images::Images) -> Self {
+        self.images = Some(images);
+        self
+    }
+
+    /// Turns images on (`Some`) or off (`None`) mid-game.
+    pub fn set_images(&mut self, images: Option<crate::images::Images>) {
+        self.images = images;
+    }
+
+    /// The image generator, if images are on.
+    pub fn images(&self) -> Option<&crate::images::Images> {
+        self.images.as_ref()
     }
 
     /// Gives the narrator the tools of these MCP servers.
@@ -210,6 +231,9 @@ impl Narrator {
         if kind == TurnKind::Direction {
             tools.push(edit_state_spec());
         }
+        if self.images.is_some() && !read_only {
+            tools.push(illustrate_spec());
+        }
         if !read_only {
             tools.extend(scenario_tools(game));
             if let Some(spec) = self.agent_run_spec() {
@@ -220,6 +244,7 @@ impl Narrator {
         let mut agent_runs = 0;
         let mut checks = Vec::new();
         let mut choices: Vec<String> = Vec::new();
+        let mut images: Vec<(std::path::PathBuf, String)> = Vec::new();
         let mut voices = Vec::new();
 
         let mut changes: Vec<Change> = Vec::new();
@@ -302,6 +327,33 @@ impl Narrator {
                     } else {
                         Message::tool_result(call.id.clone(), result)
                     });
+                    continue;
+                }
+                if call.name == "illustrate"
+                    && !read_only
+                    && let Some(generator) = &self.images
+                {
+                    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+                    let prompt = args
+                        .get("prompt")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let message = match generator.generate(&prompt).await {
+                        Ok(file) => {
+                            tool_lines.push(format!("🖼 {prompt}"));
+                            images.push((file, prompt));
+                            Message::tool_result(
+                                call.id.clone(),
+                                "ok: the image is shown to the player beside your narration.",
+                            )
+                        }
+                        Err(e) => Message::tool_error(
+                            call.id.clone(),
+                            format!("error: {e}. Carry on without the image."),
+                        ),
+                    };
+                    messages.push(message);
                     continue;
                 }
                 if call.name == "offer_choices" && !read_only {
@@ -397,6 +449,7 @@ impl Narrator {
             voices,
             checks,
             choices,
+            images,
         })
     }
 
@@ -834,6 +887,22 @@ fn edit_state(
     changes.extend(made);
     lines.push(format!("✎ director: {}", done.join(", ")));
     format!("ok: {}", done.join(", "))
+}
+
+fn illustrate_spec() -> ToolSpec {
+    ToolSpec {
+        name: "illustrate".to_owned(),
+        description: "Draw an image of the scene, shown beside your narration. Use it when the \
+                      player arrives somewhere new or at a striking moment, not every turn. \
+                      Write the prompt for an image model: subject, setting, light, mood and \
+                      style in one or two sentences, with no names the model can't know."
+            .to_owned(),
+        parameters: json!({
+            "type": "object",
+            "properties": { "prompt": { "type": "string" } },
+            "required": ["prompt"],
+        }),
+    }
 }
 
 fn offer_choices_spec() -> ToolSpec {
