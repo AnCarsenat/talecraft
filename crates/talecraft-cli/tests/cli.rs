@@ -783,3 +783,52 @@ fn examples_play_from_your_copy_which_you_can_edit_and_reload_mid_game() {
     );
     assert!(out.contains("\"Attic\""), "{out}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn menu_adds_a_valid_start_menu_entry_and_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("share");
+    let run = |args: &[&str]| {
+        let out = talecraft()
+            .args(args)
+            .env("XDG_DATA_HOME", &data)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    let (ok, text) = run(&["menu"]);
+    assert!(ok, "{text}");
+    let entry = data.join("applications/talecraft-terminal.desktop");
+    let icon = data.join("icons/hicolor/scalable/apps/talecraft-terminal.svg");
+    let desktop = std::fs::read_to_string(&entry).unwrap();
+    assert!(
+        desktop.contains("Name=Talecraft (terminal)") && desktop.contains("Terminal=true"),
+        "{desktop}"
+    );
+    assert!(
+        desktop.contains("Icon=talecraft-terminal") && desktop.contains("Exec=\""),
+        "{desktop}"
+    );
+    assert!(icon.is_file() && std::fs::read_to_string(&icon).unwrap().contains("<svg"));
+    let check = std::process::Command::new("desktop-file-validate")
+        .arg(&entry)
+        .output()
+        .unwrap();
+    let complaints = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert!(
+        check.status.success() && complaints.trim().is_empty(),
+        "{complaints}"
+    );
+
+    let (ok, text) = run(&["menu", "--remove"]);
+    assert!(ok && text.contains("Removed"), "{text}");
+    assert!(!entry.exists() && !icon.exists());
+}

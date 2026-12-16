@@ -5,7 +5,7 @@
 #   curl -sSfL https://raw.githubusercontent.com/AnCarsenat/talecraft/main/install.sh | sh
 #
 # No prebuilt binary for your system? It builds from source with cargo instead.
-# Uninstall: rm ~/.local/bin/talecraft (your saves and config stay in ~/.local/share
+# Uninstall: talecraft menu --remove; rm ~/.local/bin/talecraft (your saves and config stay in ~/.local/share
 # and ~/.config/talecraft).
 set -eu
 
@@ -60,6 +60,10 @@ else
 fi
 
 say "Installed talecraft to $dir/talecraft"
+# A start menu entry on Linux desktops (`talecraft menu --remove` takes it away).
+if [ "$(uname -s)" = Linux ] && [ -z "${TALECRAFT_NO_MENU:-}" ]; then
+  "$dir/talecraft" menu >/dev/null 2>&1 && say "Added Talecraft to your start menu." || true
+fi
 case ":$PATH:" in
   *":$dir:"*) say "Run: talecraft" ;;
   *) say "$dir is not on your PATH. Add it, e.g.:"

@@ -9,6 +9,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] chore: `scripts/gauntlet.sh` + CI workflow running it on every PR
 - [x] chore: nightly builds (test + build on Linux, macOS, Windows; rolling `nightly` pre-release with SHA256SUMS)
 - [x] chore: one-line installer (`install.sh`: nightly binary, checksum-verified, into ~/.local/bin; cargo fallback)
+- [x] feat: `talecraft menu [--remove]`: start menu entry for the terminal version (Linux); the installer adds it
 - [ ] chore: Windows installer (`install.ps1`)
 - [ ] chore: lint workflow files (`actionlint`) in the gauntlet
 - [ ] chore: branch protection on `main`, PR template, issue templates
