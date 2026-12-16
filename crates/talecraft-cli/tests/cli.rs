@@ -296,14 +296,15 @@ fn play_with_a_narrator_profile_narrates_plain_text() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"I hum a tune\n/quit\n")
+        .write_all(b"I hum a tune\n/retry louder\n/alt\n/quit\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
 
     assert!(out.status.success(), "{stdout}");
     assert!(stdout.contains("(narrator: mock)"), "{stdout}");
-    assert!(stdout.contains("(mock narrator)"), "{stdout}");
+    assert!(stdout.matches("(mock narrator)").count() >= 3, "{stdout}");
+    assert!(stdout.contains("(Version 1 of 2."), "{stdout}");
 }
 
 #[test]
@@ -1308,4 +1309,82 @@ fn scenarios_from_before_get_their_rules_once() {
     let out = play_named(home.path(), "deliberate", "/take cup\n/quit\n");
     assert!(out.contains("There is no /take command here."), "{out}");
     assert!(!mine.join("deliberate/scripts").exists());
+}
+
+/// A server that plays narrator (first it draws, then it tells) and image generator.
+fn drawing_server() -> String {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("no port: {e}"));
+    let address = match listener.local_addr() {
+        Ok(address) => format!("http://{address}"),
+        Err(e) => panic!("{e}"),
+    };
+    std::thread::spawn(move || {
+        let call = r#"{"choices":[{"message":{"content":"","tool_calls":[{"id":"c","type":"function","function":{"name":"illustrate","arguments":"{\"prompt\":\"a red door\"}"}}]}}]}"#;
+        let told = r#"{"choices":[{"message":{"content":"A red door."}}]}"#;
+        let mut asked = 0;
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let (mut first, mut length) = (String::new(), 0);
+            let _ = reader.read_line(&mut first);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap_or(0);
+                }
+            }
+            let _ = reader.read_exact(&mut vec![0; length]);
+            let body: &[u8] = if first.starts_with("POST") {
+                asked += 1;
+                if asked == 1 {
+                    call.as_bytes()
+                } else {
+                    told.as_bytes()
+                }
+            } else {
+                &[0xFF, 0xD8, 0xFF, 0xE0]
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let mut stream = reader.into_inner();
+            let _ = stream.write_all(&[head.as_bytes(), body].concat());
+        }
+    });
+    address
+}
+
+#[test]
+fn pictures_the_narrator_draws_are_shown() {
+    let home = TempDir::new().unwrap();
+    let url = drawing_server();
+    let config = home.path().join("config.toml");
+    let text = format!(
+        "[text.t]\nprovider = \"openai_compat\"\nmodel = \"m\"\nbase_url = \"{url}\"\n\n[image]\nprovider = \"pollinations\"\nbase_url = \"{url}\"\n"
+    );
+    fs::write(&config, text).unwrap();
+    let mut child = talecraft()
+        .args(["play", "--plain", "lamp-and-key", "--config"])
+        .arg(&config)
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"I look around\n/quit\n").unwrap();
+    drop(stdin);
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("A red door."), "{out}");
+    assert!(
+        out.contains("🖼 a red door\n") && out.contains(".jpg"),
+        "{out}"
+    );
 }

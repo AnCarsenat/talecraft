@@ -68,6 +68,17 @@ pub struct TurnResult {
     pub events: Vec<String>,
 }
 
+/// Why a turn could not be told again.
+#[derive(Debug, thiserror::Error)]
+pub enum RetryError {
+    /// There is no story turn to tell again.
+    #[error("{0}")]
+    Nothing(String),
+    /// The model failed. The turn is as it was.
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
+}
+
 /// A turn the narrator remembers.
 struct Past {
     /// Its number (see [`Conversation`]).
@@ -220,6 +231,47 @@ impl Narrator {
         player: &str,
         input: &Input,
     ) -> Result<TurnResult, ProviderError> {
+        self.play(game, player, input, None).await
+    }
+
+    /// Plays the last turn again, as if its first version hadn't happened: the world goes
+    /// back first. `note` says what the player wants different (it may be empty). Both
+    /// versions stay in the log (`/alt` switches). If it fails, the old one is back.
+    pub async fn retry(&mut self, game: &mut Game, note: &str) -> Result<TurnResult, RetryError> {
+        let (id, input) = game.story_turn().map_err(RetryError::Nothing)?;
+        let (parent, player, told) = match game.log().get(id) {
+            Some(turn) => (turn.parent, turn.player.clone(), turn.output.clone()),
+            None => return Err(RetryError::Nothing("There is no such turn.".to_owned())),
+        };
+        game.switch_to(parent).map_err(RetryError::Nothing)?;
+        let wish = match note.trim() {
+            "" => "They want it told differently.".to_owned(),
+            note => format!("What they want different: {note}"),
+        };
+        let again = format!(
+            "\n\n[Told again]\nYou narrated this turn before, and the player asked for another \
+             version. {wish}\nThe world is back to how it was before the turn, so run the commands \
+             again. Don't mention that this is a retry. The earlier version:\n{told}"
+        );
+        match self.play(game, &player, &input, Some(&again)).await {
+            Ok(turn) => Ok(turn),
+            Err(e) => {
+                // Going back to where it just was can't fail.
+                let _ = game.switch_to(Some(id));
+                self.restore_history(game, &player);
+                Err(RetryError::Provider(e))
+            }
+        }
+    }
+
+    /// One turn. `again` goes with the message when it is played a second time.
+    async fn play(
+        &mut self,
+        game: &mut Game,
+        player: &str,
+        input: &Input,
+        again: Option<&str>,
+    ) -> Result<TurnResult, ProviderError> {
         self.forget_undone(game);
         let turn = self.next_turn();
         let last_narration = self
@@ -271,9 +323,10 @@ impl Narrator {
             ""
         };
         messages.push(Message::user(format!(
-            "{}{}{directed}",
+            "{}{}{}{directed}",
             lore_text(&lore),
-            turn_prompt(player, kind, &text, cheap, &situation)
+            turn_prompt(player, kind, &text, cheap, &situation),
+            again.unwrap_or_default()
         )));
         let mut tools = tools(read_only);
         if kind == TurnKind::Direction {

@@ -82,6 +82,8 @@ Commands of the game itself are always there:
 | | |
 |---|---|
 | `/undo`, `/rewind 3`, `/again` | Take back the last turn, the last three, or repeat the last command. |
+| `/retry`, `/retry darker, and shorter` | Have the last turn told again. The world goes back first. |
+| `/alt` | Switch between the versions of that turn. |
 | `/save before-the-hall`, `/load` | Save and load. |
 | `/choices on` | The narrator ends each turn with numbered choices. |
 | `/model` | Switch to another AI model; the story goes on. |

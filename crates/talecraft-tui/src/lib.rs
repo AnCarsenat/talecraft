@@ -241,6 +241,7 @@ impl App {
         match key.code {
             KeyCode::Char('c' | 'd') if ctrl => return Action::Quit,
             KeyCode::Char('z') if ctrl => return Action::Submit("/undo".to_owned()),
+            KeyCode::Char('r') if ctrl => return Action::Submit("/retry".to_owned()),
             KeyCode::F(1) => return Action::Submit("/help".to_owned()),
             _ => {}
         }
@@ -737,7 +738,11 @@ impl Tui {
                 Action::None => app.scroll(0, self.terminal.size()?.into()),
                 Action::Quit => return Ok(GameExit::Quit),
                 Action::Submit(line) => {
-                    if !matches!(parse(&line), Input::Command { .. }) {
+                    let asks_narrator = match parse(&line) {
+                        Input::Command { name, .. } => name == "retry",
+                        _ => true,
+                    };
+                    if asks_narrator {
                         app.set_busy(Some("the narrator is writing…"));
                         self.draw_game(app)?;
                     }

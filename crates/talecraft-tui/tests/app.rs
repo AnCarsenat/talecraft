@@ -99,6 +99,7 @@ fn history_with_up_and_down() {
 fn shortcuts_run_typed_commands() {
     let mut app = App::new("t", "s");
     assert_eq!(app.handle_key(ctrl('z')), Action::Submit("/undo".into()));
+    assert_eq!(app.handle_key(ctrl('r')), Action::Submit("/retry".into()));
     assert_eq!(
         app.handle_key(key(KeyCode::F(1))),
         Action::Submit("/help".into())

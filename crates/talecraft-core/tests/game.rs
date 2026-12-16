@@ -460,3 +460,66 @@ fn illustrate_and_images_go_to_the_frontend() {
     );
     assert_eq!(g.submit("ana", "/images"), Reply::Images(None));
 }
+
+#[test]
+fn retry_asks_for_the_last_story_turn_again() {
+    let mut g = game();
+    assert_eq!(
+        say(&mut g, "/retry"),
+        "There is no story turn to retry yet."
+    );
+    say(&mut g, "/take lamp");
+    assert!(
+        say(&mut g, "/retry").contains("a command, not a story turn"),
+        "commands come out the same every time"
+    );
+    g.record_turn("ana", "I hum", "You hum.", Vec::new());
+    assert_eq!(
+        g.submit("ana", "/retry  make it darker "),
+        Reply::Retry {
+            note: "make it darker".into()
+        }
+    );
+    g.record_turn("ana", "@ add rain", "It rains.", Vec::new());
+    assert!(matches!(g.submit("ana", "/retry"), Reply::Retry { note } if note.is_empty()));
+    assert!(g.tool_command("ana", "/retry").is_err(), "only for players");
+}
+
+#[test]
+fn alt_switches_between_the_versions_of_a_turn() {
+    let mut g = game();
+    say(&mut g, "/take lamp");
+    let tell = |g: &mut Game, text: &str, flag: i64| {
+        let set = g.tool_edit("set", "/world/flags/mood", Some(json!(flag)));
+        let change = set.unwrap_or_else(|e| panic!("{e}"));
+        g.record_turn("ana", "I hum", text, vec![change]);
+    };
+    tell(&mut g, "You hum.", 1);
+    assert!(say(&mut g, "/alt").contains("only one version"));
+    say(&mut g, "/undo");
+    tell(&mut g, "You hum badly.", 2);
+    say(&mut g, "/undo");
+    // Something else done instead is not a version of the same turn.
+    g.record_turn("ana", "I sing", "La.", Vec::new());
+    assert!(say(&mut g, "/alt").contains("only one version"));
+    say(&mut g, "/undo");
+    tell(&mut g, "You hum sweetly.", 3);
+
+    let mood = |g: &Game| g.state().get("/world/flags/mood").cloned();
+    let version = |reply: Reply| match reply {
+        Reply::Version { text, number, of } => (text, number, of),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(version(g.submit("ana", "/alt")), ("You hum.".into(), 1, 3));
+    assert_eq!(mood(&g), Some(json!(1)), "the world goes with the story");
+    assert_eq!(
+        version(g.submit("ana", "/alt 3")),
+        ("You hum sweetly.".into(), 3, 3)
+    );
+    assert_eq!(mood(&g), Some(json!(3)));
+    assert!(say(&mut g, "/alt 9").contains("3 versions"));
+    assert_eq!(
+        g.state().get("/players/ana/inventory"),
+        Some(&json!(["lamp"]))
+    );
+}

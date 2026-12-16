@@ -30,6 +30,21 @@ pub enum Reply {
     Save(Option<String>),
     /// `/load [name]`: the frontend loads it, or lists the saves without a name.
     Load(Option<String>),
+    /// `/retry [how]`: the narrator tells the last turn again (`Narrator::retry`).
+    Retry {
+        /// What to do differently, in the player's words. May be empty.
+        note: String,
+    },
+    /// `/alt`: the game is now at another version of the last turn. The narrator's memory
+    /// needs to follow (`Narrator::restore_history`).
+    Version {
+        /// What was told in this version.
+        text: String,
+        /// Which one it is, from 1.
+        number: usize,
+        /// How many there are.
+        of: usize,
+    },
     /// `/context`: the frontend shows what the narrator receives (SPEC §14).
     Context,
     /// `/illustrate [prompt]`: the frontend draws the scene (or the prompt) as an image.
@@ -117,7 +132,7 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 12] = [
 ];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 17] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 19] = [
     (
         "actions",
         "actions",
@@ -170,6 +185,16 @@ const GAME_COMPLETIONS: [(&str, &str, &str); 17] = [
         "Load a saved game; without a name, list them.",
     ),
     ("undo", "undo", "Take back the last turn."),
+    (
+        "retry",
+        "retry [how]",
+        "Have the last turn told again, e.g. /retry shorter.",
+    ),
+    (
+        "alt",
+        "alt [n]",
+        "Switch between the versions of the last turn.",
+    ),
     ("rewind", "rewind <n>", "Take back the last n turns."),
     ("again", "again", "Repeat the last command."),
     ("help", "help", "Show the commands."),
@@ -190,7 +215,7 @@ pub struct Panel {
 }
 
 /// Commands of the game itself, with their aliases: a scenario can't take their names.
-const ENGINE_COMMANDS: [&str; 24] = [
+const ENGINE_COMMANDS: [&str; 26] = [
     "quit",
     "menu",
     "context",
@@ -203,6 +228,8 @@ const ENGINE_COMMANDS: [&str; 24] = [
     "help",
     "undo",
     "rewind",
+    "retry",
+    "alt",
     "hint",
     "hints",
     "choices",
@@ -234,7 +261,7 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 17] = [
+const GAME_COMMANDS: [(&str, &str); 19] = [
     (
         "/actions",
         "What you can do here, and this scenario's own commands.",
@@ -268,6 +295,11 @@ const GAME_COMMANDS: [(&str, &str); 17] = [
         "Load a saved game; without a name, list them.",
     ),
     ("/undo", "Take back the last turn."),
+    (
+        "/retry [how]",
+        "Have the last turn told again, e.g. /retry shorter.",
+    ),
+    ("/alt [n]", "Switch between the versions of the last turn."),
     ("/rewind <n>", "Take back the last n turns."),
     ("/again (/g)", "Repeat the last command."),
     ("/help", "Show this list."),
@@ -432,6 +464,13 @@ impl Game {
                 Err(e) => format!("Could not undo: {e}"),
             }),
             "rewind" => Reply::Text(self.rewind(args)),
+            "retry" => match self.story_turn() {
+                Ok(_) => Reply::Retry {
+                    note: args.trim().to_owned(),
+                },
+                Err(why) => Reply::Text(why),
+            },
+            "alt" => self.alternative(args),
             "hint" | "hints" => self.hint(player, typed, args),
             "choices" | "directed" => self.choices(player, typed, args),
             "roll" => {
@@ -551,6 +590,65 @@ impl Game {
                 Reply::Text(text)
             }
             Err(e) => Reply::Text(format!("Could not record the hint: {e}")),
+        }
+    }
+
+    /// The last turn's id and what was typed, if the narrator told it.
+    pub fn story_turn(&self) -> Result<(usize, Input), String> {
+        let Some(turn) = self.log.head() else {
+            return Err("There is no story turn to retry yet.".to_owned());
+        };
+        match parse(&turn.input) {
+            input @ (Input::InStory { .. } | Input::Direct { .. } | Input::Narrate { .. }) => {
+                Ok((turn.id, input))
+            }
+            _ => Err(format!(
+                "The last turn ({}) was a command, not a story turn: it would come out the same. \
+                 /undo takes it back.",
+                turn.input
+            )),
+        }
+    }
+
+    /// `/alt [n]`: the next version of the last turn, or the n-th.
+    fn alternative(&mut self, args: &str) -> Reply {
+        let Some(head) = self.log.head() else {
+            return Reply::Text("Nothing has happened yet.".to_owned());
+        };
+        let siblings = self.log.children(head.parent).into_iter();
+        let versions: Vec<usize> = siblings
+            .filter(|turn| turn.input == head.input && turn.player == head.player)
+            .map(|turn| turn.id)
+            .collect();
+        let of = versions.len();
+        if of < 2 {
+            return Reply::Text(
+                "There is only one version of the last turn. /retry tells it again.".to_owned(),
+            );
+        }
+        let now = versions.iter().position(|id| *id == head.id).unwrap_or(0);
+        let next = match args.trim() {
+            "" => (now + 1) % of,
+            n => match n.parse::<usize>() {
+                Ok(n) if (1..=of).contains(&n) => n - 1,
+                _ => {
+                    return Reply::Text(format!(
+                        "There are {of} versions of the last turn: /alt 1 to /alt {of}."
+                    ));
+                }
+            },
+        };
+        if let Err(e) = self.log.switch_to(&mut self.state, Some(versions[next])) {
+            return Reply::Text(format!("Could not switch: {e}"));
+        }
+        Reply::Version {
+            text: self
+                .log
+                .head()
+                .map(|turn| turn.output.clone())
+                .unwrap_or_default(),
+            number: next + 1,
+            of,
         }
     }
 

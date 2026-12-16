@@ -2609,53 +2609,61 @@ impl Session<'_> {
             Reply::Quit => return None,
             Reply::Text(text) | Reply::Ask(text) => vec![(EntryKind::System, text)],
             Reply::Chat(text) => vec![(EntryKind::System, format!("(table chat) {text}"))],
-            Reply::NeedsAgent(input) => match self.narrator.as_deref_mut() {
-                None => vec![(
-                    EntryKind::System,
-                    "(No narrator configured: only /commands work. /help lists them.)".to_owned(),
-                )],
-                Some(narrator) => {
-                    match logged_turn(narrator, self.game, self.runtime, &mut self.dev, &input) {
-                        Ok(turn) => {
-                            let mut entries = Vec::new();
-                            if self.show_tools {
-                                entries.extend(
-                                    turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)),
-                                );
-                            }
-                            for (file, alt) in turn.images {
-                                entries.push((EntryKind::Image, alt));
-                                self.pictures.push_back(file);
-                            }
-                            for line in turn.checks {
-                                entries.push((EntryKind::System, line));
-                            }
-                            for (name, text) in turn.voices {
-                                let mut chars = name.chars();
-                                let name: String = chars
-                                    .next()
-                                    .map(|c| c.to_uppercase().chain(chars).collect())
-                                    .unwrap_or_default();
-                                entries.push((EntryKind::Narration, format!("{name}: {text}")));
-                            }
-                            entries.push((EntryKind::Narration, turn.narration));
-                            for event in turn.events {
-                                entries.push((EntryKind::System, event));
-                            }
-                            if !turn.choices.is_empty() {
-                                entries.push((EntryKind::System, choice_list(&turn.choices)));
-                            }
-                            if turn.kind != talecraft_ai::agent::TurnKind::Answer {
-                                self.choices = turn.choices;
-                                self.choices_set = true;
-                            }
-                            entries
-                        }
-                        Err(e) => vec![(EntryKind::System, format!("(narrator error: {e})"))],
-                    }
+            Reply::NeedsAgent(input) => self.narrate(&Play::Turn(input)),
+            Reply::Retry { note } => self.narrate(&Play::Again(note)),
+            Reply::Version { text, number, of } => {
+                if let Some(narrator) = self.narrator.as_deref_mut() {
+                    narrator.restore_history(self.game, PLAYER);
                 }
-            },
+                let label = format!("(Version {number} of {of}. /alt shows the next.)");
+                vec![(EntryKind::System, label), (EntryKind::Narration, text)]
+            }
         })
+    }
+
+    /// Has the narrator play a turn, and returns what to show.
+    fn narrate(&mut self, play: &Play) -> Vec<(EntryKind, String)> {
+        let Some(narrator) = self.narrator.as_deref_mut() else {
+            return vec![(
+                EntryKind::System,
+                "(No narrator configured: only /commands work. /help lists them.)".to_owned(),
+            )];
+        };
+        let turn = match logged_turn(narrator, self.game, self.runtime, &mut self.dev, play) {
+            Ok(turn) => turn,
+            Err(e) => return vec![(EntryKind::System, format!("(narrator error: {e})"))],
+        };
+        let mut entries = Vec::new();
+        if self.show_tools {
+            entries.extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
+        }
+        for (file, alt) in turn.images {
+            entries.push((EntryKind::Image, alt));
+            self.pictures.push_back(file);
+        }
+        for line in turn.checks {
+            entries.push((EntryKind::System, line));
+        }
+        for (name, text) in turn.voices {
+            let mut chars = name.chars();
+            let name: String = chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect())
+                .unwrap_or_default();
+            entries.push((EntryKind::Narration, format!("{name}: {text}")));
+        }
+        entries.push((EntryKind::Narration, turn.narration));
+        for event in turn.events {
+            entries.push((EntryKind::System, event));
+        }
+        if !turn.choices.is_empty() {
+            entries.push((EntryKind::System, choice_list(&turn.choices)));
+        }
+        if turn.kind != talecraft_ai::agent::TurnKind::Answer {
+            self.choices = turn.choices;
+            self.choices_set = true;
+        }
+        entries
     }
 }
 
@@ -2677,17 +2685,36 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// What the narrator is asked to play.
+enum Play {
+    /// A new turn.
+    Turn(talecraft_core::input::Input),
+    /// The last one again, with what should be different.
+    Again(String),
+}
+
 /// One narrator turn, recorded for `!usage` and `!logs` (time, tokens, tools, errors).
 fn logged_turn(
     narrator: &mut Narrator,
     game: &mut Game,
     runtime: &tokio::runtime::Runtime,
     dev: &mut DevLog,
-    input: &talecraft_core::input::Input,
-) -> Result<talecraft_ai::agent::TurnResult, talecraft_ai::provider::ProviderError> {
+    play: &Play,
+) -> Result<talecraft_ai::agent::TurnResult, String> {
     let started = std::time::Instant::now();
     let label = narrator.label();
-    let result = runtime.block_on(narrator.turn(game, PLAYER, input));
+    let result = runtime.block_on(async {
+        match play {
+            Play::Turn(input) => {
+                let turn = narrator.turn(game, PLAYER, input).await;
+                turn.map_err(|e| e.to_string())
+            }
+            Play::Again(note) => {
+                let turn = narrator.retry(game, note).await;
+                turn.map_err(|e| e.to_string())
+            }
+        }
+    });
     let seconds = started.elapsed().as_secs_f32();
     match &result {
         Ok(turn) => {
