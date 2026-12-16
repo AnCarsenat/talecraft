@@ -12,6 +12,7 @@
 //! expect output contains "Taken"
 //! ```
 //!
+//! `> !raise_alarm smoke` runs one of the scenario's narrator tools, as the narrator would.
 //! Lines meant for the AI go to a mock narrator that changes nothing, so walkthroughs
 //! are deterministic. They play as the player `player`.
 
@@ -139,6 +140,26 @@ fn parse_check(text: &str) -> Result<Check, String> {
     Err(format!("unknown check `{text}` (checks: {CHECKS_HELP})"))
 }
 
+/// Runs one of the scenario's narrator tools, as a turn of its own.
+fn run_tool(game: &mut Game, typed: &str, name: &str, args: &str) -> String {
+    let Some(tool) = game.tools().into_iter().find(|t| t.name == name) else {
+        return format!("there is no tool `{name}`");
+    };
+    let args = match crate::tool_args::parse(&tool, args) {
+        Ok(args) => args,
+        Err(e) => return e,
+    };
+    match game.tool_call(PLAYER, name, &args) {
+        Ok((text, changes)) => {
+            if !changes.is_empty() {
+                game.record_turn(PLAYER, typed, &text, changes);
+            }
+            text
+        }
+        Err(e) => e,
+    }
+}
+
 /// Plays a walkthrough from a starting state, with the built-in mechanics.
 pub fn run(walk: &Walkthrough, state: State) -> Report {
     run_game(walk, Game::new(state))
@@ -166,6 +187,10 @@ pub fn run_game(walk: &Walkthrough, game: Game) -> Report {
                     Reply::Text(t) | Reply::Ask(t) | Reply::Chat(t) => t,
                     Reply::NeedsAgent(_) => "(mock narrator: nothing happens)".to_owned(),
                     Reply::Quit => "(quit)".to_owned(),
+                    // `> !raise_alarm smoke`: what the narrator would do.
+                    Reply::Dev { name, args } if game.tools().iter().any(|t| t.name == name) => {
+                        run_tool(&mut game, text, &name, &args)
+                    }
                     Reply::Save(_)
                     | Reply::Load(_)
                     | Reply::Context

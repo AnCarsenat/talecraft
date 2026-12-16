@@ -1216,3 +1216,14 @@ fn a_game_tells_you_about_the_scenarios_own_commands() {
     let out = play_named(home.path(), "lamp-and-key", "/quit\n");
     assert!(!out.contains("only this scenario"), "{out}");
 }
+
+#[test]
+fn docs_prints_the_guides() {
+    let docs = |args: &[&str]| {
+        let out = talecraft().arg("docs").args(args).output().unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    };
+    assert!(docs(&[]).1.starts_with("# How Talecraft works"));
+    assert!(docs(&["scripting"]).1.contains("tc.mixin"));
+    assert!(!docs(&["nope"]).0);
+}

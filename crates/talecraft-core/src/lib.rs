@@ -15,5 +15,6 @@ pub mod log;
 pub mod save;
 pub mod scenario;
 pub mod state;
+pub mod tool_args;
 pub mod walk;
 pub mod world;
