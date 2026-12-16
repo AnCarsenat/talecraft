@@ -14,6 +14,7 @@
 
 use serde_json::{Value, json};
 
+use crate::game::Panel;
 use crate::state::{Change, State, StateError};
 
 /// What running a command did.
@@ -103,6 +104,23 @@ pub trait Mechanic {
         let _ = (ctx, name, args);
         CommandResult::Unknown
     }
+    /// Runs when a turn ends (time passes): hunger, poison, clocks. Returns lines to
+    /// show the player. Nothing by default.
+    fn on_turn(&self, ctx: &mut Ctx<'_>) -> Vec<String> {
+        let _ = ctx;
+        Vec::new()
+    }
+    /// Side panels for the player. Works on a copy of the state: writes are lost.
+    fn panels(&self, ctx: &mut Ctx<'_>) -> Vec<Panel> {
+        let _ = ctx;
+        Vec::new()
+    }
+    /// Lines about the current situation for the narrator. Works on a copy of the
+    /// state: writes are lost.
+    fn context(&self, ctx: &mut Ctx<'_>) -> Vec<String> {
+        let _ = ctx;
+        Vec::new()
+    }
 }
 
 /// Mixins on commands (SPEC §6.3): code that runs around every command.
@@ -130,6 +148,60 @@ impl Ctx<'_> {
         let change = self.state.set(path, value)?;
         self.changes.push(change);
         Ok(())
+    }
+
+    /// Removes a value and records the change. Nothing there is fine.
+    pub fn remove(&mut self, path: &str) -> Result<(), StateError> {
+        if self.state.get(path).is_some() {
+            let change = self.state.remove(path)?;
+            self.changes.push(change);
+        }
+        Ok(())
+    }
+
+    /// Moves an item, wherever it is, to the player (`player`), to a room (its id), or
+    /// out of the world (`None`).
+    pub fn move_item(&mut self, item: &str, to: Option<&str>) -> Result<(), String> {
+        let target = match to {
+            None => None,
+            Some("player") => Some(format!("/players/{}/inventory", self.player)),
+            Some(id) if room(self.state, id).is_some() => Some(format!("/world/rooms/{id}/items")),
+            Some(id) => return Err(format!("there is no room `{id}` to move `{item}` to")),
+        };
+        let mut lists = Vec::new();
+        for (root, list) in [("/world/rooms", "items"), ("/players", "inventory")] {
+            if let Some(owners) = self.state.get(root).and_then(Value::as_object) {
+                lists.extend(owners.keys().map(|id| format!("{root}/{id}/{list}")));
+            }
+        }
+        for path in lists {
+            let held = id_list(self.state.get(&path));
+            if held.iter().any(|i| i == item) {
+                let rest: Vec<String> = held.into_iter().filter(|i| i != item).collect();
+                self.set(&path, json!(rest)).map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(path) = target {
+            let mut held = id_list(self.state.get(&path));
+            held.push(item.to_owned());
+            self.set(&path, json!(held)).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// How many changes are recorded so far, for [`Ctx::roll_back`].
+    pub fn mark(&self) -> usize {
+        self.changes.len()
+    }
+
+    /// Undoes the changes recorded after `mark`.
+    pub fn roll_back(&mut self, mark: usize) {
+        while self.changes.len() > mark {
+            if let Some(change) = self.changes.pop() {
+                // Reverting a change this context just applied cannot fail.
+                let _ = self.state.revert(&change);
+            }
+        }
     }
 
     /// Finishes successfully with a message and the recorded changes.
@@ -208,6 +280,43 @@ impl Mechanics {
     /// Every tool the mechanics offer the narrator.
     pub fn tools(&self) -> Vec<ToolDef> {
         self.list.iter().flat_map(|m| m.tools()).collect()
+    }
+
+    /// Ends a turn: every mechanic's [`Mechanic::on_turn`], in order. Returns the lines
+    /// to show and the changes made.
+    pub fn end_turn(&self, state: &mut State, player: &str) -> (Vec<String>, Vec<Change>) {
+        let mut ctx = Ctx {
+            state,
+            player,
+            changes: Vec::new(),
+            subject: None,
+        };
+        let lines = self.list.iter().flat_map(|m| m.on_turn(&mut ctx)).collect();
+        (lines, ctx.changes)
+    }
+
+    /// The mechanics' side panels. Runs on a copy of the state, so it changes nothing.
+    pub fn panels(&self, state: &State, player: &str) -> Vec<Panel> {
+        let mut copy = state.clone();
+        let mut ctx = Ctx {
+            state: &mut copy,
+            player,
+            changes: Vec::new(),
+            subject: None,
+        };
+        self.list.iter().flat_map(|m| m.panels(&mut ctx)).collect()
+    }
+
+    /// What the mechanics tell the narrator about now. Runs on a copy of the state.
+    pub fn context(&self, state: &State, player: &str) -> Vec<String> {
+        let mut copy = state.clone();
+        let mut ctx = Ctx {
+            state: &mut copy,
+            player,
+            changes: Vec::new(),
+            subject: None,
+        };
+        self.list.iter().flat_map(|m| m.context(&mut ctx)).collect()
     }
 
     /// Runs a mechanic's tool for a player, recording its changes.
@@ -749,6 +858,7 @@ fn room_commands() -> Vec<CommandSpec> {
             "travel <place>",
             "Walk a known route to a place you have visited.",
         ),
+        CommandSpec::new("wait", &["z"], "wait", "Let time pass."),
     ]
 }
 
@@ -774,6 +884,7 @@ impl Mechanic for Rooms {
             }
             "go" => go(ctx, args),
             "travel" => travel(ctx, args),
+            "wait" => ctx.done("Time passes."),
             _ => CommandResult::Unknown,
         }
     }

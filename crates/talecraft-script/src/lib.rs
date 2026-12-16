@@ -18,15 +18,23 @@
 //! })
 //! ```
 //!
+//! ```lua
 //! tc.tool {                            -- a tool the narrator can call
 //!   name = "raise_alarm", description = "Raise the alarm when the player is caught.",
 //!   params = { reason = "string" },    -- string | number | integer | boolean
 //!   run = function(ctx, p) ctx.set("/world/flags/alarm", p.reason); return "Bells ring." end,
 //! }
 //!
+//! tc.on("turn", function(ctx) ... end)  -- every time a turn ends; return text to show it
+//! tc.panel { title = "Body", lines = function(ctx) return { "Health 7/10" } end }
+//! tc.context(function(ctx) return "The player is poisoned." end)  -- tells the narrator
+//! ```
+//!
 //! `ctx` gives `ctx.player`, `ctx.get(path)`, `ctx.set(path, value)` (JSON Pointer paths
-//! under `/world` and `/players`; every write is undoable), `ctx.location()`,
-//! `ctx.has(item)` and `ctx.fail(message)`.
+//! under `/world` and `/players`; every write is undoable; `nil` removes),
+//! `ctx.move_item(item, where)` (`"player"`, a room id, or nothing: gone),
+//! `ctx.location()`, `ctx.has(item)`, `ctx.roll("2d6")`, `ctx.check(skill, chance)` and
+//! `ctx.fail(message)`. Panels and context get a copy of the game: their writes are lost.
 //!
 //! **Sandbox:** no `io`, `os`, `debug`, `package`, `load`, `loadfile`, `dofile` or
 //! `string.dump`; `require` only knows `"talecraft"`. Each call may run about a million
@@ -38,6 +46,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
+use talecraft_core::game::Panel;
 use talecraft_core::world::{
     CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics, ToolDef,
 };
@@ -62,7 +71,18 @@ struct ScriptTool {
 }
 
 /// Tool names the narrator already has: scripts can't take them.
-const RESERVED_TOOLS: [&str; 4] = ["run_command", "get_state", "doc_search", "doc_read"];
+const RESERVED_TOOLS: [&str; 10] = [
+    "run_command",
+    "get_state",
+    "doc_search",
+    "doc_read",
+    "skill_check",
+    "edit_state",
+    "offer_choices",
+    "agent_run",
+    "illustrate",
+    "mechanic",
+];
 
 struct ScriptMixin {
     file: String,
@@ -72,12 +92,23 @@ struct ScriptMixin {
     after: Option<Function>,
 }
 
+/// A function that isn't a command: a turn hook, a panel or a context note.
+struct ScriptFn {
+    file: String,
+    /// The panel's title (empty for the others).
+    title: String,
+    run: Function,
+}
+
 /// What scripts registered while they loaded.
 #[derive(Default)]
 struct Registry {
     commands: Vec<ScriptCommand>,
     tools: Vec<ScriptTool>,
     mixins: Vec<ScriptMixin>,
+    turns: Vec<ScriptFn>,
+    panels: Vec<ScriptFn>,
+    contexts: Vec<ScriptFn>,
     errors: Vec<String>,
 }
 
@@ -86,8 +117,28 @@ struct Inner {
     commands: Vec<ScriptCommand>,
     tools: Vec<ScriptTool>,
     mixins: Vec<ScriptMixin>,
+    turns: Vec<ScriptFn>,
+    panels: Vec<ScriptFn>,
+    contexts: Vec<ScriptFn>,
     disabled: RefCell<HashSet<String>>,
     budget: Rc<Cell<u32>>,
+}
+
+impl Inner {
+    /// No scripts at all: what's left when the sandbox can't start.
+    fn empty(lua: Lua) -> Self {
+        Inner {
+            lua,
+            commands: Vec::new(),
+            tools: Vec::new(),
+            mixins: Vec::new(),
+            turns: Vec::new(),
+            panels: Vec::new(),
+            contexts: Vec::new(),
+            disabled: RefCell::new(HashSet::new()),
+            budget: Rc::new(Cell::new(0)),
+        }
+    }
 }
 
 /// A scenario's scripts, loaded into one sandboxed Lua state.
@@ -104,14 +155,7 @@ impl Scripts {
             Ok(lua) => lua,
             Err(e) => {
                 return Scripts {
-                    inner: Rc::new(Inner {
-                        lua: Lua::new(),
-                        commands: Vec::new(),
-                        tools: Vec::new(),
-                        mixins: Vec::new(),
-                        disabled: RefCell::new(HashSet::new()),
-                        budget: Rc::new(Cell::new(0)),
-                    }),
+                    inner: Rc::new(Inner::empty(Lua::new())),
                     errors: vec![format!("could not start the script sandbox: {e}")],
                 };
             }
@@ -127,14 +171,7 @@ impl Scripts {
         if let Err(e) = install_limits(&lua, &budget) {
             // Without the instruction limit, scripts must not run at all.
             return Scripts {
-                inner: Rc::new(Inner {
-                    lua,
-                    commands: Vec::new(),
-                    tools: Vec::new(),
-                    mixins: Vec::new(),
-                    disabled: RefCell::new(HashSet::new()),
-                    budget,
-                }),
+                inner: Rc::new(Inner::empty(lua)),
                 errors: vec![format!("could not limit script running time: {e}")],
             };
         }
@@ -142,17 +179,16 @@ impl Scripts {
         for (path, source) in files {
             current.replace(path.clone());
             budget.set(0);
-            let before = registry.borrow().commands.len() + registry.borrow().mixins.len();
             if let Err(e) = lua.load(source.as_str()).set_name(path.as_str()).exec() {
                 errors.push(format!("{path}: {}", short_error(&e)));
                 // Drop anything a half-run file registered.
                 let mut reg = registry.borrow_mut();
-                let total = reg.commands.len() + reg.mixins.len();
-                if total > before {
-                    reg.commands.retain(|c| c.file != path);
-                    reg.tools.retain(|t| t.file != path);
-                    reg.mixins.retain(|m| m.file != path);
-                }
+                reg.commands.retain(|c| c.file != path);
+                reg.tools.retain(|t| t.file != path);
+                reg.mixins.retain(|m| m.file != path);
+                reg.turns.retain(|f| f.file != path);
+                reg.panels.retain(|f| f.file != path);
+                reg.contexts.retain(|f| f.file != path);
             }
         }
 
@@ -219,6 +255,9 @@ impl Scripts {
                 commands,
                 tools,
                 mixins,
+                turns: reg.turns,
+                panels: reg.panels,
+                contexts: reg.contexts,
                 disabled: RefCell::new(HashSet::new()),
                 budget,
             }),
@@ -374,6 +413,52 @@ fn install_api(
         })?,
     )?;
 
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
+        "on",
+        lua.create_function(move |_, (event, run): (String, Function)| {
+            let file = file.borrow().clone();
+            if event == "turn" {
+                reg.borrow_mut().turns.push(ScriptFn {
+                    file,
+                    title: String::new(),
+                    run,
+                });
+            } else {
+                reg.borrow_mut().errors.push(format!(
+                    "{file}: tc.on(\"{event}\"): there is no such event (only \"turn\" so far)"
+                ));
+            }
+            Ok(())
+        })?,
+    )?;
+
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
+        "panel",
+        lua.create_function(move |_, def: Table| {
+            reg.borrow_mut().panels.push(ScriptFn {
+                file: file.borrow().clone(),
+                title: def.get("title")?,
+                run: def.get("lines")?,
+            });
+            Ok(())
+        })?,
+    )?;
+
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
+        "context",
+        lua.create_function(move |_, run: Function| {
+            reg.borrow_mut().contexts.push(ScriptFn {
+                file: file.borrow().clone(),
+                title: String::new(),
+                run,
+            });
+            Ok(())
+        })?,
+    )?;
+
     let globals = lua.globals();
     globals.set("tc", tc.clone())?;
     globals.set(
@@ -409,10 +494,14 @@ enum CallArgs<'a> {
     After(&'a str, &'a str),
     /// A tool: `(ctx, params)`, the JSON arguments as a table.
     Tool(&'a serde_json::Value),
+    /// A turn hook, panel or context note: `(ctx)`.
+    Bare,
 }
 
 /// What a script function returned.
 enum Outcome {
+    /// Several lines (a panel's).
+    Lines(Vec<String>),
     /// Nothing (nil, or `true` from a `before`).
     Nothing,
     /// A reply text.
@@ -448,10 +537,31 @@ impl Inner {
             api.set(
                 "set",
                 scope.create_function(|lua, (path, value): (String, Value)| {
-                    let json: serde_json::Value = lua.from_value(value)?;
+                    let mut ctx = cell.borrow_mut();
+                    let result = if value.is_nil() {
+                        ctx.remove(&path)
+                    } else {
+                        let mut json: serde_json::Value = lua.from_value(value)?;
+                        // Lua can't tell `{}` the list from `{}` the map: keep what was there.
+                        if json.as_object().is_some_and(serde_json::Map::is_empty)
+                            && ctx
+                                .state
+                                .get(&path)
+                                .is_some_and(serde_json::Value::is_array)
+                        {
+                            json = serde_json::json!([]);
+                        }
+                        ctx.set(&path, json)
+                    };
+                    result.map_err(|e| mlua::Error::RuntimeError(e.to_string()))
+                })?,
+            )?;
+            api.set(
+                "move_item",
+                scope.create_function(|_, (item, to): (String, Option<String>)| {
                     cell.borrow_mut()
-                        .set(&path, json)
-                        .map_err(|e| mlua::Error::RuntimeError(e.to_string()))
+                        .move_item(&item, to.as_deref())
+                        .map_err(mlua::Error::RuntimeError)
                 })?,
             )?;
             api.set(
@@ -493,12 +603,17 @@ impl Inner {
                 CallArgs::Command(args) => function.call((api, args))?,
                 CallArgs::After(args, text) => function.call((api, args, text))?,
                 CallArgs::Tool(params) => function.call((api, lua.to_value(params)?))?,
+                CallArgs::Bare => function.call(api)?,
             };
             Ok(match (first, second) {
                 (Value::String(s), _) => Outcome::Text(s.to_str()?.to_owned()),
                 (Value::Table(t), _) => match t.get::<Option<String>>("__talecraft_fail")? {
                     Some(message) => Outcome::Fail(message),
-                    None => Outcome::Nothing,
+                    None => {
+                        let lines: Vec<String> =
+                            t.sequence_values::<String>().collect::<mlua::Result<_>>()?;
+                        Outcome::Lines(lines)
+                    }
                 },
                 (Value::Boolean(false), Value::String(message)) => {
                     Outcome::Fail(message.to_str()?.to_owned())
@@ -507,6 +622,33 @@ impl Inner {
                 _ => Outcome::Nothing,
             })
         })
+    }
+
+    /// Calls a hook, panel or context function and returns its lines. One that errors
+    /// is rolled back and its file disabled; `Err` is the message to show.
+    fn lines(&self, ctx: &mut Ctx<'_>, f: &ScriptFn) -> Result<Vec<String>, String> {
+        if self.is_disabled(&f.file) {
+            return Ok(Vec::new());
+        }
+        let mark = ctx.mark();
+        match self.call(ctx, &f.run, CallArgs::Bare) {
+            Ok(Outcome::Nothing) => Ok(Vec::new()),
+            Ok(Outcome::Text(text)) => Ok(vec![text]),
+            Ok(Outcome::Lines(lines)) => Ok(lines),
+            Ok(Outcome::Fail(message)) => {
+                ctx.roll_back(mark);
+                Ok(vec![message])
+            }
+            Err(e) => {
+                ctx.roll_back(mark);
+                self.disabled.borrow_mut().insert(f.file.clone());
+                Err(format!(
+                    "(script error in {}: {}. The script is now disabled; the game goes on.)",
+                    f.file,
+                    short_error(&e)
+                ))
+            }
+        }
     }
 
     fn is_disabled(&self, file: &str) -> bool {
@@ -546,10 +688,44 @@ impl Mechanic for ScriptCommands {
         };
         match self.0.call(ctx, &tool.run, CallArgs::Tool(args)) {
             Ok(Outcome::Text(text)) => ctx.done(text),
+            Ok(Outcome::Lines(lines)) => ctx.done(lines.join("\n")),
             Ok(Outcome::Nothing) => ctx.done("Done."),
             Ok(Outcome::Fail(message)) => ctx.fail(message),
             Err(e) => self.0.failed(ctx, &tool.file, &e),
         }
+    }
+
+    fn on_turn(&self, ctx: &mut Ctx<'_>) -> Vec<String> {
+        let mut out = Vec::new();
+        for hook in &self.0.turns {
+            match self.0.lines(ctx, hook) {
+                Ok(lines) => out.extend(lines),
+                Err(message) => out.push(message),
+            }
+        }
+        out
+    }
+
+    fn panels(&self, ctx: &mut Ctx<'_>) -> Vec<Panel> {
+        self.0
+            .panels
+            .iter()
+            .filter(|p| !self.0.is_disabled(&p.file))
+            .map(|p| Panel {
+                title: p.title.clone(),
+                lines: self.0.lines(ctx, p).unwrap_or_else(|message| vec![message]),
+            })
+            .filter(|p| !p.lines.is_empty())
+            .collect()
+    }
+
+    fn context(&self, ctx: &mut Ctx<'_>) -> Vec<String> {
+        // A note that errors is disabled quietly: the narrator can't do anything about it.
+        self.0
+            .contexts
+            .iter()
+            .flat_map(|note| self.0.lines(ctx, note).unwrap_or_default())
+            .collect()
     }
 
     fn commands(&self) -> Vec<CommandSpec> {
@@ -568,6 +744,7 @@ impl Mechanic for ScriptCommands {
         }
         match self.0.call(ctx, &script.run, CallArgs::Command(args)) {
             Ok(Outcome::Text(text)) => ctx.done(text),
+            Ok(Outcome::Lines(lines)) => ctx.done(lines.join("\n")),
             Ok(Outcome::Nothing) => ctx.done("Done."),
             Ok(Outcome::Fail(message)) => ctx.fail(message),
             Err(e) => self.0.failed(ctx, &script.file, &e),
@@ -587,6 +764,7 @@ impl CommandHooks for ScriptHooks {
             for function in [&mixin.before, &mixin.replace].into_iter().flatten() {
                 match self.0.call(ctx, function, CallArgs::Command(args)) {
                     Ok(Outcome::Nothing) => {}
+                    Ok(Outcome::Lines(lines)) => return Some(ctx.done(lines.join("\n"))),
                     Ok(Outcome::Text(text)) => return Some(ctx.done(text)),
                     Ok(Outcome::Fail(message)) => return Some(ctx.fail(message)),
                     Err(e) => return Some(self.0.failed(ctx, &mixin.file, &e)),

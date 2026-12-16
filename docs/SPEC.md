@@ -450,7 +450,21 @@ tc.mixin("agent:narrator", { tools_add = { "alarm.raise" } })
 - **`ctx`:** `ctx.player`, `ctx.get(path)` / `ctx.set(path, value)` (JSON Pointer paths;
   Lua tables convert to and from JSON; every write is undoable), `ctx.location()`,
   `ctx.has(item_id)`, `ctx.fail(message)`.
-- **Not yet:** `tc.mechanic`, `tc.minigame`, `tc.on`, `tc.alias`, and
+  `ctx.set(path, nil)` removes a value, and `{}` stays a list where a list was.
+  `ctx.move_item(item, where)` moves an item from wherever it is to `"player"`, to a room
+  id, or out of the world (no `where`).
+- **Beyond commands**, so a script can be a whole mechanic (hunger, poison, a clock):
+  - `tc.on("turn", function(ctx) ... end)` runs when a turn ends. Text it returns is
+    shown to the player, and its changes undo with the turn. A turn is a story line
+    (plain text or `~`), a command that changed something, or `/wait` (`/z`). Looking
+    around, `@` and `?` take no time, and the narrator's commands inside a story turn
+    count as that one turn.
+  - `tc.panel{ title, lines = function(ctx) return { "Health 7/10" } end }` adds a side
+    panel. No lines, no panel.
+  - `tc.context(function(ctx) return "The player is poisoned." end)` adds to what the
+    narrator is told about the situation.
+  - Panels and context work on a copy of the game: they can't change it.
+- **Not yet:** `tc.mechanic`, `tc.minigame`, `tc.alias`, other `tc.on` events, and
   mixins on `tool:`, `context:`, `panel:` and `agent:` targets.
 - Scripts load in path order. A load problem is reported by `talecraft check` (and
   `talecraft test`), naming the file; the other scripts still load.

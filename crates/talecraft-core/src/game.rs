@@ -509,9 +509,21 @@ impl Game {
                 if subject.is_some() {
                     self.session(player).it = subject;
                 }
-                if !changes.is_empty() {
-                    self.log.record(player, typed, &text, changes);
+                // Time passes when something happened (or the player waits for it to):
+                // looking around is free.
+                let waits = self.mechanics.spec(name).is_some_and(|s| s.name == "wait");
+                if changes.is_empty() && !waits {
+                    return Reply::Text(text);
                 }
+                let (events, more) = self.end_turn(player);
+                let mut changes = changes;
+                changes.extend(more);
+                let mut text = text;
+                for event in events {
+                    text.push_str("\n\n");
+                    text.push_str(&event);
+                }
+                self.log.record(player, typed, &text, changes);
                 Reply::Text(text)
             }
             CommandResult::Refused { text } => Reply::Text(text),
@@ -559,6 +571,7 @@ impl Game {
         {
             parts.push(text);
         }
+        parts.extend(self.mechanics.context(&self.state, player));
         parts.join("\n")
     }
 
@@ -726,6 +739,7 @@ impl Game {
             title: "Inventory".to_owned(),
             lines: items,
         });
+        panels.extend(self.mechanics.panels(&self.state, player));
         panels
     }
 
@@ -1003,6 +1017,13 @@ impl Game {
             }
             Err(e) => Reply::Text(format!("Could not change it: {e}")),
         }
+    }
+
+    /// Lets time pass at the end of a story turn: the mechanics' turn hooks. Returns
+    /// what happened, to show the player, and the changes, which belong to the turn
+    /// (pass them to [`Game::record_turn`]). Commands do this on their own.
+    pub fn end_turn(&mut self, player: &str) -> (Vec<String>, Vec<crate::state::Change>) {
+        self.mechanics.end_turn(&mut self.state, player)
     }
 
     /// Logs a story turn (all its changes as one undo step).
