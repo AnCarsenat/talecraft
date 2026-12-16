@@ -201,6 +201,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 
 ## M11 — Media
 - [x] feat: image providers: pollinations (free, online) and AUTOMATIC1111/Forge (free, local), cached; `/images`, `/illustrate`, narrator `illustrate` tool
+- [x] feat: pictures in the story (`/images inline`), closing them (Esc, F3)
+- [ ] feat: pictures come back when a save is loaded
 - [x] feat: images shown in the TUI: a scene box above the transcript (kitty/sixel/iTerm2 detected, half-block fallback, alt text when there's no room)
 - [ ] feat: providers: ComfyUI, AUTOMATIC1111/Forge, OpenAI images, any image MCP server
 - [ ] feat: generated images saved as session assets, with prompts stored for reproducibility

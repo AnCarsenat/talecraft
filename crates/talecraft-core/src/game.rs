@@ -125,7 +125,7 @@ const GAME_COMPLETIONS: [(&str, &str, &str); 16] = [
     ),
     (
         "images",
-        "images [pollinations|automatic1111|off]",
+        "images [pollinations|automatic1111|inline|box|off]",
         "Turn scene images on or off.",
     ),
     (
@@ -203,7 +203,7 @@ const GAME_COMMANDS: [(&str, &str); 16] = [
     ),
     (
         "/images [provider|off]",
-        "Images: pollinations (free, online) or automatic1111 (free, local), or off.",
+        "Images: pollinations (free, online) or automatic1111 (free, local), off; inline or box.",
     ),
     (
         "/choices [on|off]",

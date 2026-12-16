@@ -27,6 +27,10 @@ pub struct ImageSpec {
     /// Width in pixels (default 768).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
+    /// Where the game screen shows images: `box` (above the story, the default) or
+    /// `inline` (in the story, where they came up).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show: Option<String>,
     /// Height in pixels (default 512).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
@@ -40,6 +44,7 @@ impl ImageSpec {
             base_url: None,
             model: None,
             width: None,
+            show: None,
             height: None,
         }
     }
@@ -49,6 +54,13 @@ impl ImageSpec {
 enum Kind {
     Pollinations,
     Automatic1111,
+}
+
+impl ImageSpec {
+    /// Whether images go into the story instead of a box above it.
+    pub fn inline(&self) -> bool {
+        self.show.as_deref() == Some("inline")
+    }
 }
 
 /// An image generator with a disk cache.

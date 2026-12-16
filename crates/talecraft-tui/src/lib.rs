@@ -50,6 +50,8 @@ pub enum EntryKind {
     System,
     /// A tool call shown with `--show-tools` (`⚙ ...`).
     Tool,
+    /// A picture; the text is its alt text. Add one with [`App::push_image`].
+    Image,
 }
 
 /// One transcript entry.
@@ -59,6 +61,8 @@ pub struct Entry {
     pub kind: EntryKind,
     /// Its text (may hold several lines).
     pub text: String,
+    /// For [`EntryKind::Image`]: the file, and its width and height in pixels.
+    pub picture: Option<(std::path::PathBuf, (u32, u32))>,
 }
 
 /// What a key press asks for.
@@ -102,6 +106,10 @@ struct Scene {
 pub struct App {
     title: String,
     scene: Option<Scene>,
+    /// Pictures go into the transcript, where they came up, instead of the scene box.
+    inline_pictures: bool,
+    /// The player closed the pictures (until the next one).
+    pictures_closed: bool,
     status: String,
     busy: Option<String>,
     transcript: Vec<Entry>,
@@ -117,6 +125,8 @@ impl App {
             title: title.to_owned(),
             status: status.to_owned(),
             scene: None,
+            inline_pictures: false,
+            pictures_closed: false,
             busy: None,
             transcript: Vec::new(),
             panels: Vec::new(),
@@ -130,6 +140,7 @@ impl App {
         self.transcript.push(Entry {
             kind,
             text: text.to_owned(),
+            picture: None,
         });
         self.scroll_back = 0;
     }
@@ -139,7 +150,8 @@ impl App {
     pub fn scroll(&mut self, lines: isize, area: Rect) {
         let transcript = regions(area, self).transcript;
         let width = transcript.width.saturating_sub(2) as usize;
-        let most = transcript_lines(self, width)
+        let most = transcript_lines(self, width, transcript.height)
+            .0
             .len()
             .saturating_sub(transcript.height as usize);
         self.scroll_back = self
@@ -147,6 +159,26 @@ impl App {
             .min(most)
             .saturating_add_signed(lines)
             .min(most);
+    }
+
+    /// Adds a picture to the transcript, and shows it: in the scene box, or right there
+    /// with [`App::set_inline_pictures`]. Pictures the player closed open again.
+    pub fn push_image(&mut self, path: std::path::PathBuf, alt: &str) {
+        // A file that isn't an image keeps its alt text; its size doesn't matter then.
+        let size = image::image_dimensions(&path).unwrap_or((3, 2));
+        self.transcript.push(Entry {
+            kind: EntryKind::Image,
+            text: alt.to_owned(),
+            picture: Some((path.clone(), size)),
+        });
+        self.scroll_back = 0;
+        self.pictures_closed = false;
+        self.set_scene(path, alt);
+    }
+
+    /// Whether pictures show in the transcript (`true`) or in the scene box.
+    pub fn set_inline_pictures(&mut self, inline: bool) {
+        self.inline_pictures = inline;
     }
 
     /// Shows an image above the transcript (the latest scene), with its alt text.
@@ -217,6 +249,8 @@ impl App {
             LineAction::None => Action::None,
             LineAction::Unhandled => {
                 match key.code {
+                    KeyCode::Esc if self.scene.is_some() => self.pictures_closed = true,
+                    KeyCode::F(3) => self.pictures_closed = !self.pictures_closed,
                     KeyCode::PageUp => self.scroll_back += SCROLL_STEP,
                     KeyCode::PageDown => {
                         self.scroll_back = self.scroll_back.saturating_sub(SCROLL_STEP);
@@ -259,16 +293,19 @@ fn regions(area: Rect, app: &App) -> Regions {
     } else {
         (body, None)
     };
-    let (scene, transcript) =
-        if app.scene.is_some() && left.width >= SCENE_MIN_BODY.0 && left.height >= SCENE_MIN_BODY.1
-        {
-            let rows = (left.height * 2 / 5).min(SCENE_MAX_ROWS);
-            let [scene, transcript] =
-                Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(left);
-            (Some(scene), transcript)
-        } else {
-            (None, left)
-        };
+    let (scene, transcript) = if app.scene.is_some()
+        && !app.inline_pictures
+        && !app.pictures_closed
+        && left.width >= SCENE_MIN_BODY.0
+        && left.height >= SCENE_MIN_BODY.1
+    {
+        let rows = (left.height * 2 / 5).min(SCENE_MAX_ROWS);
+        let [scene, transcript] =
+            Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(left);
+        (Some(scene), transcript)
+    } else {
+        (None, left)
+    };
     Regions {
         header,
         panels,
@@ -300,7 +337,8 @@ pub fn render(frame: &mut Frame, app: &App) {
         // unless) the picture is drawn over it.
         let block = Block::bordered()
             .border_style(dim())
-            .title(Span::styled(" scene ", dim()));
+            .title(Span::styled(" scene ", dim()))
+            .title_bottom(Line::styled(" Esc closes ", dim()).right_aligned());
         let inner = block.inner(outer);
         frame.render_widget(block, outer);
         frame.render_widget(
@@ -338,8 +376,75 @@ pub(crate) fn render_header(frame: &mut Frame, area: Rect, title: &str, right: &
 }
 
 /// The transcript as wrapped, styled lines.
-fn transcript_lines(app: &App, width: usize) -> Vec<Line<'static>> {
+/// The first transcript line on a screen of `height` lines, given how far back it is
+/// scrolled.
+fn first_line(app: &App, lines: usize, height: usize) -> usize {
+    let back = app.scroll_back.min(lines.saturating_sub(height));
+    lines.saturating_sub(height + back)
+}
+
+/// A picture in the transcript, where the screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlinePicture {
+    /// The file.
+    pub path: std::path::PathBuf,
+    /// Its size in cells.
+    pub size: ratatui::layout::Size,
+    /// The transcript's area: the picture is cut off at its edges.
+    pub area: Rect,
+    /// Its top, in rows from the area's: negative when scrolled partly out.
+    pub top: i16,
+}
+
+/// The pictures to draw into the transcript of a screen of `area`, as scrolled.
+pub fn inline_pictures(area: Rect, app: &App) -> Vec<InlinePicture> {
+    let transcript = regions(area, app).transcript;
+    let inner = Rect {
+        x: transcript.x + 1,
+        width: transcript.width.saturating_sub(2),
+        ..transcript
+    };
+    let (lines, pictures) = transcript_lines(app, inner.width as usize, inner.height);
+    let start = first_line(app, lines.len(), inner.height as usize) as i64;
+    pictures
+        .into_iter()
+        .filter_map(|(line, entry, size)| {
+            let top = line as i64 - start;
+            let seen = top < i64::from(inner.height) && top + i64::from(size.height) > 0;
+            let (path, _) = app.transcript[entry].picture.as_ref()?;
+            seen.then(|| InlinePicture {
+                path: path.clone(),
+                size,
+                area: inner,
+                top: top as i16,
+            })
+        })
+        .collect()
+}
+
+/// How many cells a picture takes in a transcript of this size: its whole width if it
+/// can, but never more than half the height. (A cell is about twice as tall as wide.)
+fn picture_size(pixels: (u32, u32), width: u16, height: u16) -> ratatui::layout::Size {
+    let (w, h) = (f64::from(pixels.0.max(1)), f64::from(pixels.1.max(1)));
+    let most = f64::from((height / 2).clamp(4, 20));
+    let rows = (f64::from(width) * h / w / 2.0).min(most).max(1.0);
+    let columns = (rows * 2.0 * w / h).min(f64::from(width)).max(1.0);
+    ratatui::layout::Size::new(columns.round() as u16, rows.ceil() as u16)
+}
+
+/// The whole transcript as lines, and the pictures in it: their first line, their entry
+/// and their size. Their lines are left blank.
+#[allow(clippy::type_complexity)]
+fn transcript_lines(
+    app: &App,
+    width: usize,
+    height: u16,
+) -> (
+    Vec<Line<'static>>,
+    Vec<(usize, usize, ratatui::layout::Size)>,
+) {
     let width = width.max(10);
+    let mut pictures = Vec::new();
     let mut lines = Vec::new();
     for (i, entry) in app.transcript.iter().enumerate() {
         if i > 0 {
@@ -350,7 +455,16 @@ fn transcript_lines(app: &App, width: usize) -> Vec<Line<'static>> {
             EntryKind::Narration => ("", Style::default()),
             EntryKind::System => ("", Style::default().fg(Color::Yellow)),
             EntryKind::Tool => ("", dim()),
+            EntryKind::Image => ("🖼 ", dim()),
         };
+        if let Some((_, pixels)) = &entry.picture
+            && app.inline_pictures
+            && !app.pictures_closed
+        {
+            let size = picture_size(*pixels, width as u16, height);
+            pictures.push((lines.len(), i, size));
+            lines.extend((0..size.height).map(|_| Line::raw("")));
+        }
         for paragraph in entry.text.lines() {
             let text = format!("{prefix}{paragraph}");
             for piece in textwrap::wrap(&text, width) {
@@ -358,7 +472,7 @@ fn transcript_lines(app: &App, width: usize) -> Vec<Line<'static>> {
             }
         }
     }
-    lines
+    (lines, pictures)
 }
 
 fn render_transcript(frame: &mut Frame, area: Rect, app: &App) {
@@ -367,11 +481,9 @@ fn render_transcript(frame: &mut Frame, area: Rect, app: &App) {
         width: area.width.saturating_sub(2),
         ..area
     };
-    let lines = transcript_lines(app, inner.width as usize);
+    let (lines, _) = transcript_lines(app, inner.width as usize, inner.height);
     let height = inner.height as usize;
-    let max_back = lines.len().saturating_sub(height);
-    let back = app.scroll_back.min(max_back);
-    let start = lines.len().saturating_sub(height + back);
+    let start = first_line(app, lines.len(), height);
     let visible: Vec<Line> = lines.into_iter().skip(start).take(height).collect();
     frame.render_widget(Paragraph::new(visible), inner);
 }
@@ -431,6 +543,18 @@ pub struct Tui {
         std::path::PathBuf,
         ratatui_image::protocol::StatefulProtocol,
     )>,
+    /// Pictures in the transcript, decoded for the terminal at a size. `None`: the file
+    /// can't be shown.
+    inline: std::collections::HashMap<
+        (std::path::PathBuf, ratatui::layout::Size),
+        Option<ratatui_image::sliced::SlicedProtocol>,
+    >,
+}
+
+/// Reads a picture. `None` leaves its alt text to speak for it.
+fn read_picture(path: &std::path::Path) -> Option<image::DynamicImage> {
+    let reader = image::ImageReader::open(path).ok()?;
+    reader.with_guessed_format().ok()?.decode().ok()
 }
 
 impl Tui {
@@ -448,6 +572,7 @@ impl Tui {
             terminal,
             picker,
             shown: None,
+            inline: std::collections::HashMap::new(),
         }
     }
 
@@ -461,19 +586,44 @@ impl Tui {
             return;
         }
         // A file that can't be read or decoded leaves the box with its alt text.
-        self.shown = image::ImageReader::open(path)
-            .ok()
-            .and_then(|reader| reader.with_guessed_format().ok())
-            .and_then(|reader| reader.decode().ok())
+        self.shown = read_picture(path)
             .map(|picture| (path.to_path_buf(), self.picker.new_resize_protocol(picture)));
     }
 
     /// Draws the game screen and, over its scene box, the picture.
     fn draw_game(&mut self, app: &App) -> io::Result<()> {
         self.load_scene(app);
+        let pictures = inline_pictures(self.terminal.size()?.into(), app);
+        // Keep only what is on screen: a long game has many pictures.
+        self.inline
+            .retain(|(path, size), _| pictures.iter().any(|p| p.path == *path && p.size == *size));
+        for picture in &pictures {
+            self.inline
+                .entry((picture.path.clone(), picture.size))
+                .or_insert_with(|| {
+                    let decoded = read_picture(&picture.path)?;
+                    ratatui_image::sliced::SlicedProtocol::new(
+                        &self.picker,
+                        decoded,
+                        Some(picture.size),
+                    )
+                    .ok()
+                });
+        }
+        let inline = &self.inline;
         let shown = &mut self.shown;
         self.terminal.draw(|frame| {
             render(frame, app);
+            for picture in &pictures {
+                let key = (picture.path.clone(), picture.size);
+                if let Some(Some(decoded)) = inline.get(&key) {
+                    let at = ratatui_image::sliced::SignedPosition::from((0, picture.top));
+                    frame.render_widget(
+                        ratatui_image::sliced::SlicedImage::new(decoded, at),
+                        picture.area,
+                    );
+                }
+            }
             if let (Some(area), Some((_, picture))) =
                 (scene_area(frame.area(), app), shown.as_mut())
             {

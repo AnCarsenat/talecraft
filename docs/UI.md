@@ -202,6 +202,11 @@ Selecting an item with the arrows and Enter runs the same command.
   It only appears when the transcript area is at least 40×16.
 - At startup the TUI asks the terminal which graphics it supports: kitty, sixel or
   iTerm2. Otherwise it draws coloured half-blocks, which any colour terminal can show.
+- **Closing:** `Esc` on an empty line closes the picture, `F3` closes it or brings it back,
+  and the next picture opens by itself. Its alt text stays in the story.
+- **In the story instead:** `/images inline` puts each picture into the transcript where it
+  came up, scrolling with the text (cut off at the edges), as wide as fits and at most half
+  the height. `/images box` goes back. The choice is kept in the config (`[image] show`).
 - The box always holds the image's prompt as alt text. That is what shows when the file
   can't be decoded, and the text fallback. Line mode prints the alt text and the file path.
 

@@ -244,7 +244,8 @@ talecraft test scenarios                    # run the walkthrough tests of every
 **Images:** in a game, `/images pollinations` turns on free scene images
 (pollinations.ai, no key; scene descriptions are sent there), or `/images automatic1111`
 for a local Forge/A1111. `/illustrate` draws the scene, and the narrator draws new places
-on its own. Images are off until you turn them on.
+on its own. Images are off until you turn them on. They show in a box above the story, or
+in the story itself with `/images inline`. `Esc` closes one, `F3` brings it back.
 
 In the game:
 Everything goes through one input line:
