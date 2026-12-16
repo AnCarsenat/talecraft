@@ -14,6 +14,7 @@ fn spec(provider: &str, server: &MockServer) -> ImageSpec {
         base_url: Some(server.uri()),
         model: None,
         width: Some(512),
+        show: None,
         height: Some(384),
     }
 }
@@ -102,6 +103,7 @@ async fn failures_are_readable_and_unknown_providers_refused() {
         base_url: None,
         model: None,
         width: None,
+        show: None,
         height: None,
     };
     assert!(

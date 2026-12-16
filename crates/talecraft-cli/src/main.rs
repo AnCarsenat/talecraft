@@ -799,6 +799,14 @@ fn images_from(
     Some(talecraft_ai::images::Images::new(&spec, &cache))
 }
 
+/// Whether the config puts images into the story.
+fn inline_images(options: &PlayOptions) -> bool {
+    let path = options.config.clone().or_else(Config::default_path);
+    path.and_then(|path| Config::load(&path).ok())
+        .and_then(|config| config.image)
+        .is_some_and(|spec| spec.inline())
+}
+
 /// Turns on the narrator's images when the config has `[image]`. Returns a note when
 /// the settings are wrong.
 fn attach_images(prepared: &mut Prepared, options: &PlayOptions) -> Option<String> {
@@ -1018,6 +1026,7 @@ fn play_in_tui(
         app.push(EntryKind::System, &note);
     }
     app.set_panels(prepared.game.panels(PLAYER));
+    app.set_inline_pictures(inline_images(options));
     let mut session = Session {
         game: &mut prepared.game,
         narrator: prepared.narrator.as_mut(),
@@ -1033,7 +1042,8 @@ fn play_in_tui(
         choices: std::mem::take(&mut prepared.choices),
         choices_set: false,
         dev: DevLog::default(),
-        scene: None,
+        pictures: std::collections::VecDeque::new(),
+        inline_images: inline_images(options),
     };
     tui.game(&mut app, &mut session)
 }
@@ -1254,7 +1264,8 @@ fn play_prepared(
         choices: std::mem::take(&mut prepared.choices),
         choices_set: false,
         dev: DevLog::default(),
-        scene: None,
+        pictures: std::collections::VecDeque::new(),
+        inline_images: inline_images(options),
     };
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
@@ -1275,7 +1286,10 @@ fn play_prepared(
             break;
         };
         for (kind, text) in entries {
-            println!("{}\n", plain_entry(kind, &text));
+            match session.pictures.pop_front_if(|_| kind == EntryKind::Image) {
+                Some(file) => println!("{}\n", image_line(&file, &text)),
+                None => println!("{}\n", plain_entry(kind, &text)),
+            }
         }
     }
     ExitCode::SUCCESS
@@ -1769,12 +1783,16 @@ impl talecraft_tui::Driver for Session<'_> {
             app.clear();
         }
         for (kind, text) in entries {
-            app.push(kind, &text);
+            match (
+                kind,
+                self.pictures.pop_front_if(|_| kind == EntryKind::Image),
+            ) {
+                (EntryKind::Image, Some(file)) => app.push_image(file, &text),
+                _ => app.push(kind, &text),
+            }
         }
         app.set_panels(self.game.panels(PLAYER));
-        if let Some((file, alt)) = self.scene.take() {
-            app.set_scene(file, &alt);
-        }
+        app.set_inline_pictures(self.inline_images);
         if let Some(narrator) = self.narrator.as_deref() {
             app.set_status(&narrator.label());
         }
@@ -1827,8 +1845,10 @@ struct Session<'a> {
     choices_set: bool,
     /// Developer info for `!usage` and `!logs`.
     dev: DevLog,
-    /// The newest image, for the TUI's scene box.
-    scene: Option<(PathBuf, String)>,
+    /// The files of the [`EntryKind::Image`] entries not shown yet, in order.
+    pictures: std::collections::VecDeque<PathBuf>,
+    /// Images go into the story (`/images inline`) instead of the box above it.
+    inline_images: bool,
 }
 
 /// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
@@ -1853,9 +1873,9 @@ impl DevLog {
 
 impl Session<'_> {
     /// `/illustrate [prompt]`: draws the scene (from the room's description) or the prompt.
-    fn illustrate(&mut self, prompt: Option<String>) -> String {
+    fn illustrate(&mut self, prompt: Option<String>) -> (EntryKind, String) {
         let Some(images) = self.narrator.as_deref().and_then(Narrator::images) else {
-            return IMAGES_OFF.to_owned();
+            return (EntryKind::System, IMAGES_OFF.to_owned());
         };
         let prompt = prompt.unwrap_or_else(|| {
             let scene: String = self.game.situation(PLAYER).chars().take(600).collect();
@@ -1863,11 +1883,10 @@ impl Session<'_> {
         });
         match self.runtime.block_on(images.generate(&prompt)) {
             Ok(file) => {
-                let line = image_line(&file, &prompt);
-                self.scene = Some((file, prompt));
-                line
+                self.pictures.push_back(file);
+                (EntryKind::Image, prompt)
             }
-            Err(e) => format!("Could not draw it: {e}"),
+            Err(e) => (EntryKind::System, format!("Could not draw it: {e}")),
         }
     }
 
@@ -1879,12 +1898,32 @@ impl Session<'_> {
         };
         let Some(choice) = choice else {
             return match self.narrator.as_deref().and_then(Narrator::images) {
-                Some(images) => {
-                    format!("Images: {} (`/images off` turns them off).", images.label())
-                }
+                Some(images) => format!(
+                    "Images: {}, {}. `/images off` turns them off; `/images inline` and \
+                     `/images box` say where they go. Esc closes a picture, F3 brings it back.",
+                    images.label(),
+                    if self.inline_images {
+                        "in the story"
+                    } else {
+                        "in a box above it"
+                    }
+                ),
                 None => IMAGES_OFF.to_owned(),
             };
         };
+        let saved = Config::load(&path).ok().and_then(|config| config.image);
+        if choice == "inline" || choice == "box" {
+            let Some(mut spec) = saved else {
+                return IMAGES_OFF.to_owned();
+            };
+            self.inline_images = choice == "inline";
+            spec.show = Some(choice);
+            return match Config::write_image(&path, Some(&spec)) {
+                Ok(()) if self.inline_images => "Images now appear in the story.".to_owned(),
+                Ok(()) => "Images now appear in a box above the story.".to_owned(),
+                Err(e) => format!("Could not save it: {e}"),
+            };
+        }
         if choice == "off" {
             if let Some(narrator) = self.narrator.as_deref_mut() {
                 narrator.set_images(None);
@@ -1894,7 +1933,8 @@ impl Session<'_> {
                 Err(e) => format!("Could not save it: {e}"),
             };
         }
-        let spec = talecraft_ai::images::ImageSpec::new(&choice);
+        let mut spec = talecraft_ai::images::ImageSpec::new(&choice);
+        spec.show = saved.and_then(|spec| spec.show);
         let Some(cache) = data_dir().map(|d| d.join("images")) else {
             return "No data folder (HOME is not set).".to_owned();
         };
@@ -2408,7 +2448,7 @@ impl Session<'_> {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => self.load(name),
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
-            Reply::Illustrate(prompt) => vec![(EntryKind::System, self.illustrate(prompt))],
+            Reply::Illustrate(prompt) => vec![self.illustrate(prompt)],
             Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
             Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
             Reply::Context => vec![(
@@ -2437,8 +2477,8 @@ impl Session<'_> {
                                 );
                             }
                             for (file, alt) in turn.images {
-                                entries.push((EntryKind::System, image_line(&file, &alt)));
-                                self.scene = Some((file, alt));
+                                entries.push((EntryKind::Image, alt));
+                                self.pictures.push_back(file);
                             }
                             for line in turn.checks {
                                 entries.push((EntryKind::System, line));

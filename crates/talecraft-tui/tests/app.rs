@@ -289,3 +289,80 @@ fn the_wheel_scrolls_and_stops_at_both_ends() {
         "no slack to unwind at the top"
     );
 }
+
+/// A picture file of 60×40 pixels.
+fn picture(dir: &std::path::Path) -> std::path::PathBuf {
+    let file = dir.join("cave.png");
+    image::RgbImage::from_pixel(60, 40, image::Rgb([200, 60, 20]))
+        .save(&file)
+        .unwrap_or_else(|e| panic!("{e}"));
+    file
+}
+
+#[test]
+fn esc_closes_the_scene_f3_brings_it_back_and_a_new_one_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+    let mut app = sample();
+    app.push_image(picture(dir.path()), "a cave");
+    let shows = |app: &App| talecraft_tui::scene_area(area, app).is_some();
+    assert!(shows(&app));
+
+    typed(&mut app, "hm");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(shows(&app), "the first Esc clears the line");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!shows(&app), "the next one closes the picture");
+    assert!(
+        draw(&app, 100, 30).contains("🖼 a cave"),
+        "its alt text stays in the story"
+    );
+    app.handle_key(key(KeyCode::F(3)));
+    assert!(shows(&app));
+    app.handle_key(key(KeyCode::F(3)));
+    app.push_image(picture(dir.path()), "another");
+    assert!(shows(&app));
+}
+
+#[test]
+fn pictures_can_live_in_the_story_and_scroll_with_it() {
+    use talecraft_tui::{inline_pictures, scene_area};
+    let dir = tempfile::tempdir().unwrap();
+    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+    let mut app = App::new("t", "s");
+    app.set_inline_pictures(true);
+    app.push(EntryKind::Narration, "Before.");
+    app.push_image(picture(dir.path()), "a cave at dawn");
+    app.push(EntryKind::Narration, "After.");
+
+    assert!(scene_area(area, &app).is_none(), "no box then");
+    let shown = inline_pictures(area, &app);
+    assert_eq!(shown.len(), 1);
+    // Half the transcript's height at most, at the picture's own proportions.
+    assert_eq!((shown[0].size.width, shown[0].size.height), (27, 9));
+    assert_eq!(shown[0].top, 2, "under `Before.`");
+    let screen = draw(&app, 80, 24);
+    let row = |text: &str| screen.lines().position(|l| l.contains(text)).unwrap();
+    assert_eq!(
+        row("a cave at dawn") - row("Before."),
+        2 + 9,
+        "room for it, then its text"
+    );
+
+    for i in 0..10 {
+        app.push(EntryKind::System, &format!("line {i}"));
+    }
+    let top = inline_pictures(area, &app).first().map(|p| p.top);
+    assert!(
+        top.is_none_or(|top| top < 0),
+        "scrolled out at the top: {top:?}"
+    );
+    app.scroll(1000, area);
+    assert_eq!(inline_pictures(area, &app)[0].top, 2);
+
+    app.handle_key(key(KeyCode::F(3)));
+    assert!(
+        inline_pictures(area, &app).is_empty(),
+        "closed: only the text"
+    );
+}

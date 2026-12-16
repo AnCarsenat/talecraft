@@ -15,6 +15,7 @@ talecraft-core.workspace = true
 textwrap.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 insta.workspace = true
 
 [lints]

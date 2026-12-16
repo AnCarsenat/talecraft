@@ -1117,3 +1117,42 @@ fn narrator_tools_run_from_the_input_line() {
     assert!(out.contains("⚙ get_state → false"), "undone: {out}");
     assert!(out.contains("There is no tool `nope`"), "{out}");
 }
+
+#[test]
+fn where_images_go_is_remembered() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    fs::write(
+        &config,
+        "[text.demo]\nprovider = \"mock\"\nmodel = \"stand-in\"\n",
+    )
+    .unwrap();
+    let play = |input: &str| {
+        let mut child = talecraft()
+            .args(["play", "hello-cave", "--plain", "--config"])
+            .arg(&config)
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert!(
+        play("/images inline\n/quit\n").contains("Images are off"),
+        "nothing to place yet"
+    );
+    let out = play("/images automatic1111\n/images inline\n/quit\n");
+    assert!(out.contains("Images now appear in the story."), "{out}");
+    let out = play("/images\n/images pollinations\n/images\n/images box\n/quit\n");
+    assert_eq!(
+        out.matches("in the story. `/images off`").count(),
+        2,
+        "kept for the next game, and across providers: {out}"
+    );
+    assert!(out.contains("in a box above the story"), "{out}");
+}
