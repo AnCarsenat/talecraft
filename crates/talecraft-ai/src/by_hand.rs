@@ -52,9 +52,10 @@ pub async fn run(
     };
     if !changes.is_empty() {
         let line = format!("!{name} {typed}");
-        game.record_turn(player, line.trim_end(), &result, changes);
+        let logged = game.record_turn(player, line.trim_end(), &result, changes);
         if let Some(narrator) = &mut narrator {
-            narrator.remember(player, line.trim_end(), &result);
+            let turn = narrator.next_turn();
+            narrator.remember(turn, logged, player, line.trim_end(), &result);
         }
     }
     Ok(result)
