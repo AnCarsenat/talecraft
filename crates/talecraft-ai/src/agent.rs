@@ -19,7 +19,8 @@ use talecraft_core::game::Game;
 use talecraft_core::input::{Input, SayDo, classify};
 use talecraft_core::state::Change;
 
-use crate::chat::{ChatRequest, Conversation, Message, ToolCall, ToolSpec, Usage};
+use crate::chat::{ChatRequest, ChatResponse, Conversation, Message, ToolCall, ToolSpec, Usage};
+use crate::live::Live;
 use crate::provider::{Provider, ProviderError};
 
 /// Model calls with tools per turn before the narration is forced (SPEC §10.6).
@@ -138,6 +139,7 @@ pub struct Narrator {
     /// Numbers the turns (see [`Conversation`]).
     turns: u64,
     max_calls: usize,
+    live: Live,
 }
 
 impl Narrator {
@@ -155,6 +157,23 @@ impl Narrator {
             history: Vec::new(),
             turns: 0,
             max_calls: DEFAULT_MAX_CALLS,
+            live: Live::default(),
+        }
+    }
+
+    /// A handle to follow turns with while they are written, and to stop them. From now
+    /// on replies are streamed, where the provider can.
+    pub fn live(&self) -> Live {
+        self.live.follow();
+        self.live.clone()
+    }
+
+    /// One request to the model, unless the player stops it. Its text goes to `live`.
+    async fn ask(&self, request: &ChatRequest, live: &Live) -> Result<ChatResponse, ProviderError> {
+        tokio::select! {
+            biased;
+            () = self.live.stopped() => Err(ProviderError::Stopped),
+            reply = self.provider.chat_live(request, live) => reply,
         }
     }
 
@@ -272,6 +291,7 @@ impl Narrator {
         input: &Input,
         again: Option<&str>,
     ) -> Result<TurnResult, ProviderError> {
+        self.live.begin();
         self.forget_undone(game);
         let turn = self.next_turn();
         let last_narration = self
@@ -383,7 +403,7 @@ impl Narrator {
                 conversation: Some(conversation.clone()),
                 ..Default::default()
             };
-            let response = match self.provider.chat(&request).await {
+            let response = match self.ask(&request, &self.live).await {
                 Ok(response) => response,
                 Err(e) => {
                     undo(game, &changes);
@@ -690,7 +710,7 @@ impl Narrator {
                 },
                 ..Default::default()
             };
-            let response = match self.provider.chat(&request).await {
+            let response = match self.ask(&request, &Live::default()).await {
                 Ok(response) => response,
                 Err(e) => return format!("error: the sub-agent `{name}` could not answer: {e}"),
             };

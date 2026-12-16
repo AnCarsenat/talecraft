@@ -111,7 +111,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: input editing: Ctrl+Backspace (a word), Shift+Enter (a new line), Ctrl+arrows
 - [ ] feat: paste several lines at once into the input (bracketed paste)
 - [x] feat: touchpad and wheel scrolling; resizing redraws at once
-- [ ] feat: streaming narration
+- [x] feat: streaming narration: text appears as it is written, `Esc` stops a turn
+- [ ] feat: streaming in line mode (`--plain`) and the Godot client
 - [ ] feat: canvas: text + grid layers
 - [ ] feat: image layer via `ratatui-image` (kitty/sixel, then half-blocks, then alt text)
 - [ ] feat: one input line on every screen with live prefix hint + tint; command palette (`Ctrl+K`); choices by number; shortcuts run typed commands; keybinding config

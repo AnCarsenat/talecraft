@@ -475,6 +475,7 @@ There are **no single-letter shortcuts**, so typing is never hijacked.
 | `Alt+←` / `Alt+→` | `/alt` previous / next |
 | `Ctrl+Enter` | `/continue` |
 | `Ctrl+Z` | `/undo` |
+| `Esc` while the narrator writes | Stop: the turn is taken back. Other keys wait until it's done |
 | `F1` | `/help` |
 | `F2` | `/context` (context mode) |
 | `F4` | `/branches` |

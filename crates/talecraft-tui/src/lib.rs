@@ -13,7 +13,9 @@
 //!   what Enter will do                 model · F1 help   ← the footer line
 //! ```
 
+use std::collections::VecDeque;
 use std::io;
+use std::time::Duration;
 
 use ratatui::crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
@@ -88,8 +90,8 @@ pub enum GameExit {
 /// What the game screen needs from the game: handle a line, and suggest completions.
 pub trait Driver {
     /// Handles one submitted line, adding its results to `app`. Returns `false` when the
-    /// player leaves the game.
-    fn submit(&mut self, app: &mut App, line: String) -> bool;
+    /// player leaves the game. While that takes time, it calls [`Screen::tick`] often.
+    fn submit(&mut self, app: &mut App, line: String, screen: &mut dyn Screen) -> bool;
     /// Suggestions for the text typed so far.
     fn complete(&mut self, input: &str) -> Vec<Completion>;
 }
@@ -99,6 +101,14 @@ pub trait Driver {
 struct Scene {
     path: std::path::PathBuf,
     alt: String,
+}
+
+/// The terminal, while the driver is busy.
+pub trait Screen {
+    /// Draws `app` and looks at the keyboard. Returns whether the player wants the
+    /// narrator to stop (`Esc`, or `Ctrl+C`, which then also quits). Other keys wait
+    /// until the driver is done.
+    fn tick(&mut self, app: &mut App) -> bool;
 }
 
 /// The game screen's state.
@@ -113,6 +123,8 @@ pub struct App {
     status: String,
     busy: Option<String>,
     transcript: Vec<Entry>,
+    /// Narration that is being written: shown after the transcript.
+    live: String,
     panels: Vec<Panel>,
     line: InputLine,
     scroll_back: usize,
@@ -129,6 +141,7 @@ impl App {
             pictures_closed: false,
             busy: None,
             transcript: Vec::new(),
+            live: String::new(),
             panels: Vec::new(),
             line: InputLine::new(true),
             scroll_back: 0,
@@ -192,6 +205,11 @@ impl App {
     /// The scene's image file, if there is one.
     pub fn scene_path(&self) -> Option<&std::path::Path> {
         self.scene.as_ref().map(|s| s.path.as_path())
+    }
+
+    /// Shows narration that is still being written (empty: none).
+    pub fn set_live(&mut self, text: &str) {
+        text.clone_into(&mut self.live);
     }
 
     /// Changes the footer status, e.g. after switching the narrator's model.
@@ -447,7 +465,12 @@ fn transcript_lines(
     let width = width.max(10);
     let mut pictures = Vec::new();
     let mut lines = Vec::new();
-    for (i, entry) in app.transcript.iter().enumerate() {
+    let live = (!app.live.is_empty()).then(|| Entry {
+        kind: EntryKind::Narration,
+        text: app.live.clone(),
+        picture: None,
+    });
+    for (i, entry) in app.transcript.iter().chain(&live).enumerate() {
         if i > 0 {
             lines.push(Line::raw(""));
         }
@@ -550,12 +573,51 @@ pub struct Tui {
         (std::path::PathBuf, ratatui::layout::Size),
         Option<ratatui_image::sliced::SlicedProtocol>,
     >,
+    /// Keys pressed while the driver was busy.
+    waiting: VecDeque<KeyEvent>,
 }
 
 /// Reads a picture. `None` leaves its alt text to speak for it.
 fn read_picture(path: &std::path::Path) -> Option<image::DynamicImage> {
     let reader = image::ImageReader::open(path).ok()?;
     reader.with_guessed_format().ok()?.decode().ok()
+}
+
+impl Screen for Tui {
+    fn tick(&mut self, app: &mut App) -> bool {
+        // A frame that can't be drawn now is drawn at the next tick.
+        let _ = self.draw_game(app);
+        let mut stop = false;
+        let mut scrolled = 0;
+        // Only what is already there: `next_event` would wait for more.
+        while event::poll(Duration::ZERO).unwrap_or(false) {
+            match event::read() {
+                Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
+                    stop |= stops(key);
+                    if key.code != KeyCode::Esc {
+                        self.waiting.push_back(key);
+                    }
+                }
+                Ok(Event::Mouse(mouse)) => match mouse.kind {
+                    MouseEventKind::ScrollUp => scrolled += WHEEL_STEP,
+                    MouseEventKind::ScrollDown => scrolled -= WHEEL_STEP,
+                    _ => {}
+                },
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        if let (true, Ok(size)) = (scrolled != 0, self.terminal.size()) {
+            app.scroll(scrolled, size.into());
+        }
+        stop
+    }
+}
+
+/// Whether a key pressed while the narrator writes stops it.
+fn stops(key: KeyEvent) -> bool {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    key.code == KeyCode::Esc || (ctrl && key.code == KeyCode::Char('c'))
 }
 
 impl Tui {
@@ -574,6 +636,7 @@ impl Tui {
             picker,
             shown: None,
             inline: std::collections::HashMap::new(),
+            waiting: VecDeque::new(),
         }
     }
 
@@ -641,6 +704,9 @@ impl Tui {
     /// Waits for something to react to. Wheel movement that is already waiting is
     /// added up, so a fast touchpad swipe is drawn once and not a hundred times.
     fn next_event(&mut self) -> io::Result<Happened> {
+        if let Some(key) = self.waiting.pop_front() {
+            return Ok(Happened::Key(key));
+        }
         let mut scrolled = 0;
         loop {
             if scrolled != 0 && !event::poll(std::time::Duration::ZERO)? {
@@ -743,10 +809,10 @@ impl Tui {
                         _ => true,
                     };
                     if asks_narrator {
-                        app.set_busy(Some("the narrator is writing…"));
+                        app.set_busy(Some("the narrator is writing… (Esc stops)"));
                         self.draw_game(app)?;
                     }
-                    let keep_going = driver.submit(app, line);
+                    let keep_going = driver.submit(app, line, self);
                     app.set_busy(None);
                     if !keep_going {
                         return Ok(GameExit::Left);

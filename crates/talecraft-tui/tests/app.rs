@@ -367,3 +367,12 @@ fn pictures_can_live_in_the_story_and_scroll_with_it() {
         "closed: only the text"
     );
 }
+
+#[test]
+fn narration_shows_while_it_is_written() {
+    let mut app = sample();
+    app.set_live("Far below, a bell");
+    assert!(draw(&app, 100, 24).contains("Far below, a bell"));
+    app.set_live("");
+    assert!(!draw(&app, 100, 24).contains("Far below"));
+}

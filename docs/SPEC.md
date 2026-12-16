@@ -668,6 +668,17 @@ if something interrupts.
 4. `choice.offer` shows numbered choices. Typing the number picks one; free input is
    always still allowed.
 
+### 8.4 While the narrator writes
+
+- **Streaming:** the narration is shown as it is written, with all providers (server-sent events;
+  Claude Code's partial messages). A server that can't stream is asked for the whole reply.
+  Say/do tags and tool calls are never shown. Text the model writes before a tool call
+  stays, above what follows.
+- **Stopping:** `Esc` stops the turn. What it had changed is taken back and nothing is logged. A
+  stopped `/retry` leaves the turn as it was.
+- A reply that breaks off halfway is an error, never half a turn.
+- Not yet: line mode (`--plain`) and the Godot client show each reply when it's complete.
+
 ## 9. Story control
 
 **Built so far:** `/retry` and `/alt` (without its shortcuts), `/undo`, `/rewind`. `/retry` sends the

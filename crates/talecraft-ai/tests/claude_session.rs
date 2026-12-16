@@ -353,3 +353,24 @@ async fn a_changed_scenario_or_a_loaded_game_starts_over() {
     assert_eq!(fake.starts(), 3);
     assert!(fake.sent()[2].contains("I climb"));
 }
+
+#[tokio::test]
+async fn the_reply_can_be_followed_while_it_is_written() {
+    let fake = Fake::new(&["[do] You hum."]);
+    let part = |text: &str| {
+        let delta = json!({ "type": "text_delta", "text": text });
+        json!({ "type": "stream_event", "event":
+            { "type": "content_block_delta", "index": 0, "delta": delta } })
+    };
+    let reply = fake.dir.path().join("reply1");
+    let result = std::fs::read_to_string(&reply).unwrap();
+    let parts = format!("{}\n{}\n{result}", part("[do] You "), part("hum."));
+    std::fs::write(&reply, parts).unwrap();
+
+    let (mut game, mut narrator) = setup(&fake, &[]);
+    let live = narrator.live();
+    let turn = narrator.turn(&mut game, "ana", &story("I hum")).await;
+    assert_eq!(turn.unwrap().narration, "You hum.");
+    assert_eq!(live.text(), "You hum.");
+    assert!(fake.lines("starts")[0].contains("--include-partial-messages"));
+}
