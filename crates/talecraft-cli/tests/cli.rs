@@ -750,14 +750,13 @@ fn examples_play_from_your_copy_which_you_can_edit_and_reload_mid_game() {
     let copy = data.join("talecraft/scenarios/00-hello-cave");
     stdin.write_all(b"!edit\n!edit rooms/attic.md\n").unwrap();
     stdin.flush().unwrap();
-    // Wait for the game to copy the example (at startup), then write a new room while
-    // it runs, and reload. Either order with the game's `!edit` is fine: it only
-    // creates the file when it doesn't exist yet.
+    // `!edit` creates the file, which proves the game has loaded the scenario: only
+    // then write the new room, so that `!reload` is what brings it in.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !copy.join("story.md").is_file() {
+    while std::fs::read_to_string(copy.join("rooms/attic.md")).map_or(true, |s| s.is_empty()) {
         assert!(
             std::time::Instant::now() < deadline,
-            "the example was never copied"
+            "`!edit` never created the file"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
