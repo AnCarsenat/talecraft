@@ -189,6 +189,39 @@ pub struct Panel {
     pub lines: Vec<String>,
 }
 
+/// Commands of the game itself, with their aliases: a scenario can't take their names.
+const ENGINE_COMMANDS: [&str; 24] = [
+    "quit",
+    "menu",
+    "context",
+    "actions",
+    "commands",
+    "model",
+    "narrator",
+    "save",
+    "load",
+    "help",
+    "undo",
+    "rewind",
+    "hint",
+    "hints",
+    "choices",
+    "directed",
+    "roll",
+    "oops",
+    "again",
+    "g",
+    "illustrate",
+    "draw",
+    "picture",
+    "images",
+];
+
+/// Whether `/name` belongs to the game (`/undo`, `/save`...) and not to its world.
+pub fn is_engine_command(name: &str) -> bool {
+    ENGINE_COMMANDS.contains(&name)
+}
+
 /// Per-player memory between lines.
 #[derive(Debug, Clone, Default)]
 struct PlayerSession {
@@ -321,7 +354,7 @@ impl Game {
             return Ok(String::new()); // a story-only scenario: the narrator opens it
         }
         Ok(
-            match self.mechanics.run(&mut self.state, player, "look", "") {
+            match self.mechanics.run_any(&mut self.state, player, "look", "") {
                 CommandResult::Done { text, .. } | CommandResult::Refused { text } => text,
                 _ => String::new(),
             },
@@ -545,7 +578,7 @@ impl Game {
                 }
                 // Time passes when something happened (or the player waits for it to):
                 // looking around is free.
-                let waits = self.mechanics.spec(name).is_some_and(|s| s.name == "wait");
+                let waits = self.mechanics.knows(name).is_some_and(|s| s.name == "wait");
                 if changes.is_empty() && !waits {
                     return Reply::Text(text);
                 }
@@ -574,29 +607,34 @@ impl Game {
     /// The world commands (from the mechanics), one per line, for help and for the
     /// main agent's instructions.
     pub fn world_help(&self) -> String {
-        let own = command_lines(&self.mechanics.own_commands());
-        let mut lines = command_lines(&self.mechanics.built_in_commands());
+        let own = command_lines(&self.mechanics.own_commands(&self.state));
+        let built_in = self.mechanics.built_in_commands(&self.state);
+        let mut lines = command_lines(&built_in);
         lines.extend(own);
-        lines.push(MOVING.to_owned());
+        if self.mechanics.spec(&self.state, "go").is_some() {
+            lines.push(MOVING.to_owned());
+        }
         lines.join("\n")
     }
 
     /// The names of the scenario's own commands (from its scripts and from mechanics
     /// added while playing).
     pub fn own_commands(&self) -> Vec<String> {
-        let own = self.mechanics.own_commands();
+        let own = self.mechanics.own_commands(&self.state);
         own.into_iter().map(|spec| spec.name).collect()
     }
 
     /// `/actions`: the scenario's own commands, and what can be done here and now.
     fn actions(&self, player: &str) -> String {
-        let own = command_lines(&self.mechanics.own_commands());
+        let own = command_lines(&self.mechanics.own_commands(&self.state));
         let mut parts = vec![if own.is_empty() {
             "This scenario has no commands of its own.".to_owned()
         } else {
             format!("{OWN_COMMANDS}\n{}", own.join("\n"))
         }];
-        let here = crate::world::possible_here(&self.state, player);
+        let built_in = self.mechanics.built_in_commands(&self.state);
+        let names: Vec<String> = built_in.into_iter().map(|spec| spec.name).collect();
+        let here = crate::world::possible_here(&self.state, player, &names);
         if !here.is_empty() {
             parts.push(format!("Here and now:\n  {}", here.join("\n  ")));
         }
@@ -613,12 +651,13 @@ impl Game {
             .get(&format!("/players/{player}/location"))
             .is_some()
             && let CommandResult::Done { text, .. } =
-                self.mechanics.run(&mut self.state, player, "look", "")
+                self.mechanics.run_any(&mut self.state, player, "look", "")
         {
             parts.push(text);
         }
         if let CommandResult::Done { text, .. } =
-            self.mechanics.run(&mut self.state, player, "inventory", "")
+            self.mechanics
+                .run_any(&mut self.state, player, "inventory", "")
         {
             parts.push(text);
         }
@@ -671,9 +710,10 @@ impl Game {
         // (name, aliases, usage, help) for every mechanic command and engine command.
         let mut entries: Vec<(String, Vec<String>, String, String)> = self
             .mechanics
-            .commands()
+            .built_in_commands(&self.state)
             .into_iter()
-            .map(|(_, spec)| (spec.name, spec.aliases, spec.syntax, spec.help))
+            .chain(self.mechanics.own_commands(&self.state))
+            .map(|spec| (spec.name, spec.aliases, spec.syntax, spec.help))
             .collect();
         entries.extend(GAME_COMPLETIONS.iter().map(|(name, usage, help)| {
             (
@@ -732,7 +772,7 @@ impl Game {
                 })
                 .collect()
         } else {
-            let Some(spec) = self.mechanics.spec(command) else {
+            let Some(spec) = self.mechanics.spec(&self.state, command) else {
                 return Vec::new();
             };
             crate::world::argument_candidates(&self.state, player, &spec.name)
@@ -1089,14 +1129,19 @@ impl Game {
 
     fn help(&self) -> String {
         let mut lines = Vec::new();
-        let own = command_lines(&self.mechanics.own_commands());
+        let own = command_lines(&self.mechanics.own_commands(&self.state));
         if !own.is_empty() {
             lines.push(OWN_COMMANDS.to_owned());
             lines.extend(own);
         }
-        lines.push("World:".to_owned());
-        lines.extend(command_lines(&self.mechanics.built_in_commands()));
-        lines.push(MOVING.to_owned());
+        let built_in = command_lines(&self.mechanics.built_in_commands(&self.state));
+        if !built_in.is_empty() {
+            lines.push("World:".to_owned());
+            lines.extend(built_in);
+        }
+        if self.mechanics.spec(&self.state, "go").is_some() {
+            lines.push(MOVING.to_owned());
+        }
         lines.push("Game:".to_owned());
         for (usage, help) in GAME_COMMANDS {
             lines.push(format!("  {usage:<34} {help}"));

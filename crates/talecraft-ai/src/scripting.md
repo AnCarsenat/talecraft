@@ -52,5 +52,8 @@ tc.mixin("command:go", {               -- change a command: guards, locks, costs
   (`"player"`, a room id, or nothing: gone), `ctx.roll("2d6+1")`, `ctx.fail(message)` (refuses,
   and undoes what the function changed), and `local ok = ctx.check("Skill", 65)` (percent).
 - Guard a way on `command:go` only: `/travel` walks known routes one `go` at a time.
-- Built-in commands can't be redefined, only mixed into. Panels and context can't change anything.
+- A command named like a built-in one (`take`, `go`...) replaces it in this game; to change one a
+  little, mix into it. Built-in commands are there only if the world uses them (no items, no
+  `/take`); `/world/commands/<name>` set to false or true decides it. Panels and context can't
+  change anything.
 - Make rooms, items and flags the mechanic needs with edit_state.

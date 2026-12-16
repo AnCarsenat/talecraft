@@ -82,7 +82,7 @@ fn bad_lines_are_parse_errors_with_their_line() {
 fn a_world_without_rooms_still_starts() {
     let walk = Walkthrough::parse(
         "w.walk",
-        "> /inventory\nexpect output contains \"empty-handed\"\n",
+        "> /actions\nexpect output contains \"no commands of its own\"\n",
     )
     .unwrap();
     let report = run(&walk, State::new());
