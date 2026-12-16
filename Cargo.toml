@@ -27,6 +27,8 @@ insta = "1"
 mime_guess = "2"
 mlua = { version = "0.12", features = ["lua54", "vendored", "serialize"] }
 ratatui = "0.30"
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 rmcp = { version = "3.13", default-features = false, features = ["client", "transport-child-process"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "http2"] }
 serde = { version = "1", features = ["derive"] }

@@ -19,7 +19,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Padding, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use talecraft_core::game::{Completion, Panel};
 use talecraft_core::input::{Input, hint, parse};
@@ -86,10 +86,18 @@ pub trait Driver {
     fn complete(&mut self, input: &str) -> Vec<Completion>;
 }
 
+/// The latest scene image and its alt text.
+#[derive(Debug, Clone)]
+struct Scene {
+    path: std::path::PathBuf,
+    alt: String,
+}
+
 /// The game screen's state.
 #[derive(Debug, Clone)]
 pub struct App {
     title: String,
+    scene: Option<Scene>,
     status: String,
     busy: Option<String>,
     transcript: Vec<Entry>,
@@ -104,6 +112,7 @@ impl App {
         App {
             title: title.to_owned(),
             status: status.to_owned(),
+            scene: None,
             busy: None,
             transcript: Vec::new(),
             panels: Vec::new(),
@@ -119,6 +128,19 @@ impl App {
             text: text.to_owned(),
         });
         self.scroll_back = 0;
+    }
+
+    /// Shows an image above the transcript (the latest scene), with its alt text.
+    pub fn set_scene(&mut self, path: std::path::PathBuf, alt: &str) {
+        self.scene = Some(Scene {
+            path,
+            alt: alt.to_owned(),
+        });
+    }
+
+    /// The scene's image file, if there is one.
+    pub fn scene_path(&self) -> Option<&std::path::Path> {
+        self.scene.as_ref().map(|s| s.path.as_path())
     }
 
     /// Changes the footer status, e.g. after switching the narrator's model.
@@ -183,8 +205,21 @@ impl App {
 }
 
 /// Draws the game screen.
-pub fn render(frame: &mut Frame, app: &App) {
-    let area = frame.area();
+/// Where each part of the game screen goes.
+struct Regions {
+    header: Rect,
+    panels: Option<Rect>,
+    scene: Option<Rect>,
+    transcript: Rect,
+    input: Rect,
+    below: Rect,
+}
+
+/// The scene box takes at most this many rows, and needs this much room to appear.
+const SCENE_MAX_ROWS: u16 = 14;
+const SCENE_MIN_BODY: (u16, u16) = (40, 16);
+
+fn regions(area: Rect, app: &App) -> Regions {
     let [header, body, input, below] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
@@ -192,18 +227,66 @@ pub fn render(frame: &mut Frame, app: &App) {
         Constraint::Length(app.line.below_height()),
     ])
     .areas(area);
-
-    render_header(frame, header, &app.title, " play ");
-    let transcript_area = if body.width >= PANELS_MIN_WIDTH && !app.panels.is_empty() {
+    let (left, panels) = if body.width >= PANELS_MIN_WIDTH && !app.panels.is_empty() {
         let [left, right] =
             Layout::horizontal([Constraint::Min(20), Constraint::Length(PANEL_WIDTH)]).areas(body);
-        render_panels(frame, right, &app.panels);
-        left
+        (left, Some(right))
     } else {
-        body
+        (body, None)
     };
-    render_transcript(frame, transcript_area, app);
-    app.line.render_box(frame, input);
+    let (scene, transcript) =
+        if app.scene.is_some() && left.width >= SCENE_MIN_BODY.0 && left.height >= SCENE_MIN_BODY.1
+        {
+            let rows = (left.height * 2 / 5).min(SCENE_MAX_ROWS);
+            let [scene, transcript] =
+                Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(left);
+            (Some(scene), transcript)
+        } else {
+            (None, left)
+        };
+    Regions {
+        header,
+        panels,
+        scene,
+        transcript,
+        input,
+        below,
+    }
+}
+
+/// Where the scene picture goes on a screen of `area` (inside its box), or `None` when
+/// there is no scene or no room for one. The TUI draws the image there.
+pub fn scene_area(area: Rect, app: &App) -> Option<Rect> {
+    regions(area, app)
+        .scene
+        .map(|outer| Block::bordered().inner(outer))
+}
+
+/// Draws the game screen.
+pub fn render(frame: &mut Frame, app: &App) {
+    let area = frame.area();
+    let r = regions(area, app);
+    render_header(frame, r.header, &app.title, " play ");
+    if let Some(panels) = r.panels {
+        render_panels(frame, panels, &app.panels);
+    }
+    if let (Some(outer), Some(scene)) = (r.scene, &app.scene) {
+        // The box and its alt text: the text fallback, and what shows until (or
+        // unless) the picture is drawn over it.
+        let block = Block::bordered()
+            .border_style(dim())
+            .title(Span::styled(" scene ", dim()));
+        let inner = block.inner(outer);
+        frame.render_widget(block, outer);
+        frame.render_widget(
+            Paragraph::new(format!("🖼 {}", scene.alt))
+                .style(dim())
+                .wrap(Wrap { trim: true }),
+            inner,
+        );
+    }
+    render_transcript(frame, r.transcript, app);
+    app.line.render_box(frame, r.input);
     let text = app.line.text();
     let left = match &app.busy {
         Some(busy) => (busy.as_str(), Style::default().fg(Color::Yellow)),
@@ -214,7 +297,7 @@ pub fn render(frame: &mut Frame, app: &App) {
         format!("{} ", app.status),
         String::new(),
     ];
-    app.line.render_below(frame, below, left, &right);
+    app.line.render_below(frame, r.below, left, &right);
 }
 
 /// The one-line header: `─ title ───── right`.
@@ -291,14 +374,65 @@ fn render_panels(frame: &mut Frame, area: Rect, panels: &[Panel]) {
 /// given back when dropped.
 pub struct Tui {
     terminal: DefaultTerminal,
+    /// How this terminal shows images: kitty, sixel or iTerm2 graphics when it can,
+    /// coloured half-blocks otherwise.
+    picker: ratatui_image::picker::Picker,
+    /// The scene image, decoded for the terminal, and its file.
+    shown: Option<(
+        std::path::PathBuf,
+        ratatui_image::protocol::StatefulProtocol,
+    )>,
 }
 
 impl Tui {
     /// Takes over the terminal.
     pub fn start() -> Self {
+        let terminal = ratatui::init();
+        // Asks the terminal which graphics it supports (it answers within a moment, or
+        // not at all: then half-blocks, which every colour terminal can show).
+        let picker = ratatui_image::picker::Picker::from_query_stdio()
+            .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
         Tui {
-            terminal: ratatui::init(),
+            terminal,
+            picker,
+            shown: None,
         }
+    }
+
+    /// Decodes the app's scene image for this terminal when it changed.
+    fn load_scene(&mut self, app: &App) {
+        let Some(path) = app.scene_path() else {
+            self.shown = None;
+            return;
+        };
+        if self.shown.as_ref().is_some_and(|(shown, _)| shown == path) {
+            return;
+        }
+        // A file that can't be read or decoded leaves the box with its alt text.
+        self.shown = image::ImageReader::open(path)
+            .ok()
+            .and_then(|reader| reader.with_guessed_format().ok())
+            .and_then(|reader| reader.decode().ok())
+            .map(|picture| (path.to_path_buf(), self.picker.new_resize_protocol(picture)));
+    }
+
+    /// Draws the game screen and, over its scene box, the picture.
+    fn draw_game(&mut self, app: &App) -> io::Result<()> {
+        self.load_scene(app);
+        let shown = &mut self.shown;
+        self.terminal.draw(|frame| {
+            render(frame, app);
+            if let (Some(area), Some((_, picture))) =
+                (scene_area(frame.area(), app), shown.as_mut())
+            {
+                frame.render_stateful_widget(
+                    ratatui_image::StatefulImage::default(),
+                    area,
+                    picture,
+                );
+            }
+        })?;
+        Ok(())
     }
 
     fn next_key(&mut self) -> io::Result<KeyEvent> {
@@ -349,7 +483,7 @@ impl Tui {
         let suggestions = driver.complete(&app.input());
         app.set_completions(suggestions);
         loop {
-            self.terminal.draw(|frame| render(frame, app))?;
+            self.draw_game(app)?;
             let key = self.next_key()?;
             match app.handle_key(key) {
                 Action::None => {}
@@ -357,7 +491,7 @@ impl Tui {
                 Action::Submit(line) => {
                     if !matches!(parse(&line), Input::Command { .. }) {
                         app.set_busy(Some("the narrator is writing…"));
-                        self.terminal.draw(|frame| render(frame, app))?;
+                        self.draw_game(app)?;
                     }
                     let keep_going = driver.submit(app, line);
                     app.set_busy(None);
