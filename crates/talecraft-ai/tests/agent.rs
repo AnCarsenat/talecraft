@@ -1118,3 +1118,76 @@ async fn narration_may_start_with_any_character() {
         assert_eq!(turn.narration, text);
     }
 }
+
+#[tokio::test]
+async fn a_turn_can_be_told_again() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::text("The cave is quiet."),
+        ChatResponse::tool_call("c1", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::text("You grab the lamp and run."),
+        ChatResponse::tool_call("c2", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::text("You lift the lamp, slowly."),
+        ChatResponse::text("It burns."),
+    ]);
+    let listen = story("I listen");
+    narrator.turn(&mut game, "ana", &listen).await.unwrap();
+    let take = story("I take the lamp");
+    narrator.turn(&mut game, "ana", &take).await.unwrap();
+
+    let turn = narrator.retry(&mut game, "slower").await.unwrap();
+    assert_eq!(turn.narration, "You lift the lamp, slowly.");
+    assert_eq!(
+        turn.tool_lines,
+        ["⚙ /take lamp → Taken: brass lamp."],
+        "the lamp was back in the cave"
+    );
+    let branch = game.log().current_branch();
+    let told: Vec<&str> = branch.iter().map(|t| t.output.as_str()).collect();
+    assert_eq!(told, ["The cave is quiet.", "You lift the lamp, slowly."]);
+    let inventory = game.state().get("/players/ana/inventory");
+    assert_eq!(inventory, Some(&json!(["lamp"])), "once");
+
+    let requests = mock.requests();
+    let asked = &requests[3].messages;
+    assert_eq!(
+        asked.iter().filter(|m| m.content.contains("run.")).count(),
+        1,
+        "the old version is only in the note, not in the story so far"
+    );
+    let last = &asked.last().unwrap().content;
+    assert!(last.contains("I take the lamp") && last.contains("What they want different: slower"));
+
+    narrator
+        .turn(&mut game, "ana", &story("I look at it"))
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let history = &requests.last().unwrap().messages;
+    assert!(history.iter().any(|m| m.content.contains("slowly")));
+    assert!(!history.iter().any(|m| m.content.contains("and run")));
+}
+
+#[tokio::test]
+async fn a_failed_retry_leaves_the_turn_as_it_was() {
+    let (mut game, mut narrator, _) = setup(vec![
+        ChatResponse::tool_call("c1", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::text("You take it."),
+    ]);
+    let take = story("I take the lamp");
+    narrator.turn(&mut game, "ana", &take).await.unwrap();
+    let before = game.state().to_json();
+
+    let mut spec =
+        talecraft_ai::config::ProfileSpec::new(talecraft_ai::config::Kind::OpenaiCompat, "m");
+    spec.base_url = Some("http://127.0.0.1:9".into());
+    let mut config = talecraft_ai::config::Config::default();
+    config.text.insert("gone".into(), spec);
+    narrator.set_provider(Provider::from_config(&config, Some("gone"), |_| None).unwrap());
+    assert!(narrator.retry(&mut game, "").await.is_err());
+    assert_eq!(game.state().to_json(), before);
+    assert_eq!(game.log().head().unwrap().output, "You take it.");
+
+    game.submit("ana", "/undo");
+    let nothing = narrator.retry(&mut game, "").await.unwrap_err();
+    assert!(nothing.to_string().contains("no story turn"), "{nothing}");
+}

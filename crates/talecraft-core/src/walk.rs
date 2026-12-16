@@ -180,7 +180,10 @@ pub fn run_game(walk: &Walkthrough, game: Game) -> Report {
                 report.steps += 1;
                 output = match game.submit(PLAYER, text) {
                     Reply::Text(t) | Reply::Ask(t) | Reply::Chat(t) => t,
-                    Reply::NeedsAgent(_) => "(mock narrator: nothing happens)".to_owned(),
+                    Reply::Version { text, .. } => text,
+                    Reply::NeedsAgent(_) | Reply::Retry { .. } => {
+                        "(mock narrator: nothing happens)".to_owned()
+                    }
                     Reply::Quit => "(quit)".to_owned(),
                     // `> !raise_alarm smoke`: what the narrator would do.
                     Reply::Dev { name, args } if game.tools().iter().any(|t| t.name == name) => {

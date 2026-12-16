@@ -670,11 +670,17 @@ if something interrupts.
 
 ## 9. Story control
 
+**Built so far:** `/retry` and `/alt` (without its shortcuts), `/undo`, `/rewind`. `/retry` sends the
+model the earlier version and the player's wish. Dice come out as they did: telling it again
+isn't a second roll. If the model fails, the old version is back. `/alt` without a number goes
+to the next version; the world and the narrator's memory follow. A command's turn can't be
+retried: it would come out the same.
+
 The player is always in control of the AI's output:
 
 | Command | Shortcut | What it does |
 |---|---|---|
-| `/retry` | `Ctrl+R` | Regenerate the last narration (state changes from it are undone first) |
+| `/retry [how]` | `Ctrl+R` | Tell the last turn again (state changes from it are undone first), e.g. `/retry shorter` |
 | `/alt [n]` | `Alt+←` / `Alt+→` | Browse the generated versions of the last narration, keep one |
 | `/continue` | `Ctrl+Enter` | The narrator writes more without new input |
 | `/edit [line]` | — | Rewrite a narration line by hand; the canon follows |
