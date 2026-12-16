@@ -102,6 +102,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: game screen: transcript (wrapped, scrollable), Location/Inventory panels from the core, input line with live prefix hint, status bar; `talecraft play` opens it in a terminal (`--plain` for line mode)
 - [x] feat: input editing: Ctrl+Backspace (a word), Shift+Enter (a new line), Ctrl+arrows
 - [ ] feat: paste several lines at once into the input (bracketed paste)
+- [x] feat: touchpad and wheel scrolling; resizing redraws at once
 - [ ] feat: streaming narration
 - [ ] feat: canvas: text + grid layers
 - [ ] feat: image layer via `ratatui-image` (kitty/sixel, then half-blocks, then alt text)

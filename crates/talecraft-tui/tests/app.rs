@@ -266,3 +266,26 @@ fn a_two_line_input_80x24() {
     typed(&mut app, "\"Good evening.\"");
     insta::assert_snapshot!("two_line_input_80x24", draw(&app, 80, 24));
 }
+
+#[test]
+fn the_wheel_scrolls_and_stops_at_both_ends() {
+    let area = ratatui::layout::Rect::new(0, 0, 80, 14);
+    let mut app = App::new("t", "s");
+    for i in 0..40 {
+        app.push(EntryKind::System, &format!("line {i}"));
+    }
+    assert!(draw(&app, 80, 14).contains("line 39"));
+    app.scroll(4, area);
+    assert!(!draw(&app, 80, 14).contains("line 39"));
+    app.scroll(-2, area);
+    app.scroll(-100, area);
+    assert!(draw(&app, 80, 14).contains("line 39"), "back at the end");
+
+    app.scroll(10_000, area);
+    assert!(draw(&app, 80, 14).contains("line 0"), "the start");
+    app.scroll(-4, area);
+    assert!(
+        !draw(&app, 80, 14).contains("line 0 "),
+        "no slack to unwind at the top"
+    );
+}
