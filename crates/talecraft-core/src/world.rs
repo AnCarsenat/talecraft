@@ -749,11 +749,10 @@ pub(crate) fn possible_here(state: &State, player: &str, has: &[String]) -> Vec<
             lines.push(format!("/{command} {}", what.join(", ")));
         }
     };
-    let Some(here) = location(state, player) else {
-        return lines;
-    };
     let carried = inventory(state, player);
-    let seen = if can_see(state, player) {
+    // A story without rooms still has what is in your hands.
+    let here = location(state, player).filter(|_| can_see(state, player));
+    let seen = if let Some(here) = here {
         let ways = ways(state, &here).into_iter().map(|way| match way.place {
             Some(place) => format!("{} ({place})", humanize(&way.name)),
             None => humanize(&way.name),
