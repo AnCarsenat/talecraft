@@ -534,7 +534,7 @@ decided by its **first character**:
 | `?` | **Ask**: an out-of-story question; changes nothing | `? what exits are there` · `? who is Marla again` |
 | `~` | **Narrate**: write a narration line yourself; agents continue from it | `~ Thunder rolls over the docks.` |
 | `#` | **Table chat**: out-of-character chat with other players, never sent to agents | `# brb, pizza` |
-| `!` | **Developer commands**, never part of the story or sent to agents: `!usage` (tokens per model this session), `!logs [n]` (the narrator's last turns: time, tokens, tools, errors), `!state [pointer]`, `!history` (event log), `!mechanics`, `!keep` (§6.5), `!paths`, `!open [scenario\|saves\|config\|data]` (`TALECRAFT_OPEN` overrides the opener), `!help` | `!usage` · `!state /players/ana` |
+| `!` | **Developer commands**, never part of the story or sent to agents: `!usage` (tokens per model this session), `!logs [n]` (the narrator's last turns: time, tokens, tools, errors), `!state [pointer]`, `!history` (event log), `!mechanics`, `!keep` (§6.5), `!tool [name] [args]` (runs one of the narrator's tools yourself, or lists them; `!raise_alarm smoke` is short for `!tool raise_alarm smoke`; arguments are `name=value` pairs, a JSON object, or just the value when the tool needs one; works without a model, undoes like a turn, and the narrator is told), `!paths`, `!open [scenario\|saves\|config\|data]` (`TALECRAFT_OPEN` overrides the opener), `!help` | `!usage` · `!state /players/ana` |
 | `\` | **Escape**: send the rest literally as speech | `\/shrug, whatever you say` |
 
 ### 8.0 Say or do: decided by context
