@@ -8,6 +8,7 @@ pub mod chat;
 pub mod claude_code;
 pub mod config;
 pub mod detect;
+pub mod images;
 pub mod keys;
 pub mod mock;
 pub mod models;

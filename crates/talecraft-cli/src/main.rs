@@ -754,6 +754,31 @@ fn narrator_for(
     Ok(Narrator::new(provider, &scenario.title(), &scenario.docs))
 }
 
+/// The image generator from the config's `[image]` section, if images are on.
+fn images_from(
+    config_path: Option<PathBuf>,
+) -> Option<Result<talecraft_ai::images::Images, String>> {
+    let config = config_path
+        .or_else(Config::default_path)
+        .and_then(|path| Config::load(&path).ok())?;
+    let spec = config.image?;
+    let cache = data_dir()?.join("images");
+    Some(talecraft_ai::images::Images::new(&spec, &cache))
+}
+
+/// Turns on the narrator's images when the config has `[image]`. Returns a note when
+/// the settings are wrong.
+fn attach_images(prepared: &mut Prepared, options: &PlayOptions) -> Option<String> {
+    let narrator = prepared.narrator.as_mut()?;
+    match images_from(options.config.clone())? {
+        Ok(images) => {
+            narrator.set_images(Some(images));
+            None
+        }
+        Err(e) => Some(format!("(Images are off: {e})")),
+    }
+}
+
 /// Starts the MCP servers from the config and gives their tools to the narrator.
 /// Returns a note for the player when some could not start.
 fn attach_mcp(
@@ -923,6 +948,7 @@ fn play_in_tui(
 ) -> io::Result<GameExit> {
     let show_tools = options.show_tools;
     let mcp_note = attach_mcp(prepared, runtime, options);
+    let image_note = attach_images(prepared, options);
     let label = match &prepared.narrator {
         Some(narrator) => narrator.label(),
         None => "no narrator: /commands only".to_owned(),
@@ -940,7 +966,7 @@ fn play_in_tui(
             ),
         );
     }
-    if let Some(note) = mcp_note {
+    for note in [mcp_note, image_note].into_iter().flatten() {
         app.push(EntryKind::System, &note);
     }
     app.set_panels(prepared.game.panels(PLAYER));
@@ -1109,6 +1135,9 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
     }
 
     if let Some(note) = attach_mcp(&mut prepared, &runtime, &options) {
+        println!("{note}");
+    }
+    if let Some(note) = attach_images(&mut prepared, &options) {
         println!("{note}");
     }
     match &prepared.narrator {
@@ -1644,6 +1673,74 @@ impl DevLog {
 }
 
 impl Session<'_> {
+    /// `/illustrate [prompt]`: draws the scene (from the room's description) or the prompt.
+    fn illustrate(&mut self, prompt: Option<String>) -> String {
+        let Some(images) = self.narrator.as_deref().and_then(Narrator::images) else {
+            return IMAGES_OFF.to_owned();
+        };
+        let prompt = prompt.unwrap_or_else(|| {
+            let scene: String = self.game.situation(PLAYER).chars().take(600).collect();
+            format!("Atmospheric digital painting of a scene from a text adventure. {scene}")
+        });
+        match self.runtime.block_on(images.generate(&prompt)) {
+            Ok(file) => image_line(&file, &prompt),
+            Err(e) => format!("Could not draw it: {e}"),
+        }
+    }
+
+    /// `/images [provider | off]`: shows or changes the image provider, in the config
+    /// and for this game.
+    fn set_images(&mut self, choice: Option<String>) -> String {
+        let Some(path) = self.config.clone().or_else(Config::default_path) else {
+            return "No config location (HOME is not set).".to_owned();
+        };
+        let Some(choice) = choice else {
+            return match self.narrator.as_deref().and_then(Narrator::images) {
+                Some(images) => {
+                    format!("Images: {} (`/images off` turns them off).", images.label())
+                }
+                None => IMAGES_OFF.to_owned(),
+            };
+        };
+        if choice == "off" {
+            if let Some(narrator) = self.narrator.as_deref_mut() {
+                narrator.set_images(None);
+            }
+            return match Config::write_image(&path, None) {
+                Ok(()) => "Images are off.".to_owned(),
+                Err(e) => format!("Could not save it: {e}"),
+            };
+        }
+        let spec = talecraft_ai::images::ImageSpec::new(&choice);
+        let Some(cache) = data_dir().map(|d| d.join("images")) else {
+            return "No data folder (HOME is not set).".to_owned();
+        };
+        let images = match talecraft_ai::images::Images::new(&spec, &cache) {
+            Ok(images) => images,
+            Err(e) => return format!("Could not turn images on: {e}"),
+        };
+        if let Err(e) = Config::write_image(&path, Some(&spec)) {
+            return format!("Could not save it: {e}");
+        }
+        let label = images.label();
+        let Some(narrator) = self.narrator.as_deref_mut() else {
+            return format!(
+                "Images ({label}) are saved in the config; they need a narrator to draw."
+            );
+        };
+        narrator.set_images(Some(images));
+        if label == "pollinations" {
+            "Images on: pollinations.ai, free and keyless. The descriptions of scenes are sent \
+             to their server to be drawn. /illustrate draws the scene now; the narrator also \
+             draws new places. `/images off` turns it off."
+                .to_owned()
+        } else {
+            format!(
+                "Images on: {label}. /illustrate draws the scene now; `/images off` turns it off."
+            )
+        }
+    }
+
     /// The folders `!open` and `!paths` know, by name.
     fn folders(&self) -> Vec<(&'static str, Option<PathBuf>)> {
         let config = self.config.clone().or_else(Config::default_path);
@@ -2011,6 +2108,8 @@ impl Session<'_> {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => vec![(EntryKind::System, self.load(name))],
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
+            Reply::Illustrate(prompt) => vec![(EntryKind::System, self.illustrate(prompt))],
+            Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
             Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
             Reply::Context => vec![(
                 EntryKind::System,
@@ -2036,6 +2135,9 @@ impl Session<'_> {
                                 entries.extend(
                                     turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)),
                                 );
+                            }
+                            for (file, alt) in turn.images {
+                                entries.push((EntryKind::System, image_line(&file, &alt)));
                             }
                             for line in turn.checks {
                                 entries.push((EntryKind::System, line));
@@ -2250,6 +2352,16 @@ fn open_folder(path: &Path) -> io::Result<String> {
         .stderr(std::process::Stdio::null())
         .spawn()?;
     Ok(program)
+}
+
+/// What `/illustrate` and `/images` say while images are off.
+const IMAGES_OFF: &str = "Images are off. `/images pollinations` turns on free images from \
+pollinations.ai (scene descriptions are sent there to be drawn), or `/images automatic1111` \
+uses a local AUTOMATIC1111/Forge server.";
+
+/// The transcript line for an image: its alt text and where the file is.
+fn image_line(file: &Path, alt: &str) -> String {
+    format!("🖼 {alt}\n   {}", file.display())
 }
 
 /// The choice a typed number picks (`2` is the second), if it is one.

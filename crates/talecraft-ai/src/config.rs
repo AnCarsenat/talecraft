@@ -30,6 +30,9 @@ pub struct Config {
     /// Text generation profiles, by name.
     #[serde(default)]
     pub text: BTreeMap<String, ProfileSpec>,
+    /// Image generation (`[image]`), off when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<crate::images::ImageSpec>,
     /// MCP servers whose tools the narrator may use, by name (SPEC §16).
     #[serde(default)]
     pub mcp: BTreeMap<String, talecraft_mcp::ServerSpec>,
@@ -382,6 +385,37 @@ impl Config {
             );
         }
         self
+    }
+
+    /// Sets (`Some`) or removes (`None`) the `[image]` section of the config file at
+    /// `path`, keeping everything else. Comments are not kept.
+    pub fn write_image(
+        path: &std::path::Path,
+        spec: Option<&crate::images::ImageSpec>,
+    ) -> Result<(), String> {
+        let mut table: toml::Table = match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map_err(|e| format!("{}: {}", path.display(), e.message()))?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        match spec {
+            Some(spec) => {
+                let value = toml::Value::try_from(spec)
+                    .map_err(|e| format!("could not encode the image settings: {e}"))?;
+                table.insert("image".to_owned(), value);
+            }
+            None => {
+                table.remove("image");
+            }
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let out =
+            toml::to_string(&table).map_err(|e| format!("could not write the config: {e}"))?;
+        std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Loads the config file at `path`. A missing file is an empty config.

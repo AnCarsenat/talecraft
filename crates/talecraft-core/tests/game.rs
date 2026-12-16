@@ -438,3 +438,18 @@ fn reloading_the_world_adds_new_places_and_updates_descriptions_but_keeps_play()
     g.submit("ana", "/undo");
     assert!(g.state().get("/world/rooms/attic").is_none(), "undoable");
 }
+
+#[test]
+fn illustrate_and_images_go_to_the_frontend() {
+    let mut g = game();
+    assert_eq!(g.submit("ana", "/illustrate"), Reply::Illustrate(None));
+    assert_eq!(
+        g.submit("ana", "/illustrate a red door"),
+        Reply::Illustrate(Some("a red door".into()))
+    );
+    assert_eq!(
+        g.submit("ana", "/images pollinations"),
+        Reply::Images(Some("pollinations".into()))
+    );
+    assert_eq!(g.submit("ana", "/images"), Reply::Images(None));
+}

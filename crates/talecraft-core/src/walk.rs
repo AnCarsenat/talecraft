@@ -170,7 +170,9 @@ pub fn run_game(walk: &Walkthrough, game: Game) -> Report {
                     | Reply::Load(_)
                     | Reply::Context
                     | Reply::Model(_)
-                    | Reply::Dev { .. } => "(not available in walkthroughs)".to_owned(),
+                    | Reply::Dev { .. }
+                    | Reply::Illustrate(_)
+                    | Reply::Images(_) => "(not available in walkthroughs)".to_owned(),
                     Reply::Empty => String::new(),
                 };
             }

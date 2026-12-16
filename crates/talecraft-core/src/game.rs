@@ -32,6 +32,10 @@ pub enum Reply {
     Load(Option<String>),
     /// `/context`: the frontend shows what the narrator receives (SPEC §14).
     Context,
+    /// `/illustrate [prompt]`: the frontend draws the scene (or the prompt) as an image.
+    Illustrate(Option<String>),
+    /// `/images [provider | off]`: the frontend shows or changes the image provider.
+    Images(Option<String>),
     /// `!name args`: a developer command for the frontend (usage, logs, folders).
     Dev {
         /// The command, lowercased.
@@ -98,7 +102,17 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 9] = [
 ];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 14] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 16] = [
+    (
+        "illustrate",
+        "illustrate [prompt]",
+        "Draw the scene as an image (or your prompt).",
+    ),
+    (
+        "images",
+        "images [pollinations|automatic1111|off]",
+        "Turn scene images on or off.",
+    ),
     (
         "choices",
         "choices [on|off]",
@@ -167,7 +181,15 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 14] = [
+const GAME_COMMANDS: [(&str, &str); 16] = [
+    (
+        "/illustrate [prompt]",
+        "Draw the scene as an image, or draw your prompt.",
+    ),
+    (
+        "/images [provider|off]",
+        "Images: pollinations (free, online) or automatic1111 (free, local), or off.",
+    ),
     (
         "/choices [on|off]",
         "Directed story: the narrator offers numbered choices every turn (type the number).",
@@ -316,6 +338,10 @@ impl Game {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
             "quit" | "menu" => Reply::Quit,
             "context" => Reply::Context,
+            "illustrate" | "draw" | "picture" => {
+                Reply::Illustrate((!args.trim().is_empty()).then(|| args.trim().to_owned()))
+            }
+            "images" => Reply::Images((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "model" | "narrator" => {
                 Reply::Model((!args.trim().is_empty()).then(|| args.trim().to_owned()))
             }
