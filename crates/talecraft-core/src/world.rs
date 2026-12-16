@@ -252,6 +252,9 @@ impl Ctx<'_> {
     }
 }
 
+/// How many of a game's mechanics are built in: they come first.
+const BUILT_IN: usize = 3;
+
 /// The set of mechanics in a game, and command dispatch.
 pub struct Mechanics {
     list: Vec<Box<dyn Mechanic>>,
@@ -279,6 +282,18 @@ impl Mechanics {
             .iter()
             .flat_map(|m| m.commands().into_iter().map(move |c| (m.name(), c)))
             .collect()
+    }
+
+    /// The commands that don't come with Talecraft: the scenario's own.
+    pub fn own_commands(&self) -> Vec<CommandSpec> {
+        let own = self.list.iter().skip(BUILT_IN);
+        own.flat_map(|m| m.commands()).collect()
+    }
+
+    /// The commands that come with Talecraft.
+    pub fn built_in_commands(&self) -> Vec<CommandSpec> {
+        let built_in = self.list.iter().take(BUILT_IN);
+        built_in.flat_map(|m| m.commands()).collect()
     }
 
     /// Every tool the mechanics offer the narrator.
@@ -635,6 +650,56 @@ pub fn argument_candidates(state: &State, player: &str, command: &str) -> Vec<(S
 /// The full name of a direction (`n` gives `north`); other exit names unchanged.
 pub fn direction_name(word: &str) -> String {
     canonical_direction(word).map_or_else(|| word.to_owned(), str::to_owned)
+}
+
+/// What the player can do right here with the built-in commands, ready to type: one line
+/// per command.
+pub(crate) fn possible_here(state: &State, player: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut offer = |command: &str, what: Vec<String>| {
+        if !what.is_empty() {
+            lines.push(format!("/{command} {}", what.join(", ")));
+        }
+    };
+    let Some(here) = location(state, player) else {
+        return lines;
+    };
+    let carried = inventory(state, player);
+    let seen = if can_see(state, player) {
+        let ways = ways(state, &here).into_iter().map(|way| match way.place {
+            Some(place) => format!("{} ({place})", humanize(&way.name)),
+            None => humanize(&way.name),
+        });
+        offer("go", ways.collect());
+        room_items(state, &here)
+    } else {
+        Vec::new()
+    };
+    let is = |id: &String, field: &str| flag(item(state, id), field);
+    let names =
+        |ids: Vec<&String>| sorted_names(state, &ids.into_iter().cloned().collect::<Vec<_>>());
+    let both = || carried.iter().chain(&seen);
+    let visible = visible(state, player);
+    let lights = visible.iter();
+    offer(
+        "light",
+        names(
+            lights
+                .filter(|id| is(id, "light") == Some(true) && is(id, "lit") != Some(true))
+                .collect(),
+        ),
+    );
+    offer(
+        "take",
+        names(
+            seen.iter()
+                .filter(|id| is(id, "portable") != Some(false))
+                .collect(),
+        ),
+    );
+    offer("examine", names(both().collect()));
+    offer("drop", names(carried.iter().collect()));
+    lines
 }
 
 /// The exits of the player's room for the side panel: `north: The hall`, `bridge`.

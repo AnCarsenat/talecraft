@@ -1196,3 +1196,23 @@ fn check_finds_worlds_that_cannot_be_played_as_written() {
         "a script may open one: {text}"
     );
 }
+
+#[test]
+fn a_game_tells_you_about_the_scenarios_own_commands() {
+    let home = TempDir::new().unwrap();
+    let out = play_named(home.path(), "locked-tower", "/actions\n/quit\n");
+    assert!(
+        out.contains(
+            "(Commands only this scenario has: /pull, /unlock. /actions says what you can do.)"
+        ) || out.contains(
+            "(Commands only this scenario has: /unlock, /pull. /actions says what you can do.)"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("Only in this scenario:\n") && out.contains("Here and now:\n  /go north"),
+        "{out}"
+    );
+    let out = play_named(home.path(), "lamp-and-key", "/quit\n");
+    assert!(!out.contains("only this scenario"), "{out}");
+}

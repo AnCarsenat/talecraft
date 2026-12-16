@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use crate::input::{Input, parse};
 use crate::log::Log;
 use crate::state::State;
-use crate::world::{CommandResult, Mechanics, match_item, start_player};
+use crate::world::{CommandResult, CommandSpec, Mechanics, match_item, start_player};
 
 /// What the game answers to one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +117,12 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 12] = [
 ];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 16] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 17] = [
+    (
+        "actions",
+        "actions",
+        "What you can do here, and this scenario's own commands.",
+    ),
     (
         "illustrate",
         "illustrate [prompt]",
@@ -196,7 +201,11 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 16] = [
+const GAME_COMMANDS: [(&str, &str); 17] = [
+    (
+        "/actions",
+        "What you can do here, and this scenario's own commands.",
+    ),
     (
         "/illustrate [prompt]",
         "Draw the scene as an image, or draw your prompt.",
@@ -366,6 +375,7 @@ impl Game {
                 Reply::Illustrate((!args.trim().is_empty()).then(|| args.trim().to_owned()))
             }
             "images" => Reply::Images((!args.trim().is_empty()).then(|| args.trim().to_owned())),
+            "actions" | "commands" => Reply::Text(self.actions(player)),
             "model" | "narrator" => {
                 Reply::Model((!args.trim().is_empty()).then(|| args.trim().to_owned()))
             }
@@ -564,17 +574,34 @@ impl Game {
     /// The world commands (from the mechanics), one per line, for help and for the
     /// main agent's instructions.
     pub fn world_help(&self) -> String {
-        let mut lines = Vec::new();
-        for (_, spec) in self.mechanics.commands() {
-            let mut usage = format!("/{}", spec.syntax);
-            if !spec.aliases.is_empty() {
-                let aliases: Vec<String> = spec.aliases.iter().map(|a| format!("/{a}")).collect();
-                usage.push_str(&format!(" ({})", aliases.join(", ")));
-            }
-            lines.push(format!("  {usage:<34} {}", spec.help));
-        }
-        lines.push("  /n /s /e /w /u /d /in /out          Move in a direction.".to_owned());
+        let own = command_lines(&self.mechanics.own_commands());
+        let mut lines = command_lines(&self.mechanics.built_in_commands());
+        lines.extend(own);
+        lines.push(MOVING.to_owned());
         lines.join("\n")
+    }
+
+    /// The names of the scenario's own commands (from its scripts and from mechanics
+    /// added while playing).
+    pub fn own_commands(&self) -> Vec<String> {
+        let own = self.mechanics.own_commands();
+        own.into_iter().map(|spec| spec.name).collect()
+    }
+
+    /// `/actions`: the scenario's own commands, and what can be done here and now.
+    fn actions(&self, player: &str) -> String {
+        let own = command_lines(&self.mechanics.own_commands());
+        let mut parts = vec![if own.is_empty() {
+            "This scenario has no commands of its own.".to_owned()
+        } else {
+            format!("{OWN_COMMANDS}\n{}", own.join("\n"))
+        }];
+        let here = crate::world::possible_here(&self.state, player);
+        if !here.is_empty() {
+            parts.push(format!("Here and now:\n  {}", here.join("\n  ")));
+        }
+        parts.push("Or say what you do in your own words. /help lists every command.".to_owned());
+        parts.join("\n\n")
     }
 
     /// Where the player is and what they carry, as the commands would describe it.
@@ -1061,7 +1088,15 @@ impl Game {
     }
 
     fn help(&self) -> String {
-        let mut lines = vec!["World:".to_owned(), self.world_help()];
+        let mut lines = Vec::new();
+        let own = command_lines(&self.mechanics.own_commands());
+        if !own.is_empty() {
+            lines.push(OWN_COMMANDS.to_owned());
+            lines.extend(own);
+        }
+        lines.push("World:".to_owned());
+        lines.extend(command_lines(&self.mechanics.built_in_commands()));
+        lines.push(MOVING.to_owned());
         lines.push("Game:".to_owned());
         for (usage, help) in GAME_COMMANDS {
             lines.push(format!("  {usage:<34} {help}"));
@@ -1072,6 +1107,23 @@ impl Game {
         );
         lines.join("\n")
     }
+}
+
+/// The heading over a scenario's own commands.
+const OWN_COMMANDS: &str = "Only in this scenario:";
+const MOVING: &str = "  /n /s /e /w /u /d /in /out          Move in a direction.";
+
+/// Commands as help shows them: usage, aliases, what it does.
+fn command_lines(commands: &[CommandSpec]) -> Vec<String> {
+    let line = |spec: &CommandSpec| {
+        let mut usage = format!("/{}", spec.syntax);
+        if !spec.aliases.is_empty() {
+            let aliases: Vec<String> = spec.aliases.iter().map(|a| format!("/{a}")).collect();
+            usage.push_str(&format!(" ({})", aliases.join(", ")));
+        }
+        format!("  {usage:<34} {}", spec.help)
+    };
+    commands.iter().map(line).collect()
 }
 
 /// A JSON Pointer segment: `~` and `/` escaped.

@@ -281,3 +281,49 @@ fn scripts_make_checks() {
         "{out}"
     );
 }
+
+const ROPE: &str = r#"tc.command { name = "pull", aliases = { "tug" }, syntax = "pull <thing>", help = "Pull something, like a rope.", run = function() return "Creak." end }"#;
+
+#[test]
+fn actions_show_the_scenarios_own_commands_and_what_is_here() {
+    let (mut g, _) = game(&[("scripts/rope.lua", ROPE)]);
+    let text = say(&mut g, "/actions");
+    let (own, here) = text.split_once("\n\n").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        own,
+        "Only in this scenario:\n  /pull <thing> (/tug)               Pull something, like a rope."
+    );
+    assert!(
+        here.starts_with("Here and now:\n  /go north (The hall)\n"),
+        "{here}"
+    );
+    assert!(
+        here.contains("\n  /take lamp") && here.contains("\n  /examine lamp"),
+        "{here}"
+    );
+    assert!(!here.contains("/drop"), "{here}");
+    say(&mut g, "/take lamp");
+    let text = say(&mut g, "/actions");
+    assert!(
+        text.contains("/drop lamp") && !text.contains("/take lamp"),
+        "{text}"
+    );
+    assert_eq!(g.log().len(), 1, "asking takes no time");
+
+    let help = say(&mut g, "/help");
+    let first = help.lines().next().unwrap_or_default();
+    assert_eq!(first, "Only in this scenario:");
+    assert_eq!(help.matches("/pull <thing>").count(), 1, "{help}");
+    assert_eq!(g.own_commands(), vec!["pull"]);
+}
+
+#[test]
+fn actions_without_commands_of_its_own_say_so() {
+    let (mut g, _) = game(&[]);
+    let text = say(&mut g, "/actions");
+    assert!(
+        text.starts_with("This scenario has no commands of its own."),
+        "{text}"
+    );
+    assert!(g.own_commands().is_empty());
+}
