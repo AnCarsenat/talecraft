@@ -127,13 +127,15 @@ jobs:
         env:
           TEMPLATES_CACHED: ${{ steps.templates.outputs.cache-hit }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq desktop-file-utils
+          # Two lines: `a && b` would hide a failing update from `bash -e`.
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq desktop-file-utils
           base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
-          curl -sSfL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl --retry 5 --retry-all-errors -sSfL -o /tmp/godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
           unzip -q /tmp/godot.zip -d /tmp/godot
           sudo install "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
           if [[ "$TEMPLATES_CACHED" != "true" ]]; then
-            curl -sSfL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+            curl --retry 5 --retry-all-errors -sSfL -o /tmp/templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
             unzip -q /tmp/templates.tpz -d /tmp/templates
             dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
             mkdir -p "$dir" && mv /tmp/templates/templates/* "$dir/"
