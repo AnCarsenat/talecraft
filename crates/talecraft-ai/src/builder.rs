@@ -7,12 +7,16 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use talecraft_core::doc::Doc;
+use talecraft_core::game::Game;
+use talecraft_core::live::ScriptHost;
+use talecraft_core::state::State;
 
 use crate::chat::{ChatRequest, Message, ToolSpec};
 use crate::provider::Provider;
 
 /// How many times the model may try before giving up.
-const ATTEMPTS: usize = 3;
+const ATTEMPTS: usize = 5;
 
 /// A scenario the narrator built.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +46,18 @@ described under `items`. Set `portable: false` for things that can't be carried,
 `light: true` for light sources, and `dark: true` on rooms that need light.\n\
 - `story` is markdown for the narrator: premise, tone, the goal, the people in it and what \
 they want, and secrets the player should discover. It is never shown to the player as is.\n\
-- Make it original, with a strong sense of place.";
+- `mechanics` are the rules the game itself must enforce, as Lua scripts by name. What is \
+only in `story` can be walked around: if someone blocks a bridge, a door is locked, an item \
+does something, or the story has danger, money, time or magic, write it as a mechanic. When \
+words should solve it (convincing a guard), guard the way with a mixin and give the narrator \
+a tool that opens it, and say in `story` when to use that tool. Leave `mechanics` empty only \
+if nothing needs enforcing. The player must always be able to reach the goal.\n\
+- Make it original, with a strong sense of place.\n\
+\n\
+How to write mechanics:\n";
+
+/// Starts a script host for a trial game, e.g. `|| Box::new(LuaHost)`.
+pub type HostFactory = fn() -> Box<dyn ScriptHost>;
 
 fn spec() -> ToolSpec {
     ToolSpec {
@@ -74,6 +89,11 @@ fn spec() -> ToolSpec {
                         "required": ["name", "desc", "exits", "ways"],
                     },
                 },
+                "mechanics": {
+                    "type": "object",
+                    "additionalProperties": { "type": "string" },
+                    "description": "Rules the game enforces: name (lowercase) to its whole Lua script. {} if none.",
+                },
                 "items": {
                     "type": "object",
                     "additionalProperties": {
@@ -89,24 +109,27 @@ fn spec() -> ToolSpec {
                     },
                 },
             },
-            "required": ["title", "summary", "story", "start", "rooms", "items"],
+            "required": ["title", "summary", "story", "start", "rooms", "items", "mechanics"],
         }),
     }
 }
 
 /// Asks the narrator's model to build a scenario from `premise` (empty: it invents
-/// one), checks it, and writes it into a new folder under `scenarios`.
+/// one), checks it, and writes it into a new folder under `scenarios`. Its mechanics are
+/// tried in a game of their own (on `host`) first.
 pub async fn build_scenario(
     provider: &Provider,
     premise: &str,
     scenarios: &Path,
+    host: HostFactory,
 ) -> Result<Built, String> {
     let ask = if premise.trim().is_empty() {
         "Surprise me: invent an original premise and build it.".to_owned()
     } else {
         format!("Build a scenario from this premise: {}", premise.trim())
     };
-    let mut messages = vec![Message::system(SYSTEM), Message::user(ask)];
+    let system = format!("{SYSTEM}{}", crate::agent::SCRIPTING);
+    let mut messages = vec![Message::system(system), Message::user(ask)];
     let mut last_problem = String::from("it never called create_scenario");
     for _ in 0..ATTEMPTS {
         let request = ChatRequest {
@@ -130,7 +153,10 @@ pub async fn build_scenario(
         };
         messages.push(Message::from_response(&response));
         let world: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
-        let problems = check(&world);
+        let mut problems = check(&world);
+        if problems.is_empty() {
+            problems = check_mechanics(&world, host);
+        }
         if problems.is_empty() {
             return write(&world, premise, scenarios);
         }
@@ -233,6 +259,49 @@ fn check(world: &Value) -> Vec<String> {
     problems
 }
 
+/// The scenario's mechanics: `(name, source)`.
+fn mechanics(world: &Value) -> Vec<(String, String)> {
+    world
+        .get("mechanics")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(name, source)| (name.clone(), source.as_str().unwrap_or("").to_owned()))
+        .filter(|(_, source)| !source.trim().is_empty())
+        .collect()
+}
+
+/// Tries the mechanics in a game of this world: each must load and run.
+fn check_mechanics(world: &Value, host: HostFactory) -> Vec<String> {
+    let mechanics = mechanics(world);
+    if mechanics.is_empty() {
+        return Vec::new();
+    }
+    let mut docs = Vec::new();
+    for (path, text) in world_docs(world) {
+        match Doc::parse(path, &text) {
+            Ok((doc, _)) => docs.push(doc),
+            Err(e) => return vec![e.to_string()],
+        }
+    }
+    let state = match State::seed(&docs) {
+        Ok(state) => state,
+        Err(errors) => return errors.iter().map(ToString::to_string).collect(),
+    };
+    let mut game = Game::with_scripts(state, host(), Vec::new());
+    if let Err(e) = game.join("player") {
+        return vec![e];
+    }
+    mechanics
+        .into_iter()
+        .filter_map(|(name, source)| {
+            game.write_mechanic("player", &name, &source)
+                .err()
+                .map(|e| format!("mechanic `{name}`: {e}"))
+        })
+        .collect()
+}
+
 /// `The Drowned Lighthouse` becomes `the-drowned-lighthouse`.
 fn slug(title: &str) -> String {
     let mut slug = String::new();
@@ -292,23 +361,41 @@ fn write(world: &Value, premise: &str, scenarios: &Path) -> Result<Built, String
         path.join("story.md"),
         format!(
             "# {title}\n\n{}\n\n*This scenario was {origin}.*\n",
-            get("story")
+            without_title(&get("story"))
         ),
     )
     .map_err(io)?;
 
-    // JSON is valid YAML, so the world goes into the docs' frontmatter as is.
-    let map = json!({ "start": get("start"), "rooms": world["rooms"] });
-    let items = json!({ "items": world["items"] });
-    std::fs::write(
-        path.join("map.md"),
-        format!("---\ndata: {map}\n---\n# Map\n"),
-    )
-    .map_err(io)?;
-    std::fs::write(
-        path.join("items.md"),
-        format!("---\ndata: {items}\n---\n# Items\n"),
-    )
-    .map_err(io)?;
+    for (file, text) in world_docs(world) {
+        std::fs::write(path.join(file), text).map_err(io)?;
+    }
+    let mechanics = mechanics(world);
+    if !mechanics.is_empty() {
+        std::fs::create_dir_all(path.join("scripts")).map_err(io)?;
+    }
+    for (name, source) in mechanics {
+        let file = path.join("scripts").join(format!("{name}.lua"));
+        std::fs::write(file, source.trim_end().to_owned() + "\n").map_err(io)?;
+    }
     Ok(Built { title, path })
+}
+
+/// The story without a heading of its own: the file starts with the title already.
+fn without_title(story: &str) -> &str {
+    match story.strip_prefix("# ").and_then(|s| s.split_once('\n')) {
+        Some((_, rest)) => rest.trim_start(),
+        None => story,
+    }
+}
+
+/// The docs holding the world. JSON is valid YAML, so it goes into their frontmatter
+/// as is.
+fn world_docs(world: &Value) -> [(&'static str, String); 2] {
+    let start = world["start"].as_str().unwrap_or_default().trim();
+    let map = json!({ "start": start, "rooms": world["rooms"] });
+    let items = json!({ "items": world["items"] });
+    [
+        ("map.md", format!("---\ndata: {map}\n---\n# Map\n")),
+        ("items.md", format!("---\ndata: {items}\n---\n# Items\n")),
+    ]
 }

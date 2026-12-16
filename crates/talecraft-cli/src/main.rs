@@ -870,6 +870,7 @@ fn improvise(
         &provider,
         premise,
         &data.join("scenarios"),
+        || Box::new(LuaHost),
     ))?;
     println!("Built \"{}\" in {}.", built.title, built.path.display());
     Ok(built.path)
