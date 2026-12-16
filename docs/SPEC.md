@@ -478,6 +478,26 @@ million instructions. Scripts cannot read API keys or files outside
 their scenario. A script that errors is disabled with a clear message, and the game
 keeps running.
 
+### 6.5 Mechanics written while playing
+
+The game can gain any mechanic without leaving it: `@ add hunger`, `@ the guard wants a
+bribe`, `@ I want to cast spells`.
+
+- The narrator has a director-only tool, `mechanic` (`list`, `read`, `write`, `remove`).
+  It writes a whole Lua script (§6.3.1); the tool's description holds the reference.
+- **Checked before it counts:** it must load without errors or name clashes, and its turn
+  hooks, panels and context must run on a copy of the game as it is now. If not, nothing
+  changes, and the model gets the reason and tries again.
+- **Part of the state:** the source is kept at `/world/scripts/<name>`, and the game
+  rebuilds its mechanics whenever that changes. So `/undo`, branches and saves carry live
+  mechanics too.
+- A live mechanic named like a scenario script (`guard` for `scripts/guard.lua`) replaces
+  it in this game, and `remove` turns it off. The files stay as they are.
+- `!mechanics` lists them, with what broke. `!keep` writes this game's mechanics into the
+  scenario's `scripts/`, so that new games have them.
+- Mixins on `go` get the direction in full (`east`), however it was typed.
+- Live mechanics run in the same sandbox as scenario scripts (§6.4).
+
 ## 7. The simple-to-complex ladder
 
 | Level | What the author writes | What you get |
@@ -502,7 +522,7 @@ decided by its **first character**:
 | `?` | **Ask**: an out-of-story question; changes nothing | `? what exits are there` · `? who is Marla again` |
 | `~` | **Narrate**: write a narration line yourself; agents continue from it | `~ Thunder rolls over the docks.` |
 | `#` | **Table chat**: out-of-character chat with other players, never sent to agents | `# brb, pizza` |
-| `!` | **Developer commands**, never part of the story or sent to agents: `!usage` (tokens per model this session), `!logs [n]` (the narrator's last turns: time, tokens, tools, errors), `!state [pointer]`, `!history` (event log), `!paths`, `!open [scenario\|saves\|config\|data]` (`TALECRAFT_OPEN` overrides the opener), `!help` | `!usage` · `!state /players/ana` |
+| `!` | **Developer commands**, never part of the story or sent to agents: `!usage` (tokens per model this session), `!logs [n]` (the narrator's last turns: time, tokens, tools, errors), `!state [pointer]`, `!history` (event log), `!mechanics`, `!keep` (§6.5), `!paths`, `!open [scenario\|saves\|config\|data]` (`TALECRAFT_OPEN` overrides the opener), `!help` | `!usage` · `!state /players/ana` |
 | `\` | **Escape**: send the rest literally as speech | `\/shrug, whatever you say` |
 
 ### 8.0 Say or do: decided by context

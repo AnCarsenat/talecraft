@@ -1065,3 +1065,32 @@ fn choices_survive_a_save_and_other_commands() {
     let b = fs::read_to_string(saves_dir(home.path()).join("b.json")).unwrap();
     assert!(b.contains("/light lamp"), "saved with the game");
 }
+
+#[test]
+fn mechanics_in_a_save_load_with_it_and_can_be_kept_in_the_scenario() {
+    let home = TempDir::new().unwrap();
+    play_lines(home.path(), "/take lamp\n/save a\n/quit\n");
+    let data = home.path().join(".local/share/talecraft");
+    let file = data.join("saves/lamp-and-key/a.json");
+    let mut save: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    // What the narrator's `mechanic` tool leaves in the state.
+    save["state"]["world"]["scripts"] = serde_json::json!({
+        "dance": "tc.command { name = 'dance', run = function() return 'You dance.' end }"
+    });
+    fs::write(&file, save.to_string()).unwrap();
+
+    let out = play_lines(
+        home.path(),
+        "/dance\n!keep\n/load a\n/dance\n!mechanics\n!keep\n/dance\n/quit\n",
+    );
+    assert!(out.contains("There is no /dance command"), "{out}");
+    assert!(out.contains("no mechanics of its own to keep"), "{out}");
+    assert_eq!(out.matches("You dance.").count(), 2, "{out}");
+    assert!(out.contains("this game"), "{out}");
+    let script = data.join("scenarios/01-lamp-and-key/scripts/dance.lua");
+    assert!(script.is_file(), "{out}");
+
+    let out = play_lines(home.path(), "/dance\n/quit\n");
+    assert!(out.contains("You dance."), "new games have it: {out}");
+}

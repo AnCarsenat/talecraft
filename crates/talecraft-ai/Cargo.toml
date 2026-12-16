@@ -20,6 +20,7 @@ toml.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+talecraft-script.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true
 

@@ -122,6 +122,10 @@ tabletops. See [`docs/INSPIRATION.md`](docs/INSPIRATION.md) for what came from w
   an API model for the narrator.
 - **Images** when you have an image model (ComfyUI, Forge, APIs, MCP). Without one,
   everything still works in text.
+- **Any mechanic, any time**: type `@ add hunger`, `@ let me cast spells` or `@ the guard
+  wants a bribe`, and the narrator writes a rule the game itself enforces from then on:
+  commands, side panels, things that happen over time. Undo and saves include it, and
+  `!keep` makes it part of the scenario.
 - **MCP both ways**: `talecraft mcp add <name> <command>` gives the narrator a
   server's tools (checked on the spot), and `talecraft mcp serve` 🚧 will let external
   agents play or author.

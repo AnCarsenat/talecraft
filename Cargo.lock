@@ -3809,6 +3809,7 @@ dependencies = [
  "serde_json",
  "talecraft-core",
  "talecraft-mcp",
+ "talecraft-script",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
