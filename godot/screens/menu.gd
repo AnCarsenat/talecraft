@@ -124,6 +124,16 @@ func _look_for(text: String) -> void:
 	# With nothing like it, what was typed is the idea for a new one.
 	_new.visible = words.is_empty() or not found
 	_new.find_child("Idea", true, false).text = NEW if found else "Make this: " + text.strip_edges()
+	_mark_found()
+
+
+# While searching, shows what Enter opens.
+func _mark_found() -> void:
+	var searching := _find.has_focus() and not _find.text.is_empty()
+	var first := _first_found()
+	for card: Array in _cards:
+		card[0].mark(searching and card[0] == first)
+	_new.mark(searching and _new == first)
 
 
 func redraw() -> void:
@@ -175,6 +185,8 @@ func redraw() -> void:
 		_find.accessibility_name = _find.placeholder_text
 		_find.custom_minimum_size.y = Style.TOUCH
 		_find.text_changed.connect(_look_for)
+		_find.focus_exited.connect(_mark_found)
+		_find.focus_entered.connect(_mark_found)
 		_column.add_child(_find)
 	var grid := GridContainer.new()
 	grid.columns = 1 if main.compact else 2

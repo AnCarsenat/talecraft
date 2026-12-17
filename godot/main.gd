@@ -50,6 +50,7 @@ func _ready() -> void:
 		bottom.add_theme_constant_override(side, 16)
 	bottom.add_theme_constant_override("margin_bottom", 6)
 	bottom.visible = keyboard
+	bottom.z_index = 1 # also over what lies over the screen: it has its keys too
 	frame.add_child(bottom)
 	_keys = Label.new()
 	_keys.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
