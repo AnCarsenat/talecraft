@@ -16,6 +16,8 @@ use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::PLAYER;
 
+use crate::changes::{self, Change, Snapshot};
+use crate::claude::Visit;
 use crate::transcript::{self, Format};
 use crate::{
     PlayOptions, Prepared, SaveTarget, ago, choice_list, chosen, has_key, inline_images,
@@ -49,7 +51,11 @@ impl Prepared {
             inline_images: inline_images(options),
             unsaved: false,
             saved_at: std::time::Instant::now(),
+            files: Snapshot::default(),
+            changes: Vec::new(),
+            visit: None,
         }
+        .reading_files()
     }
 }
 
@@ -88,6 +94,12 @@ pub struct Session<'a> {
     /// Whether keys or ticks changed something since the last save.
     unsaved: bool,
     saved_at: std::time::Instant,
+    /// The scenario's files as this game last read or wrote them.
+    files: Snapshot,
+    /// What the last reload found changed, for `!changes`.
+    changes: Vec<Change>,
+    /// Claude Code, open in a window of its own.
+    visit: Option<Visit>,
 }
 
 /// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
@@ -474,6 +486,13 @@ impl Session<'_> {
     /// An open game keeps everything: it becomes the scenario as it stands now, with
     /// `notes` for the next narrator.
     fn keep(&mut self, notes: Option<&str>) -> String {
+        let told = self.keep_files(notes);
+        // What the game wrote itself is not news.
+        self.files = self.folder().map(Snapshot::of).unwrap_or_default();
+        told
+    }
+
+    fn keep_files(&mut self, notes: Option<&str>) -> String {
         let Some(dir) = self.saves.map(|s| s.path.clone()) else {
             return "This game has no scenario folder.".to_owned();
         };
@@ -532,25 +551,120 @@ impl Session<'_> {
     }
 
     /// `!reload`: reads the scenario again and brings the changes into this game.
+    ///
+    /// Says what changed in the files since the game last read them, and what can be done
+    /// now that couldn't before.
     fn reload(&mut self) -> String {
-        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
+        let Some(dir) = self.folder().map(Path::to_path_buf) else {
             return "This game has no scenario folder.".to_owned();
+        };
+        let now = Snapshot::of(&dir);
+        let changes = self.files.until(&now);
+        let able = |game: &Game| {
+            let tools = game.tools().into_iter();
+            let tools: Vec<_> = tools.map(|t| (t.name, t.description)).collect();
+            (game.command_help(), tools)
+        };
+        let before = able(self.game);
+        let (loaded, result) = match self.read_again() {
+            Ok(text) => (true, text),
+            Err(text) => (false, text),
+        };
+        let mut told = Vec::new();
+        if changes.is_empty() {
+            told.push("No file of the scenario has changed.".to_owned());
+        } else {
+            told.push(format!(
+                "Changed in the scenario:\n{}",
+                changes::list(&changes)
+            ));
+        }
+        if loaded {
+            let after = able(self.game);
+            told.extend(changes::abilities("command", &before.0, &after.0));
+            told.extend(changes::abilities(
+                "tool for the narrator",
+                &before.1,
+                &after.1,
+            ));
+            self.files = now;
+        }
+        told.push(result);
+        if !changes.is_empty() {
+            told.push("(`!changes` shows it line by line.)".to_owned());
+            self.changes = changes;
+        }
+        told.join("\n")
+    }
+
+    /// Reads the files as the game's own from now on: nothing in them is news.
+    fn reading_files(mut self) -> Self {
+        self.files = self.folder().map(Snapshot::of).unwrap_or_default();
+        self
+    }
+
+    /// Opens Claude Code in a window of its own, and listens for what it does there
+    /// ([`Session::claude_news`]).
+    fn claude_in_a_window(&mut self, ask: &str) -> Result<(), String> {
+        let folder = self.folder_to_edit()?;
+        let visit = Visit::new();
+        crate::claude::in_a_window(&folder, ask, &visit)?;
+        self.visit = Some(visit);
+        Ok(())
+    }
+
+    /// Whether Claude Code was opened in a window: then [`Session::claude_news`] is worth
+    /// asking now and then.
+    pub fn claude_is_open(&self) -> bool {
+        self.visit.is_some()
+    }
+
+    /// If Claude Code, in its window, has finished answering: loads what it changed, and
+    /// returns what to show. `None` when there is nothing new.
+    pub fn claude_news(&mut self) -> Option<String> {
+        let said = self.visit.as_mut()?.news()?;
+        let now = self.folder().map(Snapshot::of).unwrap_or_default();
+        // Answers that change nothing can be read in its own window.
+        (now != self.files).then(|| self.back_from_claude(&said))
+    }
+
+    /// Loads what Claude Code changed. `said`: its last message. Returns what to show.
+    pub fn back_from_claude(&mut self, said: &str) -> String {
+        const LONGEST: usize = 1200;
+        let reloaded = self.reload();
+        if said.is_empty() {
+            return format!("(Back from Claude Code.)\n{reloaded}");
+        }
+        let mut short: String = said.chars().take(LONGEST).collect();
+        if short.len() < said.len() {
+            short.push('…');
+        }
+        format!("Claude Code: {short}\n\n{reloaded}")
+    }
+
+    /// Reads the scenario again and puts it into the game. The error says why it can't.
+    fn read_again(&mut self) -> Result<String, String> {
+        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
+            return Err("This game has no scenario folder.".to_owned());
         };
         let scenario = match Scenario::discover(&dir) {
             Ok(scenario) if scenario.errors.is_empty() => scenario,
             Ok(scenario) => {
-                return format!(
+                return Err(format!(
                     "Not reloaded, fix these first:\n  {}",
                     scenario.errors.join("\n  ")
-                );
+                ));
             }
-            Err(e) => return format!("Not reloaded: {e}"),
+            Err(e) => return Err(format!("Not reloaded: {e}")),
         };
         let seed = match State::seed(&scenario.docs) {
             Ok(seed) => seed,
             Err(errors) => {
                 let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
-                return format!("Not reloaded, fix these first:\n  {}", errors.join("\n  "));
+                return Err(format!(
+                    "Not reloaded, fix these first:\n  {}",
+                    errors.join("\n  ")
+                ));
             }
         };
         self.game.set_script_files(script_files(&scenario));
@@ -573,7 +687,7 @@ impl Session<'_> {
                 script_errors.join("; ")
             ));
         }
-        text
+        Ok(text)
     }
 
     /// `!` commands the frontend answers (the core answers `!state` and `!history`).
@@ -584,17 +698,17 @@ impl Session<'_> {
                 .map(|(_, usage, help)| format!("{usage:<38} {help}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            "claude" => {
-                let opened = self
-                    .folder_to_edit()
-                    .and_then(|folder| crate::claude::in_a_window(&folder, args));
-                match opened {
-                    Ok(()) => "Claude Code opens in a window of its own. When it has changed \
-                               something, `!reload` brings it into this game."
-                        .to_owned(),
-                    Err(e) => e,
-                }
-            }
+            "claude" => match self.claude_in_a_window(args) {
+                Ok(()) => "Claude Code opens in a window of its own. What it changes is \
+                               loaded into this game and shown here, each time it is done. \
+                               (`!reload` does it by hand.)"
+                    .to_owned(),
+                Err(e) => e,
+            },
+            "changes" => match self.changes.as_slice() {
+                [] => "Nothing was changed in the scenario's files while you played.".to_owned(),
+                changes => changes::lines(changes),
+            },
             "usage" => {
                 if self.dev.usage.is_empty() {
                     return "No narrator turns yet this session.".to_owned();

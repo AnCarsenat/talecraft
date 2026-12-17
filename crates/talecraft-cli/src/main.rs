@@ -408,7 +408,7 @@ fn main() -> ExitCode {
         Some(Command::Docs { which }) => docs(&which),
         Some(Command::Claude { scenario, ask }) => {
             let opened = resolve(&scenario).and_then(|folder| {
-                let status = claude::command(&folder, &ask.join(" ")).status();
+                let status = claude::command(&folder, &ask.join(" "), None).status();
                 status.map_err(|e| claude::trouble(&e))
             });
             match opened {
@@ -1440,13 +1440,10 @@ fn open_claude(session: &mut Session<'_>, ask: &str) -> String {
         Ok(folder) => folder,
         Err(e) => return e,
     };
-    match claude::command(&folder, ask).status() {
+    let mut visit = claude::Visit::new();
+    match claude::command(&folder, ask, Some(&visit)).status() {
         Err(e) => claude::trouble(&e),
-        Ok(_) => {
-            let loaded = session.handle("!reload", None).unwrap_or_default();
-            let loaded: Vec<String> = loaded.into_iter().map(|(_, text)| text).collect();
-            format!("(Back from Claude Code.)\n{}", loaded.join("\n"))
-        }
+        Ok(_) => session.back_from_claude(&visit.news().unwrap_or_default()),
     }
 }
 

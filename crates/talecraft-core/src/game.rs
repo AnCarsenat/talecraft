@@ -127,11 +127,16 @@ pub struct Completion {
 
 /// Developer commands (`!`): (completion, usage, help). `state` and `history` are
 /// answered by the core; the frontend answers the rest.
-pub const DEV_COMMANDS: [(&str, &str, &str); 14] = [
+pub const DEV_COMMANDS: [(&str, &str, &str); 15] = [
+    (
+        "!changes",
+        "!changes",
+        "What the last reload changed in the scenario's files, line by line.",
+    ),
     (
         "!claude ",
         "!claude [what to do]",
-        "Open this scenario in Claude Code. Its changes are loaded when you come back.",
+        "Open this scenario in Claude Code. Its changes are loaded and shown when it is done.",
     ),
     (
         "!tool ",
@@ -844,6 +849,14 @@ impl Game {
     pub fn commands(&self) -> Vec<String> {
         let commands = self.mechanics.commands().into_iter();
         commands.map(|spec| spec.name).collect()
+    }
+
+    /// The scenario's commands as they are typed, each with what it does.
+    pub fn command_help(&self) -> Vec<(String, String)> {
+        let commands = self.mechanics.commands().into_iter();
+        commands
+            .map(|spec| (format!("/{}", spec.syntax), spec.help))
+            .collect()
     }
 
     /// What can be done here and now, for frontends with buttons: say `/command name`.
