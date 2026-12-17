@@ -696,29 +696,29 @@ impl Mechanics {
         out
     }
 
-    /// What the player can do right here, ready to type: one line per command that takes
-    /// something there is.
-    pub(crate) fn possible_here(&self, state: &State, player: &str) -> Vec<String> {
+    /// What the player can do right here: each command that takes something there is, with
+    /// what it can take, as `(name, detail)`.
+    pub(crate) fn possible_here(
+        &self,
+        state: &State,
+        player: &str,
+    ) -> Vec<(CommandSpec, Vec<(String, String)>)> {
         // In the dark, the way you feel along isn't listed.
         let dark = location(state, player).is_some() && !can_see(state, player);
         let commands = self.commands().into_iter();
         commands
             .filter(|spec| !(dark && spec.takes == Takes::Exit))
             .filter_map(|spec| {
-                let what: Vec<String> = if spec.takes == Takes::Exit {
+                let what = if spec.takes == Takes::Exit {
                     let here = location(state, player)?;
                     let exits = ways(state, &here).into_iter();
                     exits
-                        .map(|way| match way.place {
-                            Some(place) => format!("{} ({place})", humanize(&way.name)),
-                            None => humanize(&way.name),
-                        })
+                        .map(|way| (humanize(&way.name), way.place.unwrap_or_default()))
                         .collect()
                 } else {
-                    let candidates = self.candidates(state, player, &spec.name).into_iter();
-                    candidates.map(|(name, _)| name).collect()
+                    self.candidates(state, player, &spec.name)
                 };
-                (!what.is_empty()).then(|| format!("/{} {}", spec.name, what.join(", ")))
+                (!what.is_empty()).then_some((spec, what))
             })
             .collect()
     }

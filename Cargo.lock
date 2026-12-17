@@ -3857,7 +3857,9 @@ name = "talecraft-godot"
 version = "0.0.1"
 dependencies = [
  "godot",
+ "serde_json",
  "talecraft-core",
+ "talecraft-session",
 ]
 
 [[package]]
@@ -3887,12 +3889,15 @@ dependencies = [
 name = "talecraft-session"
 version = "0.0.1"
 dependencies = [
+ "serde",
  "serde_json",
  "talecraft-ai",
  "talecraft-core",
  "talecraft-mcp",
  "talecraft-script",
+ "tempfile",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]

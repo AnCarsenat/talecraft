@@ -8,7 +8,7 @@ use talecraft_ai::agent::{Narrator, RetryError};
 use talecraft_ai::by_hand;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::provider::{Provider, ProviderError};
-use talecraft_core::game::{Completion, EntryKind, Game, Panel, Reply};
+use talecraft_core::game::{Completion, EntryKind, Game, Panel, Possible, Reply};
 use talecraft_core::library::data_dir;
 use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile};
 use talecraft_core::scenario::Scenario;
@@ -125,6 +125,11 @@ impl Session<'_> {
     /// The side panels now.
     pub fn panels(&self) -> Vec<Panel> {
         self.game.panels(PLAYER)
+    }
+
+    /// What can be done here and now, for buttons.
+    pub fn possible(&self) -> Vec<Possible> {
+        self.game.possible(PLAYER)
     }
 
     /// The narrator's label, e.g. `ollama · qwen3:14b`, if there is one.

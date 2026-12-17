@@ -1,9 +1,15 @@
 # Headless tests for the Godot client. Run by the gauntlet (stage 8):
-#   godot --headless --path godot -s tests/run.gd
-# Exits 0 when every check passes, 1 otherwise.
+#   godot --headless --path godot -s tests/run.gd -- --folder=<an empty folder>
+# Plays a game with the stand-in narrator, in a window and on a phone's screen, and
+# measures the layout. Exits 0 when every check passes, 1 otherwise.
 extends SceneTree
 
+const PHONE := Vector2i(390, 844)
+const WINDOW := Vector2i(1280, 800)
+const PATIENCE := 1500
+
 var failures := 0
+var main: Control
 
 
 func check(ok: bool, what: String) -> void:
@@ -14,30 +20,161 @@ func check(ok: bool, what: String) -> void:
 		failures += 1
 
 
+func until(done: Callable, what: String) -> void:
+	for i in PATIENCE:
+		if done.call():
+			return
+		await create_timer(0.01).timeout
+	check(false, what + " (waited too long)")
+
+
+func fit(window: Vector2i) -> void:
+	root.size = window
+	for i in 5:
+		await process_frame
+
+
+func say(line: String) -> void:
+	main.screen._say(line)
+	await until(func() -> bool: return not main.screen._busy, "an answer to " + line)
+	for i in 3:
+		await process_frame
+
+
+func story() -> String:
+	var text := ""
+	for line: Dictionary in main.screen._entries:
+		text += line.text + "\n"
+	return text
+
+
+# Every control inside `node` that is shown, with its place in the window.
+func shown(node: Node) -> Array[Control]:
+	var found: Array[Control] = []
+	for child in node.get_children():
+		if child is Control and child.is_visible_in_tree():
+			found.append(child)
+			found.append_array(shown(child))
+	return found
+
+
+# Nothing may stick out sideways (but what scrolls sideways), and what is pressed must be
+# big enough for a finger.
+func check_layout(where: String) -> void:
+	var wide: Array[String] = []
+	var small: Array[String] = []
+	for control in shown(main):
+		var parent := control.get_parent()
+		var scrolls := false
+		while parent is Control:
+			scrolls = scrolls or (parent is ScrollContainer and parent.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED)
+			parent = parent.get_parent()
+		var box := control.get_global_rect()
+		if not scrolls and (box.position.x < -1 or box.end.x > root.size.x + 1):
+			wide.append("%s %s" % [control.get_class(), box])
+		if control is Button and (box.size.y < 47 or box.size.x < 47):
+			small.append("%s %s" % [control.text, box.size])
+	check(wide.is_empty(), "%s: everything fits the width %s" % [where, wide.slice(0, 3)])
+	check(small.is_empty(), "%s: buttons are big enough to touch %s" % [where, small.slice(0, 3)])
+
+
 func _initialize() -> void:
 	print("Godot client tests")
-
+	var folder := ""
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--folder="):
+			folder = argument.trim_prefix("--folder=")
 	check(ClassDB.class_exists("TalecraftCore"), "the Rust extension registers TalecraftCore")
-	if not ClassDB.class_exists("TalecraftCore"):
+	check(not folder.is_empty(), "tests get a folder of their own (-- --folder=...)")
+	if failures > 0:
 		quit(1)
 		return
+	DirAccess.make_dir_recursive_absolute(folder)
+	var config := FileAccess.open(folder.path_join("config.toml"), FileAccess.WRITE)
+	config.store_string("[text.demo]\nprovider = \"mock\"\nmodel = \"stand-in\"\n")
+	config.close()
 
-	var core = ClassDB.instantiate("TalecraftCore")
-	var version: String = core.version()
-	check(version.split(".").size() == 3, "core version looks like x.y.z (got %s)" % version)
-
-	var reply: String = core.submit("hello")
-	check(reply.contains("not playable yet"), "plain input gets the not-playable-yet reply")
-	check(core.submit("/quit") == "", "/quit returns an empty reply (the client quits)")
-
-	var main: Node = load("res://main.tscn").instantiate()
+	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
-	await process_frame
-	var version_label: Label = main.get_node("%Version")
-	check(version_label.text.contains(version), "main screen shows the core version")
-	var input: LineEdit = main.get_node("%Input")
-	check(input.has_focus(), "the input line has focus")
+	check(main.core.version().split(".").size() == 3, "the core has a version")
+	check(main.core.ask("{\"do\":\"dance\"}") != "", "a request that makes no sense is refused")
+	await until(func() -> bool: return not main.menu.is_empty(), "the menu")
+
+	for size: Array in [["window", WINDOW], ["phone", PHONE]]:
+		await fit(size[1])
+		check(main.compact == (size[0] == "phone"), "menu on a %s: the right layout" % size[0])
+		check_layout("menu on a " + size[0])
+
+	# A game, on a phone, by tapping.
+	main.ask({"do": "new", "name": "lamp-and-key"})
+	await until(func() -> bool: return main.screen.get_script() == main.GameScreen and main.screen._title != "", "the game")
+	for i in 3:
+		await process_frame
+	check(story().contains("Cave mouth"), "the story opens")
+	check_layout("game on a phone")
+	var chips := []
+	for chip: Button in main.screen._tray.get_children():
+		chips.append(chip.text)
+	check("→ The hall" in chips, "ways out are there to tap %s" % [chips])
+	var take: Button = main.screen._tray.get_children().filter(func(b: Button) -> bool: return b.text == "Take brass lamp")[0]
+	take.pressed.emit()
+	await until(func() -> bool: return not main.screen._busy, "the lamp")
+	check(story().contains("Taken: brass lamp."), "a tap takes the lamp")
+
+	main.screen._open_drawer()
+	for i in 3:
+		await process_frame
+	check_layout("panels on a phone")
+	main.screen.go_back()
+	check(main.screen._drawer == null, "back closes the panels, not the game")
+
+	# The narrator, and the prefix of the voice that is chosen.
+	main.screen._entry.text = "I hum"
+	main.screen._submit()
+	await until(func() -> bool: return not main.screen._busy, "the narrator")
+	check(story().contains("(mock narrator)"), "the narrator answers")
+	check(main.screen._live == null, "the live text makes way for the final one")
+	main.screen._set_voice(2)
+	main.screen._entry.text = "who am I"
+	main.screen._submit()
+	await until(func() -> bool: return not main.screen._busy, "an answer")
+	check(story().contains("? who am I"), "Ask puts a ? before the line")
+	main.screen._set_voice(0)
+
+	# Turning the phone, and another look, keep the story.
+	var before := story()
+	await fit(WINDOW)
+	check(not main.compact and story() == before, "a wider window keeps the story")
+	check_layout("game in a window")
+	check(main.screen._side.get_child_count() >= 2, "the panels are beside the story")
+	main.set_look("parchment", 30, false)
+	await fit(PHONE)
+	check_layout("large text on a phone")
+	check(story() == before, "another look keeps the story")
+
+	main.screen._entry.text = "/dr"
+	main.screen._on_typed("/dr")
+	await until(func() -> bool: return main.screen._suggest.visible, "suggestions")
+	main.screen._suggest.get_child(0).get_child(0).pressed.emit()
+	check(main.screen._entry.text == "/drop ", "a suggestion fills the line (%s)" % main.screen._entry.text)
+
+	await say("/undo")
+	main.screen.go_back()
+	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen and main.menu.last != null, "the menu again")
+	check(main.menu.last != null and main.menu.last.title == "The Lamp and the Key", "the game can go on")
+	check_layout("menu with large text")
+
+	main.open_narrator()
+	await until(func() -> bool: return not main.screen._options.is_empty(), "the narrators")
+	for i in 3:
+		await process_frame
+	check_layout("narrators with large text")
+
+	var prose = load("res://ui/prose.gd")
+	check(prose.bbcode("**Run**, *now* [b]") == "[b]Run[/b], [i]now[/i] [lb]b]", "markdown becomes BBCode, BBCode doesn't")
+	check(prose.bbcode("2 * 3 * 4") == "2 * 3 * 4", "a lone star is a star")
 
 	main.queue_free()
+	await process_frame
 	print("%d failure(s)" % failures)
 	quit(1 if failures > 0 else 0)

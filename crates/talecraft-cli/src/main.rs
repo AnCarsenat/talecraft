@@ -22,9 +22,10 @@ use talecraft_core::world::start_player;
 use talecraft_mcp::Hub;
 use talecraft_script::rules;
 use talecraft_session::{
-    PlayOptions, Prepared, Session, add_rules, ago, attach_images, attach_mcp, choice_list, chosen,
-    has_key, improvise, improviser, latest_playable, load, open_library, open_library_in, prepare,
-    prepare_from_save, profile_label, resolve, runtime, scenario_exists, script_files, scripts_for,
+    NO_NARRATOR, PlayOptions, Prepared, Session, add_rules, ago, attach_images, attach_mcp,
+    choice_list, chosen, has_key, improvise, improviser, latest_playable, load, open_library,
+    open_library_in, prepare, prepare_from_save, profile_label, resolve, runtime, scenario_exists,
+    script_files, scripts_for,
 };
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
@@ -1287,7 +1288,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
         .clone()
         .or_else(Config::default_path)
         .is_some_and(|path| !path.exists());
-    if first_run && profile_label(&options) == "no narrator configured" {
+    if first_run && profile_label(&options) == NO_NARRATOR {
         match setup_narrator(&mut tui, &runtime, &options) {
             Ok(note) => message = note,
             Err(e) => {
@@ -1299,7 +1300,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
     }
     loop {
         let status = profile_label(&options);
-        if message.is_none() && status == "no narrator configured" {
+        if message.is_none() && status == NO_NARRATOR {
             message = Some(
                 "No narrator yet: choose Settings to set one up (commands work without it)."
                     .to_owned(),

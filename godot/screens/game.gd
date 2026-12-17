@@ -1,0 +1,522 @@
+# The story. A wide window has the panels beside it; on a phone they slide in. What can be
+# done here and now is there to tap, so nobody has to type commands.
+extends Control
+
+const Style = preload("res://ui/style.gd")
+const Prose = preload("res://ui/prose.gd")
+const PANEL_WIDTH := 280.0
+# How the input line starts: what it says, its prefix, what it does.
+const VOICES := [
+	["Act", "", "Say or do something"],
+	["Direct", "@ ", "Change the story or its rules"],
+	["Ask", "? ", "Ask the narrator something"],
+	["Narrate", "~ ", "Write a piece of the story yourself"],
+]
+
+var main: Control
+var _title := ""
+var _entries: Array = []
+var _screen := {}
+var _busy := false
+var _can_stop := false
+var _voice := 0
+var _picked := ""
+var _typed: Array[String] = []
+var _recall := -1
+var _follow := true
+
+var _scroll: ScrollContainer
+var _story: VBoxContainer
+var _live: RichTextLabel
+var _scene: TextureRect
+var _choices: VBoxContainer
+var _tray: HBoxContainer
+var _tray_scroll: ScrollContainer
+var _suggest: PanelContainer
+var _entry: LineEdit
+var _voice_button: Button
+var _send: Button
+var _status: Label
+var _drawer: Control
+var _side: VBoxContainer
+var _more: PopupMenu
+
+
+func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	redraw()
+
+
+func on_event(event: Dictionary) -> void:
+	match event.event:
+		"opened":
+			_title = event.title
+			_entries = event.screen.entries
+			_take(event.screen)
+			redraw()
+		"busy":
+			_set_busy(true, event.can_stop, event.what)
+		"live":
+			_show_live(event.text)
+		"said":
+			_set_busy(false, false, "")
+			_drop_live()
+			if event.screen.fresh:
+				_entries = []
+				for child in _story.get_children():
+					child.queue_free()
+			_take(event.screen)
+			for line: Dictionary in event.screen.entries:
+				_entries.append(line)
+				_add(line)
+			_show_around()
+		"completions":
+			if event.text == _entry.text:
+				_show_suggestions(event.items)
+		"error":
+			_set_busy(false, false, "")
+
+
+func _take(screen: Dictionary) -> void:
+	_screen = screen
+	_picked = ""
+
+
+# Builds everything again: after a turn of the phone, or another look.
+func redraw() -> void:
+	var typed := _entry.text if _entry != null else ""
+	for child in get_children():
+		child.queue_free()
+	_live = null
+	_drawer = null
+	var c: Dictionary = main.colours()
+
+	var frame := VBoxContainer.new()
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.add_theme_constant_override("separation", 0)
+	add_child(frame)
+	frame.add_child(_bar(c))
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 0)
+	frame.add_child(body)
+	var main_column := VBoxContainer.new()
+	main_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(main_column)
+	_side = VBoxContainer.new()
+	if not main.compact:
+		var edge := MarginContainer.new()
+		edge.custom_minimum_size.x = PANEL_WIDTH
+		for side: String in ["margin_right", "margin_bottom"]:
+			edge.add_theme_constant_override(side, 16)
+		edge.add_child(_side)
+		body.add_child(edge)
+
+	_scene = TextureRect.new()
+	_scene.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_scene.hide()
+	main_column.add_child(_margins(_scene, 0))
+
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.get_v_scroll_bar().changed.connect(_stay_at_end)
+	_scroll.get_v_scroll_bar().value_changed.connect(_look_where)
+	main_column.add_child(_scroll)
+	_story = VBoxContainer.new()
+	_story.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_story.add_theme_constant_override("separation", 18)
+	var page := _margins(_story, 12)
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(page)
+
+	_choices = VBoxContainer.new()
+	_choices.add_theme_constant_override("separation", 8)
+	main_column.add_child(_margins(_choices, 0))
+	_tray_scroll = ScrollContainer.new()
+	_tray_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tray_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_tray_scroll.custom_minimum_size.y = Style.TOUCH
+	_tray = HBoxContainer.new()
+	_tray.add_theme_constant_override("separation", 8)
+	_tray_scroll.add_child(_tray)
+	main_column.add_child(_margins(_tray_scroll, 0))
+	_suggest = PanelContainer.new()
+	_suggest.hide()
+	main_column.add_child(_margins(_suggest, 0))
+	main_column.add_child(_margins(_input_row(c), 8))
+
+	for line: Dictionary in _entries:
+		_add(line, true)
+	_follow = true
+	_show_around()
+	_entry.text = typed
+	_set_busy(_busy, _can_stop, _status.text)
+
+
+func _bar(c: Dictionary) -> Control:
+	var bar := HBoxContainer.new()
+	var leave := _quiet("‹ Leave", go_back)
+	bar.add_child(leave)
+	var title := Style.label(_title, "heading", c, main.text_size)
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bar.add_child(title)
+	if main.compact:
+		bar.add_child(_quiet("You", _open_drawer))
+	var more := MenuButton.new()
+	more.text = "More"
+	more.flat = false
+	more.theme_type_variation = "Quiet"
+	more.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+	_more = more.get_popup()
+	for item: String in ["Tell the last turn again", "Other version", "Take it back", "Give me a hint", "Draw this scene", "All commands", "Look"]:
+		_more.add_item(item)
+	_more.index_pressed.connect(func(index: int) -> void:
+		if index == 6:
+			main.open_look()
+		else:
+			_say(["/retry", "/alt", "/undo", "/hint", "/illustrate", "/help"][index]))
+	bar.add_child(more)
+	return _margins(bar, 4)
+
+
+func _input_row(c: Dictionary) -> Control:
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 4)
+	_status = Style.label("", "small", c, main.text_size)
+	column.add_child(_status)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	column.add_child(row)
+	_voice_button = Button.new()
+	_voice_button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+	_voice_button.pressed.connect(func() -> void: _set_voice((_voice + 1) % VOICES.size()))
+	row.add_child(_voice_button)
+	_entry = LineEdit.new()
+	_entry.custom_minimum_size.y = Style.TOUCH
+	_entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_entry.keep_editing_on_text_submit = true
+	_entry.accessibility_name = "What you say or do"
+	_entry.text_submitted.connect(func(_text: String) -> void: _submit())
+	_entry.text_changed.connect(_on_typed)
+	row.add_child(_entry)
+	_send = Button.new()
+	_send.theme_type_variation = "Primary"
+	_send.custom_minimum_size = Vector2(72, Style.TOUCH)
+	_send.pressed.connect(func() -> void:
+		if _busy:
+			main.core.stop()
+		else:
+			_submit())
+	row.add_child(_send)
+	_set_voice(_voice)
+	return column
+
+
+func _margins(inside: Control, vertical: int) -> MarginContainer:
+	var margin := MarginContainer.new()
+	var side := 12 if main.compact else 24
+	for name_: String in ["margin_left", "margin_right"]:
+		margin.add_theme_constant_override(name_, side)
+	for name_: String in ["margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(name_, vertical)
+	margin.add_child(inside)
+	return margin
+
+
+func _quiet(text: String, pressed: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.theme_type_variation = "Quiet"
+	button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+	button.pressed.connect(pressed)
+	return button
+
+
+func go_back() -> void:
+	if _drawer != null:
+		_close_drawer()
+	elif _busy and _can_stop:
+		main.core.stop()
+	else:
+		main.ask({"do": "leave"})
+
+
+# --- What is on screen ---------------------------------------------------------------
+
+func _add(line: Dictionary, at_once := false) -> void:
+	if line.kind == "image":
+		_show_scene(line)
+	var entry := Prose.entry(line, main.colours(), main.text_size)
+	_story.add_child(entry)
+	if main.motion and not at_once:
+		entry.modulate.a = 0.0
+		create_tween().tween_property(entry, "modulate:a", 1.0, 0.15)
+
+
+# The newest picture stays above the story while it scrolls, where there is room for it.
+func _show_scene(line: Dictionary) -> void:
+	if main.compact:
+		return
+	var texture := Prose.load_picture(line.get("picture", ""))
+	if texture != null:
+		_scene.texture = texture
+		_scene.accessibility_name = line.text
+		_scene.custom_minimum_size.y = size.y * 0.3
+		_scene.show()
+
+
+func _show_live(text: String) -> void:
+	if text.is_empty():
+		return
+	if _live == null:
+		_live = Prose.narration("", main.colours(), main.text_size)
+		_story.add_child(_live)
+	_live.text = Prose.bbcode(text)
+
+
+func _drop_live() -> void:
+	if _live != null:
+		_story.remove_child(_live)
+		_live.queue_free()
+		_live = null
+
+
+# Follows the story as it grows, unless the reader scrolled up.
+func _stay_at_end() -> void:
+	if _follow:
+		_scroll.scroll_vertical = int(_scroll.get_v_scroll_bar().max_value)
+
+
+func _look_where(_value: float) -> void:
+	var bar := _scroll.get_v_scroll_bar()
+	_follow = bar.value + bar.page >= bar.max_value - 80.0
+
+
+# Choices, actions and panels: what surrounds the story.
+func _show_around() -> void:
+	for child in _choices.get_children():
+		child.queue_free()
+	var choices: Array = _screen.get("choices", [])
+	for i in choices.size():
+		var button := Button.new()
+		button.text = choices[i]
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.custom_minimum_size.y = Style.TOUCH
+		button.pressed.connect(_say.bind(str(i + 1), choices[i]))
+		_choices.add_child(button)
+	_show_tray()
+	_fill_panels(_side)
+
+
+func _show_tray() -> void:
+	for child in _tray.get_children():
+		child.queue_free()
+	var all: Array = _screen.get("actions", [])
+	# Ways out first: they are what is tapped most.
+	var actions := all.filter(func(a: Dictionary) -> bool: return a.moves)
+	actions.append_array(all.filter(func(a: Dictionary) -> bool: return not a.moves))
+	_tray_scroll.get_parent().visible = not actions.is_empty()
+	_tray_scroll.scroll_horizontal = 0
+	for action: Dictionary in actions:
+		if _picked == action.command:
+			_chip("‹", func() -> void:
+				_picked = ""
+				_show_tray())
+			for what: Array in action.what:
+				_chip(what[0], _say.bind("/%s %s" % [action.command, what[0]]), what[1])
+			return
+	for action: Dictionary in actions:
+		var verb: String = action.command.capitalize()
+		if action.moves:
+			for what: Array in action.what:
+				_chip("→ " + (what[1] if what[1] else what[0]), _say.bind("/%s %s" % [action.command, what[0]]), what[0])
+		elif action.what.size() == 1:
+			_chip("%s %s" % [verb, action.what[0][0]], _say.bind("/%s %s" % [action.command, action.what[0][0]]), action.help)
+		else:
+			_chip(verb + "…", func() -> void:
+				_picked = action.command
+				_show_tray(), action.help)
+
+
+func _chip(text: String, pressed: Callable, about := "") -> void:
+	var chip := Button.new()
+	chip.text = text
+	chip.tooltip_text = about
+	chip.theme_type_variation = "Chip"
+	chip.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+	chip.mouse_filter = Control.MOUSE_FILTER_PASS
+	chip.disabled = _busy
+	chip.pressed.connect(pressed)
+	_tray.add_child(chip)
+
+
+func _fill_panels(into: VBoxContainer) -> void:
+	for child in into.get_children():
+		child.queue_free()
+	var c: Dictionary = main.colours()
+	for panel: Array in _screen.get("panels", []):
+		var card := PanelContainer.new()
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 4)
+		card.add_child(column)
+		column.add_child(Style.label(panel[0], "small", c, main.text_size))
+		for text: String in panel[1]:
+			column.add_child(Style.label(text, "body", c, main.text_size))
+		into.add_child(card)
+	if _screen.get("narrator", "") != "":
+		into.add_child(Style.label("Narrated by " + _screen.narrator, "small", c, main.text_size))
+
+
+func _open_drawer() -> void:
+	if _drawer != null:
+		return
+	var c: Dictionary = main.colours()
+	_drawer = ColorRect.new()
+	_drawer.color = Color(c.deep, 0.65)
+	_drawer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_drawer.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed:
+			_close_drawer())
+	add_child(_drawer)
+	var sheet := PanelContainer.new()
+	sheet.add_theme_stylebox_override("panel", Style.box(c.ground, 0, c.edge))
+	var width := minf(size.x * 0.82, 340.0)
+	sheet.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	sheet.offset_left = -width
+	_drawer.add_child(sheet)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sheet.add_child(scroll)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(column)
+	_fill_panels(column)
+	if main.motion:
+		_drawer.modulate.a = 0.0
+		create_tween().tween_property(_drawer, "modulate:a", 1.0, 0.12)
+
+
+func _close_drawer() -> void:
+	_drawer.queue_free()
+	_drawer = null
+
+
+# --- Typing --------------------------------------------------------------------------
+
+func _set_voice(which: int) -> void:
+	_voice = which
+	_voice_button.text = VOICES[which][0]
+	_voice_button.tooltip_text = "Tap to change: " + ", ".join(VOICES.map(func(v: Array) -> String: return v[0]))
+	_entry.placeholder_text = VOICES[which][2]
+
+
+func _set_busy(busy: bool, can_stop: bool, what: String) -> void:
+	_busy = busy
+	_can_stop = can_stop
+	_status.text = what
+	_status.visible = not what.is_empty()
+	_send.text = "Stop" if busy else "Send"
+	_send.disabled = busy and not can_stop
+	for group: Node in [_choices, _tray]:
+		for button: Button in group.get_children():
+			button.disabled = busy
+	if not busy and not DisplayServer.is_touchscreen_available():
+		_entry.grab_focus.call_deferred()
+
+
+func _submit() -> void:
+	var text := _entry.text.strip_edges()
+	if text.is_empty() or _busy:
+		return
+	# A line that brings its own prefix keeps it.
+	var plain := not (text[0] in "/@?~!#")
+	_say(VOICES[_voice][1] + text if plain else text)
+	_entry.clear()
+	_suggest.hide()
+
+
+# Says a line. `shown` is what it looks like, if not the line itself.
+func _say(line: String, shown := "") -> void:
+	if _busy:
+		return
+	var said := {"kind": "player", "text": shown if shown else line}
+	_entries.append(said)
+	_follow = true
+	_add(said)
+	if shown.is_empty() and (_typed.is_empty() or _typed[-1] != line):
+		_typed.append(line)
+	_recall = -1
+	_set_busy(true, false, "")
+	main.ask({"do": "say", "line": line})
+
+
+func _on_typed(text: String) -> void:
+	_recall = -1
+	if text.begins_with("/") or text.begins_with("!"):
+		main.ask({"do": "complete", "text": text})
+	else:
+		_suggest.hide()
+
+
+func _show_suggestions(items: Array) -> void:
+	for child in _suggest.get_children():
+		_suggest.remove_child(child)
+		child.queue_free()
+	_suggest.visible = not items.is_empty()
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 2)
+	_suggest.add_child(column)
+	for item: Dictionary in items.slice(0, 4 if main.compact else 6):
+		var button := _quiet(item.label + ("   " + item.detail if item.detail else ""), func() -> void:
+			_take_suggestion(item.text))
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.focus_mode = Control.FOCUS_NONE
+		column.add_child(button)
+
+
+func _take_suggestion(text: String) -> void:
+	_entry.text = text
+	_entry.caret_column = text.length()
+	_entry.grab_focus()
+	_on_typed(text)
+
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed) or get_viewport().gui_get_focus_owner() != _entry:
+		return
+	var items := _suggest.get_child(0).get_children() if _suggest.visible else []
+	if event.keycode == KEY_TAB and not items.is_empty():
+		items[0].pressed.emit()
+	elif event.keycode == KEY_UP and not _typed.is_empty():
+		_recall = _typed.size() - 1 if _recall < 0 else maxi(0, _recall - 1)
+		_entry.text = _typed[_recall]
+		_entry.caret_column = _entry.text.length()
+	elif event.keycode == KEY_Z and event.ctrl_pressed and _entry.text.is_empty():
+		_say("/undo")
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.is_pressed():
+		return
+	if event.keycode == KEY_ESCAPE:
+		go_back() if _drawer != null or _busy else _suggest.hide()
+	elif event.keycode == KEY_F1:
+		_say("/help")
+	elif event.ctrl_pressed and event.keycode == KEY_R:
+		_say("/retry")
+	else:
+		return
+	get_viewport().set_input_as_handled()
+

@@ -8,12 +8,17 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
 talecraft-ai.workspace = true
 talecraft-core.workspace = true
 talecraft-mcp.workspace = true
 talecraft-script.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true

@@ -58,8 +58,27 @@ pub struct Library {
     mine: PathBuf,
 }
 
-/// `$XDG_DATA_HOME/talecraft`, or `~/.local/share/talecraft`.
+/// One folder for everything, where there is no home folder: an app's own storage on a
+/// phone.
+static ONE_FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keeps scenarios, saves, pictures and the config in `folder` from now on. Call it once,
+/// before anything else; later calls change nothing.
+pub fn keep_everything_in(folder: PathBuf) {
+    let _ = ONE_FOLDER.set(folder);
+}
+
+/// The folder set with [`keep_everything_in`].
+pub fn one_folder() -> Option<&'static Path> {
+    ONE_FOLDER.get().map(PathBuf::as_path)
+}
+
+/// `$XDG_DATA_HOME/talecraft`, or `~/.local/share/talecraft` (or see
+/// [`keep_everything_in`]).
 pub fn data_dir() -> Option<PathBuf> {
+    if let Some(folder) = one_folder() {
+        return Some(folder.to_path_buf());
+    }
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
