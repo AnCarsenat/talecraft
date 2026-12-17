@@ -159,7 +159,7 @@ fn setup(
     model: Option<String>,
     base_url: Option<String>,
 ) -> Result<String, String> {
-    let runtime = crate::runtime()?;
+    let runtime = talecraft_session::runtime()?;
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut out = io::stdout();

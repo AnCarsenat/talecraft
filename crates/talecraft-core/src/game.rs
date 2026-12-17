@@ -63,6 +63,21 @@ pub enum Reply {
     Model(Option<String>),
 }
 
+/// What a transcript entry is, which decides its style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    /// The player's own line, as typed.
+    Player,
+    /// The narrator's prose.
+    Narration,
+    /// A deterministic game reply (command results, help).
+    System,
+    /// A tool call shown with `--show-tools` (`⚙ ...`).
+    Tool,
+    /// A picture; the text is its alt text.
+    Image,
+}
+
 /// One autocompletion suggestion for the input line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Completion {

@@ -19,6 +19,7 @@ talecraft-ai.workspace = true
 talecraft-core.workspace = true
 talecraft-mcp.workspace = true
 talecraft-script.workspace = true
+talecraft-session.workspace = true
 talecraft-tui.workspace = true
 ratatui.workspace = true
 tokio.workspace = true

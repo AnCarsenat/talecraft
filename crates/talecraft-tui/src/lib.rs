@@ -25,6 +25,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Padding, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+pub use talecraft_core::game::EntryKind;
 use talecraft_core::game::{Completion, Panel};
 use talecraft_core::input::{Input, hint, parse};
 
@@ -40,21 +41,6 @@ const PANEL_WIDTH: u16 = 30;
 const SCROLL_STEP: usize = 10;
 /// Lines per wheel notch. Touchpads send many notches, so it stays small.
 const WHEEL_STEP: isize = 2;
-
-/// What a transcript entry is, which decides its style.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryKind {
-    /// The player's own line, as typed.
-    Player,
-    /// The narrator's prose.
-    Narration,
-    /// A deterministic game reply (command results, help).
-    System,
-    /// A tool call shown with `--show-tools` (`⚙ ...`).
-    Tool,
-    /// A picture; the text is its alt text. Add one with [`App::push_image`].
-    Image,
-}
 
 /// One transcript entry.
 #[derive(Debug, Clone, PartialEq, Eq)]

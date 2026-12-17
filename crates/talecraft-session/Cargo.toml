@@ -1,0 +1,19 @@
+[package]
+name = "talecraft-session"
+description = "A game as a player has it, for any frontend: library, saves, and typed lines in, transcript out."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+talecraft-ai.workspace = true
+talecraft-core.workspace = true
+talecraft-mcp.workspace = true
+talecraft-script.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
