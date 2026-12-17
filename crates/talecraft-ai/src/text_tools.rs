@@ -25,6 +25,11 @@ pub fn to_text_request(request: &ChatRequest) -> ChatRequest {
             Role::Assistant if !message.tool_calls.is_empty() => {
                 let mut content = message.content.trim().to_owned();
                 for call in &message.tool_calls {
+                    if call.name == ToolCall::UNREADABLE {
+                        let written = &call.arguments;
+                        content.push_str(&format!("\n<tool_call>{written}</tool_call>"));
+                        continue;
+                    }
                     let arguments: Value =
                         serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
                     // `name` first, as in the instructions (a JSON map would sort it).
@@ -103,7 +108,8 @@ pub(crate) fn describe(tool: &ToolSpec) -> String {
 }
 
 /// Takes `<tool_call>` blocks out of a reply's text and makes them tool calls. Blocks
-/// that are not valid calls stay in the text.
+/// that can't be read become [`ToolCall::UNREADABLE`] ones: the player must not see them,
+/// and the model is asked to write them again.
 pub fn parse_reply(mut response: ChatResponse) -> ChatResponse {
     const OPEN: &str = "<tool_call>";
     const CLOSE: &str = "</tool_call>";
@@ -111,23 +117,18 @@ pub fn parse_reply(mut response: ChatResponse) -> ChatResponse {
     let mut rest = response.text.as_str();
     let mut calls = Vec::new();
     while let Some(start) = rest.find(OPEN) {
-        let Some(len) = rest[start + OPEN.len()..].find(CLOSE) else {
-            break;
-        };
-        let inner = &rest[start + OPEN.len()..start + OPEN.len() + len];
-        let end = start + OPEN.len() + len + CLOSE.len();
-        match parse_call(inner) {
-            Some((name, arguments)) => {
-                text.push_str(&rest[..start]);
-                calls.push(ToolCall {
-                    id: format!("text_call_{}", response.tool_calls.len() + calls.len() + 1),
-                    name,
-                    arguments,
-                });
-            }
-            None => text.push_str(&rest[..end]),
-        }
-        rest = &rest[end..];
+        text.push_str(&rest[..start]);
+        let block = &rest[start + OPEN.len()..];
+        // Without an end it was the last thing written.
+        let (inner, after) = block.split_once(CLOSE).unwrap_or((block, ""));
+        let (name, arguments) = parse_call(inner)
+            .unwrap_or_else(|| (ToolCall::UNREADABLE.to_owned(), inner.trim().to_owned()));
+        calls.push(ToolCall {
+            id: format!("text_call_{}", response.tool_calls.len() + calls.len() + 1),
+            name,
+            arguments,
+        });
+        rest = after;
     }
     text.push_str(rest);
     if !calls.is_empty() {
@@ -145,7 +146,7 @@ fn parse_call(inner: &str) -> Option<(String, String)> {
         .map(|s| s.trim_end().trim_end_matches("```"))
         .unwrap_or(inner)
         .trim();
-    let value: Value = serde_json::from_str(inner).ok()?;
+    let value = read_json(inner)?;
     let name = value.get("name")?.as_str()?.to_owned();
     let arguments = value.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let arguments = match arguments {
@@ -153,6 +154,31 @@ fn parse_call(inner: &str) -> Option<(String, String)> {
         other => other.to_string(),
     };
     Some((name, arguments))
+}
+
+/// JSON as models write it: new lines and tabs inside strings (a whole script, often), and
+/// a bracket too many at the end, are understood.
+fn read_json(text: &str) -> Option<Value> {
+    let mut clean = String::with_capacity(text.len());
+    let (mut in_string, mut escaped) = (false, false);
+    for c in text.chars() {
+        match c {
+            '\n' if in_string => clean.push_str("\\n"),
+            '\r' if in_string => {}
+            '\t' if in_string => clean.push_str("\\t"),
+            _ => clean.push(c),
+        }
+        if c == '"' && !escaped {
+            in_string = !in_string;
+        }
+        escaped = in_string && c == '\\' && !escaped;
+    }
+    let mut values = serde_json::Deserializer::from_str(&clean).into_iter::<Value>();
+    let value = values.next()?.ok()?;
+    let rest = clean[values.byte_offset()..].trim();
+    rest.chars()
+        .all(|c| matches!(c, '}' | ']'))
+        .then_some(value)
 }
 
 /// Whether an error from the server means the model doesn't do native tool calls.

@@ -91,10 +91,73 @@ fn calls_are_parsed_out_of_the_reply_text() {
 }
 
 #[test]
-fn broken_calls_stay_as_text() {
-    let parsed = parse_reply(ChatResponse::text("Hmm <tool_call>{not json}</tool_call>"));
-    assert!(parsed.tool_calls.is_empty());
-    assert!(parsed.text.contains("{not json}"));
+fn broken_calls_are_not_text_for_the_player_and_are_sent_back_as_written() {
+    for (reply, written) in [
+        ("Hmm <tool_call>{not json}</tool_call> so.", "{not json}"),
+        (
+            "Hmm <tool_call>{\"args\": 1}</tool_call> so.",
+            "{\"args\": 1}",
+        ),
+        (
+            "Hmm  so.<tool_call>{\"name\": \"look\", ",
+            "{\"name\": \"look\",",
+        ),
+    ] {
+        let parsed = parse_reply(ChatResponse::text(reply));
+        assert_eq!(parsed.text, "Hmm  so.");
+        let call = &parsed.tool_calls[0];
+        assert_eq!(call.name, ToolCall::UNREADABLE);
+        assert_eq!(call.arguments, written);
+        assert!(call.unreadable().unwrap().contains("Make the call again"));
+
+        let mut request = request();
+        request.messages.push(Message::from_response(&parsed));
+        let problem = call.unreadable().unwrap();
+        request
+            .messages
+            .push(Message::tool_error(call.id.clone(), problem));
+        let sent = to_text_request(&request).messages;
+        assert!(sent[sent.len() - 2].content.contains(written));
+        assert!(
+            sent[sent.len() - 1]
+                .content
+                .starts_with("<tool_error name=\"tool_call\">")
+        );
+    }
+}
+
+#[test]
+fn near_json_is_understood() {
+    let script = "tc.command{\n\tname = \"dig\",\n}";
+    let quoted = script.replace('"', "\\\"");
+    for block in [
+        format!(
+            "{{\"name\": \"mechanic\",\n \"arguments\": {{\"script\": \"{quoted}\"}}}}</tool_call>"
+        ),
+        format!(
+            "{{\"name\": \"mechanic\", \"arguments\": {{\"script\": \"{quoted}\"}}}}}}</tool_call>"
+        ),
+        format!("{{\"name\": \"mechanic\", \"arguments\": {{\"script\": \"{quoted}\"}}}}"),
+    ] {
+        let parsed = parse_reply(ChatResponse::text(format!("<tool_call>{block}")));
+        let call = &parsed.tool_calls[0];
+        assert_eq!((call.name.as_str(), call.unreadable()), ("mechanic", None));
+        let arguments: serde_json::Value = serde_json::from_str(&call.arguments).unwrap();
+        assert_eq!(arguments["script"], script);
+    }
+    let nothing = ToolCall {
+        id: "c".into(),
+        name: "look".into(),
+        arguments: String::new(),
+    };
+    assert_eq!(nothing.unreadable(), None, "no arguments is fine");
+    let two = "<tool_call>{\"name\": \"a\"} {\"name\": \"b\"}</tool_call>";
+    let parsed = parse_reply(ChatResponse::text(two));
+    assert_eq!(
+        parsed.tool_calls[0].name,
+        ToolCall::UNREADABLE,
+        "half of it isn't it"
+    );
 }
 
 fn profile(server: &MockServer, tools: Option<&str>) -> Provider {

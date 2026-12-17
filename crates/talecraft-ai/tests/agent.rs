@@ -1292,3 +1292,36 @@ async fn the_story_goes_on_by_itself_with_the_players_note_in_mind() {
     );
     assert!(!sent[2].contains("They want") && !sent[2].contains("keep in mind"));
 }
+
+#[tokio::test]
+async fn a_call_that_cannot_be_read_is_asked_for_again() {
+    use talecraft_ai::chat::ToolCall;
+    let mut broken = ChatResponse::tool_call("c1", "run_command", json!({}));
+    broken.tool_calls[0].arguments = "{\"command\": \"/take lamp".into();
+    broken.tool_calls.push(ToolCall {
+        id: "c2".into(),
+        name: ToolCall::UNREADABLE.into(),
+        arguments: "{oops}".into(),
+    });
+    let (mut game, mut narrator, mock) = setup(vec![
+        broken,
+        ChatResponse::tool_call("c3", "run_command", json!({ "command": "/take lamp" })),
+        ChatResponse::text("You have it."),
+    ]);
+    let turn = narrator
+        .turn(&mut game, "ana", &story("I take the lamp"))
+        .await
+        .unwrap();
+    assert_eq!(turn.narration, "You have it.");
+    assert_eq!(turn.tool_lines.len(), 3);
+    assert!(turn.tool_lines[0].contains("could not be read"));
+    assert_eq!(turn.tool_lines[2], "⚙ /take lamp → Taken: brass lamp.");
+    let sent = &mock.requests()[1].messages;
+    let problems: Vec<_> = sent.iter().filter(|m| m.is_error).collect();
+    assert_eq!(problems.len(), 2);
+    assert!(
+        problems[0]
+            .content
+            .contains("The arguments of `run_command`")
+    );
+}

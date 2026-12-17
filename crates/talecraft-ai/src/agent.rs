@@ -550,6 +550,11 @@ impl Narrator {
             // E. Run the tools, report results back.
             messages.push(Message::from_response(&response));
             for call in &response.tool_calls {
+                if let Some(problem) = call.unreadable() {
+                    tool_lines.push(format!("⚙ {} ✗ could not be read", call.name));
+                    messages.push(Message::tool_error(call.id.clone(), problem));
+                    continue;
+                }
                 if !read_only && let Some(hub) = self.mcp.as_ref().filter(|h| h.has(&call.name)) {
                     let args: Value =
                         serde_json::from_str(&call.arguments).unwrap_or_else(|_| json!({}));
@@ -864,7 +869,9 @@ impl Narrator {
             }
             messages.push(Message::from_response(&response));
             for tool_call in &response.tool_calls {
-                let result = if allowed.iter().any(|t| t.name == tool_call.name) {
+                let result = if let Some(problem) = tool_call.unreadable() {
+                    problem
+                } else if allowed.iter().any(|t| t.name == tool_call.name) {
                     run_tool(game, &seen, "", tool_call, true, &mut unused, &mut scratch)
                 } else {
                     format!(

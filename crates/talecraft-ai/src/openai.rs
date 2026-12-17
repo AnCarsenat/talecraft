@@ -307,7 +307,7 @@ fn message_json(message: &Message) -> Value {
             .iter()
             .map(|c| {
                 json!({ "id": c.id, "type": "function",
-                        "function": { "name": c.name, "arguments": c.arguments } })
+                        "function": { "name": c.name, "arguments": sendable(&c.arguments) } })
             })
             .collect();
     }
@@ -359,4 +359,12 @@ fn parse_reply(text: &str) -> Result<ChatResponse, String> {
         usage,
         raw: None,
     })
+}
+
+/// Arguments to replay. Servers refuse a request with broken ones, even old ones.
+fn sendable(arguments: &str) -> &str {
+    match serde_json::from_str::<Value>(arguments) {
+        Ok(_) => arguments,
+        Err(_) => "{}",
+    }
 }

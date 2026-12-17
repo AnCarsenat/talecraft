@@ -116,6 +116,36 @@ pub struct ToolCall {
     pub arguments: String,
 }
 
+impl ToolCall {
+    /// The name of a call written as text that could not be read. Its `arguments` are
+    /// what was written.
+    pub const UNREADABLE: &str = "tool_call";
+
+    /// What to tell the model when the call can't be read, so that it writes it again.
+    pub fn unreadable(&self) -> Option<String> {
+        // Some servers send nothing for a tool without arguments.
+        if self.name != Self::UNREADABLE && self.arguments.trim().is_empty() {
+            return None;
+        }
+        let error = serde_json::from_str::<Value>(&self.arguments).err();
+        let written = if self.name == Self::UNREADABLE {
+            "The tool call".to_owned()
+        } else if error.is_some() {
+            format!("The arguments of `{}`", self.name)
+        } else {
+            return None;
+        };
+        let why = error.map_or("it has no \"name\"".to_owned(), |e| {
+            format!("not valid JSON: {e}")
+        });
+        Some(format!(
+            "error: nothing was done. {written} could not be read ({why}). Inside strings, \
+             write \\n for a new line and \\\" for a quote. Make the call again, corrected, and \
+             don't mention this to the player."
+        ))
+    }
+}
+
 /// What to send.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChatRequest {
