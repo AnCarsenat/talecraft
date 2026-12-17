@@ -150,9 +150,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: hot reload of scenario files
 - [ ] feat: `debug` mode: state inspector, event log viewer, raw prompt viewer per agent, `/debug mixins <target>`
 - [ ] feat: scenario mode locks (`[modes] allowed = [...]`)
-- [x] feat: open games: anything typed into the menu starts one, with no kind of game given (replaces Improvise)
+- [x] feat: + New scenario: made in the game screen by saying what it should be, any kind of game (replaces Improvise)
+- [x] feat: `!claude` and `talecraft claude`: work on a scenario in Claude Code
 - [x] feat: scripts can have a screen with keys and a clock (`tc.screen`), in the terminal and Godot
-- [ ] feat: `!keep` in an open game also keeps its world, not only its mechanics
+- [x] feat: a scenario made in a game is saved whole: world, notes, scripts, title (`save_scenario`, `!keep`)
 - [x] feat: Improvise writes mechanics too: guards, locks, danger, tools for the narrator (tried before they are written)
 - [x] feat: Improvise: no scenario, the narrator builds one (`create_scenario`, checked, written as a normal folder)
 - [ ] feat: `talecraft new <name> --level N` scaffolder

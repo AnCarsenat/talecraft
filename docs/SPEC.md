@@ -196,27 +196,40 @@ Discovery rules:
 - Files and folders starting with `.` or `_` are ignored, as is anything matched by
   `.talecraftignore` (gitignore syntax).
 
-### 5.0 Open games
+### 5.0 New scenarios, made in the game
 
-Anything typed into the main menu that isn't a command starts an **open game**, with that line
-as its first (`talecraft chat <line>` does the same). Nothing is given: no genre, map, goal or
-ending. It can become a romance, a role-playing game, a fight, a card game, a quiz, or only a
-talk.
+**New game** starts with **+ New scenario** (`/new scenario [what]` in the main menu, `talecraft
+new [what]`). It opens the same screen a game is played in, with nothing in it but a question:
+what should it be? The player says so, the narrator makes it, and it is played right there. What
+is typed into the New game list and names nothing in it is taken as the idea.
 
-- `open: true` in a scenario's data makes it one (`/world/open`), so authors can start from a
-  half-finished idea too.
+- It is an **open game**: `open: true` in a scenario's data (`/world/open`). Any scenario can be
+  one, also a half-finished one.
 - **The player is author and player at once.** The narrator has `edit_state` and `mechanic` on
   every line, not only after `@`. Plain text can be a move or change the game itself.
-- **The instructions name no kind of game**: do what the player wants, begin at once, ask at most
-  one short question, don't steer it to rooms, items or quests, use whatever form fits, and make
-  what counts real with a mechanic instead of claiming it.
+- **The instructions name no kind of game**: make what the player describes, as far as it needs
+  places, people, things or rules; ask at most one short question; don't steer it to rooms, items
+  or quests; use whatever form fits; make what counts real with a mechanic instead of claiming it.
 - No say/do reading (§8.0). The game's commands are in each turn's message, not in the
   instructions, so a new command doesn't restart a running narrator session.
-- The narrator names the game (`/world/title`): the header and its saves show that.
-- It has a folder in `scenarios/`, tagged `open`. The library leaves it out: it is found under
-  the saves. `!keep` writes its mechanics there and makes it a scenario of the library.
-- It needs a narrator. Without one, the menu asks to choose one first; the Godot client then goes
-  on with the line that was typed.
+- The narrator names it (`/world/title`): the header and its saves show that.
+- **Saving it:** the narrator's `save_scenario` tool, or the player's `!keep`, writes it into its
+  folder as it stands then: `world.md` (the state, with the player where they are and what they
+  carry lying there), `about.md` (the narrator's notes for the next one), `scripts/`, and the
+  title. A new game of it begins there. If the author has docs with data of their own, the world
+  is left to those.
+- Until it is saved it is tagged `open`, and is found under the saves instead of in the library.
+- It needs a narrator: without one, the menu asks to choose one first.
+
+### 5.0.1 With Claude Code
+
+`!claude [what to do]` opens the game's scenario folder in Claude Code, and `talecraft claude
+<scenario> [what]` does so from outside. It is told what the folder is and where the docs and
+checks are, and asks for permissions as usual.
+
+- In the terminal it takes over the screen; leaving it returns to the game and runs `!reload`.
+- In Godot it opens in a terminal window (`$TERMINAL`, or one that is found); type `!reload` after.
+- A scenario that was never saved is written into its folder first.
 
 ### 5.1 Docs
 

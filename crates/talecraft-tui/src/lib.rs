@@ -102,6 +102,8 @@ pub trait Screen {
     /// narrator to stop (`Esc`, or `Ctrl+C`, which then also quits). Other keys wait
     /// until the driver is done.
     fn tick(&mut self, app: &mut App) -> bool;
+    /// Gives the terminal to another program while `run` runs.
+    fn step_aside(&mut self, run: &mut dyn FnMut());
 }
 
 /// The game screen's state.
@@ -682,6 +684,10 @@ fn read_picture(path: &std::path::Path) -> Option<image::DynamicImage> {
 }
 
 impl Screen for Tui {
+    fn step_aside(&mut self, run: &mut dyn FnMut()) {
+        self.suspend(run);
+    }
+
     fn tick(&mut self, app: &mut App) -> bool {
         // A frame that can't be drawn now is drawn at the next tick.
         let _ = self.draw_game(app);

@@ -217,21 +217,55 @@ fn main_menu_with_continue_80x24() {
 }
 
 #[test]
-fn anything_typed_into_the_menu_starts_a_game() {
+fn a_new_scenario_from_the_menu_line() {
     let typed = |text: &str| {
-        let mut menu = MainMenu::new("0.0.1", "mock", Vec::new());
+        let mut menu = MainMenu::new("0.0.1", "mock", vec!["lamp-and-key".into()]);
         for c in text.chars() {
             menu.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
         menu.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
     };
-    for line in ["a dating sim in Lisbon", "hi", "let's fight"] {
-        assert_eq!(typed(line), Some(MenuChoice::Chat(Some(line.to_owned()))));
-    }
+    let new = |about: Option<&str>| Some(MenuChoice::NewScenario(about.map(str::to_owned)));
+    assert_eq!(typed("/new scenario"), new(None));
     assert_eq!(
-        typed("/quit"),
-        Some(MenuChoice::Quit),
-        "commands stay commands"
+        typed("/new scenario a date in Lisbon"),
+        new(Some("a date in Lisbon"))
     );
-    assert_eq!(typed("/nope"), None);
+    assert_eq!(
+        typed("/new lamp-and-key"),
+        Some(MenuChoice::NewGame(Some("lamp-and-key".into())))
+    );
+    let menu = MainMenu::new("0.0.1", "mock", vec!["lamp-and-key".into()]);
+    let labels: Vec<String> = menu
+        .complete("/new ")
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(labels, ["New scenario", "lamp-and-key"]);
+}
+
+#[test]
+fn the_new_game_list_always_offers_a_new_scenario() {
+    use talecraft_tui::menu::NEW_ITEM;
+    let item = |name: &str, title: &str| LibraryItem {
+        name: name.into(),
+        title: title.into(),
+        summary: None,
+        facts: String::new(),
+        problem: None,
+    };
+    let pick = |text: &str| {
+        let items = vec![item(NEW_ITEM, "+ New scenario"), item("lamp", "The Lamp")];
+        let mut list = LibraryScreen::new(items);
+        for c in text.chars() {
+            list.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        let shown = list.visible().len();
+        let picked = list.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        (shown, picked.flatten().unwrap_or_default())
+    };
+    assert_eq!(pick(""), (2, NEW_ITEM.to_owned()));
+    assert_eq!(pick("lam"), (2, NEW_ITEM.to_owned()), "still a filter");
+    // Naming nothing in the list, what was typed is what the new one should be.
+    assert_eq!(pick("a duel"), (1, format!("{NEW_ITEM}a duel")));
 }

@@ -91,7 +91,12 @@ pub struct Completion {
 
 /// Developer commands (`!`): (completion, usage, help). `state` and `history` are
 /// answered by the core; the frontend answers the rest.
-pub const DEV_COMMANDS: [(&str, &str, &str); 13] = [
+pub const DEV_COMMANDS: [(&str, &str, &str); 14] = [
+    (
+        "!claude ",
+        "!claude [what to do]",
+        "Open this scenario in Claude Code. Its changes are loaded when you come back.",
+    ),
     (
         "!tool ",
         "!tool [name] [args]",

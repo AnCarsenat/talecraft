@@ -79,7 +79,7 @@ struct ScriptTool {
 }
 
 /// Tool names the narrator already has: scripts can't take them.
-const RESERVED_TOOLS: [&str; 10] = [
+const RESERVED_TOOLS: [&str; 11] = [
     "run_command",
     "get_state",
     "doc_search",
@@ -90,6 +90,7 @@ const RESERVED_TOOLS: [&str; 10] = [
     "agent_run",
     "illustrate",
     "mechanic",
+    "save_scenario",
 ];
 
 struct ScriptMixin {

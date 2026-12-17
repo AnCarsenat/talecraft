@@ -852,7 +852,7 @@ fn menu_adds_a_valid_start_menu_entry_and_removes_it() {
 }
 
 #[test]
-fn a_chat_becomes_a_game_of_its_own() {
+fn a_new_scenario_is_made_in_the_game_and_saved_whole() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     let run = |args: &[&str], lines: &str| {
@@ -878,7 +878,7 @@ fn a_chat_becomes_a_game_of_its_own() {
         let out = child.wait_with_output().unwrap();
         String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
     };
-    let text = run(&["chat", "chess"], "");
+    let text = run(&["new", "chess"], "");
     assert!(text.contains("needs a narrator"), "{text}");
 
     fs::write(
@@ -886,9 +886,9 @@ fn a_chat_becomes_a_game_of_its_own() {
         "[text.demo]\nprovider = \"mock\"\nmodel = \"none\"\n",
     )
     .unwrap();
-    let state = r#"!edit_state {"ops":[{"op":"set","path":"/world/title","value":"Rude Chess"}]}"#;
+    let state = r#"!edit_state {"ops":[{"op":"set","path":"/world/title","value":"Rude Chess"},{"op":"set","path":"/world/flags/insults","value":{"queen":"Amateur."}}]}"#;
     let text = run(
-        &["chat", "chess,", "but", "rude"],
+        &["new", "chess,", "but", "rude"],
         &format!("/look\n{state}\n/quit\n"),
     );
     assert!(
@@ -910,6 +910,62 @@ fn a_chat_becomes_a_game_of_its_own() {
             .join("talecraft/saves/chess-but-rude/autosave.json"),
     );
     assert!(save.unwrap().contains("Rude Chess"));
+
+    // Still being made, it isn't in the library. Saved, it is, with its world.
+    let list = |dir: &std::path::Path| {
+        let out = talecraft()
+            .arg("list")
+            .env("XDG_DATA_HOME", dir)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(run(&["continue"], "!keep\n/quit\n").contains("Saved as a scenario: Rude Chess"));
+    assert!(list(dir.path()).contains("Rude Chess"));
+    let text = run(
+        &["play", "chess-but-rude"],
+        "!state /world/flags/insults\n!history\n/quit\n",
+    );
+    assert!(text.contains("\"queen\": \"Amateur.\""), "{text}");
+    assert!(text.contains("No turns yet."), "a new game of it: {text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_scenario_opens_in_claude_code() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    // A stand-in that notes where it is and what it is told.
+    let script = "#!/bin/sh\npwd > \"$LOG\"; for a in \"$@\"; do echo \"$a\" >> \"$LOG\"; done\n";
+    fs::write(bin.join("claude"), script).unwrap();
+    fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    let log = dir.path().join("log");
+    let run = |path: &std::path::Path| {
+        talecraft()
+            .args(["claude", "lamp-and-key", "add", "a", "dragon"])
+            .env("XDG_DATA_HOME", dir.path())
+            .env("PATH", path)
+            .env("LOG", &log)
+            .output()
+            .unwrap()
+    };
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let out = run(std::path::Path::new(&path));
+    assert!(out.status.success(), "{out:?}");
+    let told = fs::read_to_string(&log).unwrap();
+    let here = told.lines().next().unwrap();
+    assert!(here.ends_with("scenarios/01-lamp-and-key"), "{told}");
+    assert!(told.contains("talecraft docs scripting"), "{told}");
+    assert!(told.ends_with("--\nadd a dragon\n"), "{told}");
+
+    let out = run(dir.path());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !out.status.success() && error.contains("not installed"),
+        "{error}"
+    );
 }
 
 #[test]

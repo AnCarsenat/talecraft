@@ -173,8 +173,9 @@ fn asks_and_events_are_plain_json() {
             line: "I hum".into()
         }
     );
-    let ask: Ask = serde_json::from_str(r#"{"do":"chat","line":"chess, but rude"}"#).unwrap();
-    assert!(matches!(ask, Ask::Chat { line } if line == "chess, but rude"));
+    let ask: Ask =
+        serde_json::from_str(r#"{"do":"new_scenario","line":"chess, but rude"}"#).unwrap();
+    assert!(matches!(ask, Ask::NewScenario { line } if line == "chess, but rude"));
     let event = serde_json::to_value(Event::Live { text: "You".into() }).unwrap();
     assert_eq!(event, json!({ "event": "live", "text": "You" }));
 }

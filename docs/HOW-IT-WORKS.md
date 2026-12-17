@@ -21,16 +21,15 @@ of what isn't built yet, is in the [spec](SPEC.md).
 
 ## Starting
 
-Type what you want to play into the main menu. Anything: *"a dating sim where everyone is a
-lighthouse"*, *"chess, but rude"*, *"hi"*. The narrator takes it from there with you. There is no
-form to fill in and no set kind of game. What you type can be a move, or change the game itself
-("harder", "show it as a table"). What counts, like points or turns, becomes a real rule that the
-narrator can't talk its way around.
+**New game** lists the scenarios you have. The first entry is **+ New scenario**: it opens an empty
+game, and you say what it should be. *"A dating sim where everyone is a lighthouse."* *"Chess, but
+rude."* One word or a whole design. The narrator makes it and you play it in the same place. What
+you type can be a move, or change the game itself ("harder", "show it as a table"). There is no set
+kind of game. What counts, like points or turns, becomes a real rule that the narrator can't talk
+its way around.
 
-It saves itself like any game. To play it again from the start, or share it, `!keep` makes it a
-scenario.
-
-Or pick a ready-made **scenario**: a world with rules of its own, which you play by them.
+The narrator saves it as a scenario once it stands, with its world, rules and notes. `!keep` does
+that too, at any time: new games of it begin the way it is then.
 
 ## What you type
 
@@ -253,7 +252,8 @@ give away what Vex doesn't know.
 You always play your own copy. `!edit story.md` opens a file, `!reload` brings the changes into
 the running game, and `!open scenario` shows the folder.
 
-Don't want to write one? [Start talking](#starting), and `!keep` what comes of it.
+Don't want to write one? [Say what it should be](#starting). Or open it in Claude Code with `!claude`
+(`!claude add a dragon`): when you come back, its changes are in your game.
 
 ## Testing a scenario
 

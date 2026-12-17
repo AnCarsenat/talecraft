@@ -18,6 +18,8 @@ use talecraft_core::walk::PLAYER;
 use talecraft_mcp::Hub;
 use talecraft_script::{LuaHost, Scripts, rules};
 
+pub mod claude;
+mod made;
 mod session;
 pub mod worker;
 
@@ -26,12 +28,22 @@ pub use session::{Follow, Session};
 /// What [`profile_label`] says before any narrator was set up.
 pub const NO_NARRATOR: &str = "no narrator configured";
 
-/// The tag of an open game's scenario. It is a place for the game to live in, not yet
-/// something to pick from the library; `!keep` makes it that.
+/// The tag of a scenario that is still being made: the library shows it once it is saved.
 pub const OPEN_TAG: &str = "open";
 
-/// Starts an open game: no scenario, only what the player types, starting with `line` (or
-/// nothing). It gets a folder like any scenario, to save, edit and keep it in.
+/// Whether `program` is on the PATH.
+pub fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            let file = dir.join(program);
+            file.is_file() || (cfg!(windows) && file.with_extension("exe").is_file())
+        })
+    })
+}
+
+/// Starts a new scenario: an open game with nothing in it, where the player says what it
+/// should be. `line` is what they said already, if anything. It gets a folder like any
+/// scenario.
 pub fn open_game(line: &str, options: &PlayOptions) -> Result<Prepared, Vec<String>> {
     let fail = |e: String| vec![e];
     if profile_label(options) == NO_NARRATOR {
@@ -44,7 +56,7 @@ pub fn open_game(line: &str, options: &PlayOptions) -> Result<Prepared, Vec<Stri
     open_library_in(&data).map_err(fail)?;
     let words: Vec<&str> = line.split_whitespace().take(6).collect();
     let title = match words.join(" ") {
-        title if title.is_empty() => "Untitled".to_owned(),
+        title if title.is_empty() => "New scenario".to_owned(),
         title => title.chars().take(48).collect(),
     };
     let write = || -> io::Result<PathBuf> {
@@ -59,8 +71,16 @@ pub fn open_game(line: &str, options: &PlayOptions) -> Result<Prepared, Vec<Stri
         Ok(folder)
     };
     let folder = write().map_err(|e| fail(format!("could not make a folder for it: {e}")))?;
-    prepare(&folder, options)
+    let mut prepared = prepare(&folder, options)?;
+    if line.trim().is_empty() {
+        prepared.intro = NEW_SCENARIO.to_owned();
+    }
+    Ok(prepared)
 }
+
+/// What an empty one opens with.
+const NEW_SCENARIO: &str = "What should it be? Say as much or as little as you like: a sentence, a \
+     whole design, one word. It can be any kind of game. You can change anything as it takes shape.";
 
 /// The doc an open game starts with.
 const OPEN_STORY: &str = "---
@@ -68,7 +88,7 @@ data: { open: true }
 ---
 # Notes
 
-(This game is made up while it is played. Write here what the narrator should always know.)
+(This scenario is made while it is played. Write here what the narrator should always know.)
 ";
 
 /// A new folder named after a title: `A date in Lisbon` becomes `a-date-in-lisbon`.
@@ -93,19 +113,6 @@ fn new_folder(scenarios: &Path, title: &str) -> io::Result<PathBuf> {
     }
     fs::create_dir_all(&folder)?;
     Ok(folder)
-}
-
-/// Makes an open game's scenario one of the library's, under this title.
-pub(crate) fn adopt_open(folder: &Path, title: &str) -> Result<(), String> {
-    let path = folder.join("scenario.toml");
-    let failed = |e: String| format!("{}: {e}", path.display());
-    let text = fs::read_to_string(&path).map_err(|e| failed(e.to_string()))?;
-    let mut manifest: toml::Table = text.parse().map_err(|e| failed(format!("{e}")))?;
-    if let Some(toml::Value::Table(scenario)) = manifest.get_mut("scenario") {
-        scenario.insert("title".to_owned(), title.into());
-        scenario.remove("tags");
-    }
-    fs::write(&path, manifest.to_string()).map_err(|e| failed(e.to_string()))
 }
 
 impl Prepared {

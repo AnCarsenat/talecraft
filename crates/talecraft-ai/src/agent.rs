@@ -67,6 +67,9 @@ pub struct TurnResult {
     /// What the mechanics did as the turn ended (hunger, poison, clocks), to show after
     /// the narration.
     pub events: Vec<String>,
+    /// The narrator asked to save the scenario as it stands now (`save_scenario`), with
+    /// these notes for whoever narrates it next. The session does it.
+    pub save: Option<String>,
 }
 
 /// Why a turn could not be told again.
@@ -362,6 +365,9 @@ impl Narrator {
             if game.can_script() {
                 tools.push(mechanic_spec());
             }
+            if open {
+                tools.push(save_scenario_spec());
+            }
         }
         if self.images.is_some() && !read_only {
             tools.push(illustrate_spec());
@@ -384,6 +390,7 @@ impl Narrator {
         let mut choices: Vec<String> = Vec::new();
         let mut images: Vec<(std::path::PathBuf, String)> = Vec::new();
         let mut voices = Vec::new();
+        let mut save = None;
 
         let mut changes: Vec<Change> = Vec::new();
         let mut tool_lines = Vec::new();
@@ -499,6 +506,23 @@ impl Narrator {
                     messages.push(message);
                     continue;
                 }
+                if call.name == "save_scenario" && open && !read_only {
+                    let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+                    let notes = args.get("notes").and_then(Value::as_str).map(str::trim);
+                    messages.push(match notes.filter(|notes| !notes.is_empty()) {
+                        Some(notes) => {
+                            save = Some(notes.to_owned());
+                            let text =
+                                "ok: it is saved when you finish this turn, as it stands then.";
+                            Message::tool_result(call.id.clone(), text)
+                        }
+                        None => Message::tool_error(
+                            call.id.clone(),
+                            "error: expected {\"notes\": \"...\"}",
+                        ),
+                    });
+                    continue;
+                }
                 if call.name == "offer_choices" && !read_only {
                     let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
                     let offered: Vec<String> = args
@@ -609,6 +633,7 @@ impl Narrator {
             choices,
             images,
             events,
+            save,
         })
     }
 
@@ -1019,16 +1044,20 @@ pub(crate) fn scenario_tools(game: &Game) -> Vec<ToolSpec> {
 }
 
 /// The instructions for an open game ([`Game::open`]): what it is comes from the player.
-const OPEN: &str = "You and the player make up a game and play it, in one conversation. Nothing \
-is given: no genre, setting, map, goal or ending. It can be anything that can be played with \
+const OPEN: &str = "You and the player make a scenario and play it, in one conversation. Nothing \
+is given but the notes at the end: no genre, setting, map, goal or ending. It can be anything that can be played with \
 words, numbers and characters on a screen: a romance, a role-playing game, a fight, a card or \
 board game, a management game, a quiz, an arcade game, a chat with someone, or something without \
 a name yet.\n\n\
 - Take it from what they type: a wish, a question, a first line in character, a single word. Do \
 that, not your own idea of a game. Don't steer it towards an adventure: no rooms, items, quests \
 or mysteries unless they want them.\n\
-- Begin at once. No plan, no list of features, no questionnaire. Where something is open, choose \
-and play; they will tell you. Ask only when you can't guess, and then one short question.\n\
+- When they describe what they want, make it: its places, people, things and rules, as far as it \
+needs any, with edit_state and mechanic. Then show how it begins. No plan, no list of features, no \
+questionnaire. Where something is open, choose; they will tell you. Ask only when you can't guess, \
+and then one short question.\n\
+- When it stands, and before play has moved it on, call save_scenario. Again when they ask for it, or \
+after a change to what it is, if it still stands at its beginning.\n\
 - They are player and author at the same time. A line about the game itself (\"harder\", \"no \
 magic\", \"show it as a map\") changes the game, now. A line in it is a move. Never refuse a \
 change because of what was before.\n\
@@ -1225,6 +1254,28 @@ fn offer_choices_spec() -> ToolSpec {
                 "choices": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 4 },
             },
             "required": ["choices"],
+        }),
+    }
+}
+
+fn save_scenario_spec() -> ToolSpec {
+    ToolSpec {
+        name: "save_scenario".to_owned(),
+        description: "Save what you made as a scenario in the player's library: the game's state \
+                      and mechanics as they are at the end of this turn become how a new game \
+                      of it begins."
+            .to_owned(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "notes": {
+                    "type": "string",
+                    "description": "Markdown for whoever narrates it next, who knows nothing of \
+                                    this conversation: what it is, its tone and form, the people \
+                                    in it, secrets, how to run it, and how it opens.",
+                },
+            },
+            "required": ["notes"],
         }),
     }
 }

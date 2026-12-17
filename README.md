@@ -233,11 +233,12 @@ back any time.
 ## Play
 
 ```sh
-talecraft                                   # the main menu: type what you want to play, or pick a scenario
+talecraft                                   # the main menu: New game → + New scenario, or pick one
 talecraft list                              # the scenarios you have: bundled examples and your own
 talecraft play lamp-and-key                 # by name, from any folder; full-screen terminal UI
 talecraft play ./my-world                   # or by folder
-talecraft chat a dating sim set in Lisbon   # the same from here: it takes shape while you play
+talecraft new a dating sim set in Lisbon    # make a scenario by saying what it should be
+talecraft claude my-world                   # work on a scenario in Claude Code
 talecraft play                              # no name: pick one in the library
 talecraft continue                          # go on with your last game
 talecraft play --plain lamp-and-key         # plain line mode (automatic when piped)
