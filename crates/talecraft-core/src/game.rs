@@ -47,6 +47,8 @@ pub enum Reply {
     },
     /// `/context`: the frontend shows what the narrator receives (SPEC §14).
     Context,
+    /// `/recap`: the frontend has the narrator tell the story so far.
+    Recap,
     /// `/illustrate`: the frontend draws an image of this.
     Illustrate(Subject),
     /// `/images [provider | off]`: the frontend shows or changes the image provider.
@@ -189,7 +191,7 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 14] = [
 ];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 19] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 20] = [
     (
         "actions",
         "actions",
@@ -221,6 +223,7 @@ const GAME_COMPLETIONS: [(&str, &str, &str); 19] = [
         "Roll dice, e.g. 2d6+1 (default 1d20).",
     ),
     ("hint", "hint [puzzle]", "Get a hint, gentle first."),
+    ("recap", "recap", "What happened so far, in short."),
     (
         "context",
         "context",
@@ -288,9 +291,10 @@ pub struct Possible {
 pub const PLAYED: &str = "!keys";
 
 /// Commands of the game itself, with their aliases: a scenario can't take their names.
-const ENGINE_COMMANDS: [&str; 26] = [
+const ENGINE_COMMANDS: [&str; 27] = [
     "quit",
     "menu",
+    "recap",
     "context",
     "actions",
     "commands",
@@ -334,7 +338,8 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 19] = [
+const GAME_COMMANDS: [(&str, &str); 20] = [
+    ("/recap", "What happened so far, in short."),
     (
         "/actions",
         "What you can do here, and this scenario's own commands.",
@@ -520,6 +525,7 @@ impl Game {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
             "quit" | "menu" => Reply::Quit,
             "context" => Reply::Context,
+            "recap" => Reply::Recap,
             "illustrate" | "draw" | "picture" => Reply::Illustrate(Subject::parse(args)),
             "images" => Reply::Images((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "actions" | "commands" => Reply::Text(self.actions(player)),
@@ -1304,6 +1310,11 @@ impl Game {
             self.log.record(player, PLAYED, &text, changes);
         }
         (!text.is_empty()).then_some(text)
+    }
+
+    /// Keeps notes of the story up to and including a turn (see [`Log::summary`]).
+    pub fn summarize(&mut self, turn: usize, notes: String) {
+        self.log.summarize(turn, notes);
     }
 
     /// The last `n` messages of the conversation, oldest first: what was typed, and what

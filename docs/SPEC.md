@@ -730,7 +730,7 @@ The player is always in control of the AI's output:
 | `/undo`, `/rewind <n>` | `Ctrl+Z` | Go back one or n turns |
 | `/branches` | `F4` | Every retry, rewind or edit fork is kept as a branch you can switch to |
 | `/steer <text>` | — | A short note (like an *author's note*) placed near the end of the narrator's prompt, e.g. "build tension, the guards are close". It persists until changed. `@` is the one-off version. |
-| `/recap` | — | "Previously…": a short summary (automatic on load) |
+| `/recap` | — | What happened so far, in short |
 | `/transcript [md\|html]` | — | Export the current branch |
 
 In multiplayer, only the host (or GM) can retry, edit or rewind in a shared view. In a
@@ -1059,6 +1059,19 @@ As built so far:
   the conversation history. It also lists the on-demand docs by title.
 - **Per-turn message:** the `lore` layer (keyed docs whose keys appear in the input or
   the last few messages), then the situation (room, inventory) and the input.
+- **`summary` and `recent`:** the last turns are sent word for word. When 24 have passed since
+  the last notes, the narrator's model turns all but the last 12 into notes of at most 300 words,
+  from the notes before and those turns. This is one extra request, outside the story. Notes go in
+  front of the oldest turn that is kept, so the start of the conversation stays the same for
+  about 12 turns (prompt caching).
+  - They are stored in the log at the turn they reach up to. So they are saved with the game and
+    belong to their branch: undo past that turn, and the notes before it count again.
+  - An old save without notes is caught up with, 24,000 characters at a time.
+  - If no notes come back (an error, or the player stops it), the turn counts anyway, and it is
+    tried again four turns later.
+  - Not yet: editing the notes.
+- **`/recap`** has the model remind the player of the story, from the notes and the last turns. It
+  isn't part of the story. Without a model it shows the notes and the last turn.
 - **`doc_search` / `doc_read`** let the narrator read on-demand and long docs. Author
   `notes`, agent definitions and character templates are never readable.
 
@@ -1095,8 +1108,8 @@ As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
 - Each turn sends only what is new: the player's line and the situation, tool results, what
   happened in between (tools run by hand, end-of-turn events), and a note when the tools on
   offer change. The transcript stays in the session and its prompt cache, so the narrator
-  remembers the whole game, not only the last 12 turns.
-- It starts over, from the recent transcript, when it no longer matches the story: after an
+  remembers the whole game word for word while it runs.
+- It starts over, from the notes and the recent turns (§14), when it no longer matches the story: after an
   undo, a load, an edited scenario or new commands, or if the process stopped.
 - Sub-agents run `claude -p --output-format json` once per request.
 - `/undo` and `/rewind` also take turns out of what every other provider is sent.
@@ -1195,7 +1208,7 @@ Scenarios can lock modes.
 - `Game::submit` returns `Reply::Save` / `Reply::Load`: the core decides what the
   command means, and the frontend does the file input/output with the core's `save`
   module.
-- After a load, the narrator's memory of recent turns is rebuilt from the log, and so
+- After a load, the narrator's memory (notes and recent turns, §14) is rebuilt from the log, and so
   is the transcript on screen (line mode repeats the last three turns). Numbered choices
   are saved and offered again.
 - The autosave follows every turn **and every undo**. Loading writes nothing. The first

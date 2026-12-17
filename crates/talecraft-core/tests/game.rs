@@ -551,4 +551,31 @@ fn the_last_messages_are_what_was_said_on_this_branch() {
     assert_eq!(g.last_messages(2), ["ana: I sing", "A bat leaves."]);
     assert_eq!(g.last_messages(3)[0], "Taken: brass lamp.");
     assert_eq!(g.last_messages(50).len(), 4);
+    assert_eq!(g.submit("ana", "/recap"), Reply::Recap);
+}
+
+#[test]
+fn notes_belong_to_their_branch_and_are_saved() {
+    let mut g = game();
+    let first = g.record_turn("ana", "I hum", "It echoes.", Vec::new());
+    let second = g.record_turn("ana", "I sing", "A bat leaves.", Vec::new());
+    g.record_turn("ana", "I stop", "Silence.", Vec::new());
+    assert_eq!(g.log().summary(), None);
+    g.summarize(first, "Ana hummed.".into());
+    g.summarize(second, "Ana hummed and sang.".into());
+    let notes = |g: &Game| g.log().summary().map(|(t, n)| (t.id, n.to_owned()));
+    assert_eq!(notes(&g), Some((second, "Ana hummed and sang.".into())));
+
+    let saved = serde_json::to_string(g.log()).unwrap();
+    let loaded: talecraft_core::log::Log = serde_json::from_str(&saved).unwrap();
+    assert_eq!(&loaded, g.log());
+    assert_eq!(
+        saved.matches("summary").count(),
+        2,
+        "only where there are some"
+    );
+
+    say(&mut g, "/undo");
+    say(&mut g, "/undo");
+    assert_eq!(notes(&g), Some((first, "Ana hummed.".into())));
 }

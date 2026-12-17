@@ -90,14 +90,16 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: `@` is the director: anything goes (a one-line warning at most); `edit_state` tool, undoable
 - [ ] feat: scenario option to lock the director (`director = false`) and multiplayer host-only `@`
 - [ ] feat: context builder with named layers + per-layer token budgets
-- [ ] feat: rolling summary + `memory.add` journal
+- [x] feat: rolling summary: notes of older turns, kept in the log (`/context` shows them)
+- [ ] feat: edit the notes; `memory.add` journal
 - [x] feat: `lore` layer: keyword-triggered docs (`load: keys`), in the per-turn message
 - [x] feat: `/context` shows what the narrator receives, per layer, with token estimates
 - [x] feat: narrator tools `doc_search` and `doc_read` (word scoring; BM25 or embeddings later)
 - [ ] feat: `steer` layer + `/steer`
 - [x] feat: `/retry [how]` (`Ctrl+R`) tells the last turn again, `/alt` switches between versions
 - [ ] feat: story control: continue, edit, branch switch
-- [ ] feat: recap on load (`/recap`), transcript export (`/transcript md|html`)
+- [x] feat: `/recap`
+- [ ] feat: recap on load; transcript export (`/transcript md|html`)
 - [x] feat: input routing (meta, then command, then narrator)
 - [ ] feat: main agent context layers (SPEC §14); sub-agent context (agent doc, `sees`, memory, task)
 
