@@ -1118,6 +1118,7 @@ fn a_new_game_or_a_load_never_destroys_the_last_autosave() {
     play_lines(home.path(), "/take lamp\n/quit\n");
     assert_eq!(carrying("autosave.json"), 1);
     assert_eq!(carrying("previous.json"), 2);
+    assert_eq!(carrying("previous-2.json"), 3, "the longest is still there");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use talecraft_ai::provider::{Provider, ProviderError};
 use talecraft_core::canvas::Canvas;
 use talecraft_core::game::{Completion, EntryKind, Game, Panel, Possible, Reply, Subject};
 use talecraft_core::library::data_dir;
-use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile};
+use talecraft_core::save::{self, AUTOSAVE, SaveFile};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::PLAYER;
@@ -806,9 +806,8 @@ impl Session<'_> {
         if std::mem::take(&mut self.keep_last)
             && let Some(target) = self.saves
         {
-            // There may be none: nothing to keep then.
-            let file = |name: &str| target.dir.join(format!("{name}.json"));
-            let _ = fs::rename(file(AUTOSAVE), file(PREVIOUS));
+            // Trouble here must not interrupt the game.
+            let _ = save::keep_autosave(&target.dir);
         }
         if let Some((save, target)) = self.capture() {
             // A failed autosave must not interrupt the game; /save reports errors.

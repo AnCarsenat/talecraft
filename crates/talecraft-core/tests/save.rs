@@ -129,3 +129,47 @@ fn a_restored_game_keeps_every_branch() {
     let restored = save_of(&g).restore();
     assert_eq!(restored.log().len(), 2);
 }
+
+#[test]
+fn starting_over_again_and_again_never_costs_the_long_game() {
+    use talecraft_core::save::keep_autosave;
+    let dir = TempDir::new().unwrap();
+    let play = |turns: usize, what: &str| {
+        let mut game = game();
+        for n in 0..turns {
+            game.record_turn("ana", &format!("{what} {n}"), "So it is.", Vec::new());
+        }
+        write(dir.path(), "autosave", &save_of(&game)).unwrap();
+    };
+    let turns = |name: &str| read(&dir.path().join(format!("{name}.json"))).map(|s| s.log.len());
+    keep_autosave(dir.path()).unwrap();
+    assert!(list(dir.path()).is_empty(), "nothing to keep is fine");
+
+    play(40, "long");
+    for n in 0..30 {
+        keep_autosave(dir.path()).unwrap();
+        assert!(turns("autosave").is_err(), "it was put aside");
+        play(1 + n % 3, &format!("short {n}"));
+    }
+    let kept = list(dir.path());
+    assert_eq!(kept.len(), 11, "autosave, previous and nine before it");
+    assert!(
+        kept.iter().any(|save| turns(&save.name) == Ok(40)),
+        "the long one is among them"
+    );
+}
+
+#[test]
+fn the_same_game_played_on_is_kept_once() {
+    use talecraft_core::save::keep_autosave;
+    let dir = TempDir::new().unwrap();
+    let mut game = game();
+    for n in 0..3 {
+        game.record_turn("ana", &format!("line {n}"), "So it is.", Vec::new());
+        write(dir.path(), "autosave", &save_of(&game)).unwrap();
+        keep_autosave(dir.path()).unwrap();
+    }
+    let kept = list(dir.path());
+    let names: Vec<&str> = kept.iter().map(|save| save.name.as_str()).collect();
+    assert_eq!(names, ["previous"]);
+}
