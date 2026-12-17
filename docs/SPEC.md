@@ -1079,7 +1079,12 @@ As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
 - Images are cached in `<data>/images/`, keyed by provider, model, size and prompt. The
   same prompt gets the same seed, so a scene keeps its picture.
 - With images on, the narrator gets an `illustrate(prompt)` tool for new places and
-  striking moments. `/illustrate [prompt]` draws the current scene or the prompt.
+  striking moments.
+- **`/illustrate` draws from the context:** what happened in the last 6 messages; `last 12` (or
+  `12`) takes the last 12, `scene` takes the place the player is in. The narrator's model turns
+  that into a prompt for the image model, outside the story: how people and things look, without
+  exits, commands or numbers, and in the style of the picture before. Anything else typed after
+  it is drawn as it is. If the model doesn't answer, the last message is the prompt.
 - Every image carries its prompt as alt text (the text fallback).
 
 **Claude Code sessions.** The narrator keeps **one Claude Code session per game**:

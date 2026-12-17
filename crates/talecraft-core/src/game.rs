@@ -47,8 +47,8 @@ pub enum Reply {
     },
     /// `/context`: the frontend shows what the narrator receives (SPEC §14).
     Context,
-    /// `/illustrate [prompt]`: the frontend draws the scene (or the prompt) as an image.
-    Illustrate(Option<String>),
+    /// `/illustrate`: the frontend draws an image of this.
+    Illustrate(Subject),
     /// `/images [provider | off]`: the frontend shows or changes the image provider.
     Images(Option<String>),
     /// `!name args`: a developer command for the frontend (usage, logs, folders).
@@ -76,6 +76,38 @@ pub enum EntryKind {
     Tool,
     /// A picture; the text is its alt text.
     Image,
+}
+
+/// What `/illustrate` is to draw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    /// What happened in the last messages: this many, the player's and the replies.
+    Last(usize),
+    /// Where the player is now, as the game describes it.
+    Scene,
+    /// Exactly this.
+    Prompt(String),
+}
+
+impl Subject {
+    /// How many messages count as "just now".
+    pub const RECENT: usize = 6;
+    const MOST: usize = 60;
+
+    /// From what follows the command: nothing, `scene`, `last 12` (or `12`), or a prompt.
+    fn parse(text: &str) -> Self {
+        let text = text.trim();
+        let lower = text.to_lowercase();
+        let count = lower.strip_prefix("last").unwrap_or(&lower).trim();
+        match lower.as_str() {
+            "" | "last" => Subject::Last(Self::RECENT),
+            "scene" => Subject::Scene,
+            _ => match count.parse::<usize>() {
+                Ok(n) => Subject::Last(n.clamp(1, Self::MOST)),
+                Err(_) => Subject::Prompt(text.to_owned()),
+            },
+        }
+    }
 }
 
 /// One autocompletion suggestion for the input line.
@@ -165,8 +197,8 @@ const GAME_COMPLETIONS: [(&str, &str, &str); 19] = [
     ),
     (
         "illustrate",
-        "illustrate [prompt]",
-        "Draw the scene as an image (or your prompt).",
+        "illustrate [last n | scene | ...]",
+        "Draw what just happened, the last n messages, where you are, or what you say.",
     ),
     (
         "images",
@@ -308,8 +340,8 @@ const GAME_COMMANDS: [(&str, &str); 19] = [
         "What you can do here, and this scenario's own commands.",
     ),
     (
-        "/illustrate [prompt]",
-        "Draw the scene as an image, or draw your prompt.",
+        "/illustrate [last n | scene | ...]",
+        "Draw what just happened, the last n messages, where you are, or what you say.",
     ),
     (
         "/images [provider|off]",
@@ -488,9 +520,7 @@ impl Game {
             "" => Reply::Text("Type /help to see the commands.".to_owned()),
             "quit" | "menu" => Reply::Quit,
             "context" => Reply::Context,
-            "illustrate" | "draw" | "picture" => {
-                Reply::Illustrate((!args.trim().is_empty()).then(|| args.trim().to_owned()))
-            }
+            "illustrate" | "draw" | "picture" => Reply::Illustrate(Subject::parse(args)),
             "images" => Reply::Images((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "actions" | "commands" => Reply::Text(self.actions(player)),
             "model" | "narrator" => {
@@ -919,7 +949,15 @@ impl Game {
 
     fn complete_argument(&self, player: &str, command: &str, partial: &str) -> Vec<Completion> {
         let partial = partial.trim_start().to_lowercase();
-        let candidates: Vec<(String, String)> = if command == "hint" || command == "hints" {
+        let candidates: Vec<(String, String)> = if matches!(command, "illustrate" | "draw") {
+            vec![
+                (
+                    "last 6".to_owned(),
+                    "what happened in the last 6 messages".to_owned(),
+                ),
+                ("scene".to_owned(), "where you are".to_owned()),
+            ]
+        } else if command == "hint" || command == "hints" {
             self.puzzles
                 .iter()
                 .map(|p| (p.title.clone(), format!("{} hints", p.tiers.len())))
@@ -1266,6 +1304,24 @@ impl Game {
             self.log.record(player, PLAYED, &text, changes);
         }
         (!text.is_empty()).then_some(text)
+    }
+
+    /// The last `n` messages of the conversation, oldest first: what was typed, and what
+    /// came back. `!` lines are not part of it.
+    pub fn last_messages(&self, n: usize) -> Vec<String> {
+        let turns = self.log.current_branch().into_iter();
+        let mut messages: Vec<String> = turns
+            .filter(|turn| !turn.input.starts_with('!'))
+            .flat_map(|turn| {
+                [
+                    format!("{}: {}", turn.player, turn.input),
+                    turn.output.clone(),
+                ]
+            })
+            .filter(|message| !message.trim().is_empty())
+            .collect();
+        messages.drain(..messages.len().saturating_sub(n));
+        messages
     }
 
     /// Whether this game is open: nothing is given, the player makes it up with the

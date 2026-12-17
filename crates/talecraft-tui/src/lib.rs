@@ -36,6 +36,7 @@ pub mod menu;
 use line::{InputLine, LineAction, dim};
 use menu::{LibraryScreen, MainMenu, MenuChoice, render_library, render_menu};
 
+const WRITING: &str = "the narrator is writing… (Esc stops)";
 /// Below this width the panel column is hidden (UI.md §5.1).
 const PANELS_MIN_WIDTH: u16 = 80;
 const PANEL_WIDTH: u16 = 30;
@@ -953,12 +954,16 @@ impl Tui {
                 Action::Quit => return Ok(GameExit::Quit),
                 Action::Key(key) => driver.key(app, &key),
                 Action::Submit(line) => {
-                    let asks_narrator = match parse(&line) {
-                        Input::Command { name, .. } => name == "retry",
-                        _ => true,
+                    let busy = match parse(&line) {
+                        Input::Command { name, .. } => match name.as_str() {
+                            "retry" => Some(WRITING),
+                            "illustrate" | "draw" | "picture" => Some("drawing…"),
+                            _ => None,
+                        },
+                        _ => Some(WRITING),
                     };
-                    if asks_narrator {
-                        app.set_busy(Some("the narrator is writing… (Esc stops)"));
+                    if busy.is_some() {
+                        app.set_busy(busy);
                         self.draw_game(app)?;
                     }
                     let keep_going = driver.submit(app, line, self);
