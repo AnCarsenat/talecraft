@@ -725,7 +725,7 @@ The player is always in control of the AI's output:
 |---|---|---|
 | `/retry [how]` | `Ctrl+R` | Tell the last turn again (state changes from it are undone first), e.g. `/retry shorter` |
 | `/alt [n]` | `Alt+←` / `Alt+→` | Browse the generated versions of the last narration, keep one |
-| `/continue` | `Ctrl+Enter` | The narrator writes more without new input |
+| `/continue [how]` | `Ctrl+Enter` on an empty line | The story goes on without the player doing anything, e.g. `/continue until morning`. Time passes; `/retry` and `/undo` work |
 | `/edit [line]` | — | Rewrite a narration line by hand; the canon follows |
 | `/undo`, `/rewind <n>` | `Ctrl+Z` | Go back one or n turns |
 | `/branches` | `F4` | Every retry, rewind or edit fork is kept as a branch you can switch to |
@@ -1070,6 +1070,8 @@ As built so far:
   - If no notes come back (an error, or the player stops it), the turn counts anyway, and it is
     tried again four turns later.
   - Not yet: editing the notes.
+- **`steer`:** the `/steer` note (`/world/settings/steer`, so it is saved and can be undone) comes
+  after the input in every turn except questions. `/steer` shows it, `/steer off` ends it.
 - **`/recap`** has the model remind the player of the story, from the notes and the last turns. It
   isn't part of the story. Without a model it shows the notes and the last turn.
 - **`doc_search` / `doc_read`** let the narrator read on-demand and long docs. Author

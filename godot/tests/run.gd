@@ -174,6 +174,9 @@ func _initialize() -> void:
 	await press(KEY_ENTER, true)
 	check(entry.text == "a farm\nand hens\n", "Shift+Enter is a new line")
 	entry.clear()
+	main.screen._more.index_pressed.emit(0)
+	await until(func() -> bool: return not main.screen._busy, "going on")
+	check(story().contains("/continue"), "the story goes on by itself")
 
 	# Turning the phone, and another look, keep the story.
 	var before := story()

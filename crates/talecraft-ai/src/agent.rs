@@ -37,6 +37,8 @@ pub enum TurnKind {
     Direction,
     /// `~`: the player wrote narration; the story continues from it.
     Narration,
+    /// `/continue`: the story goes on by itself.
+    Continuation,
     /// `?`: an out-of-character answer. Not logged, changes nothing.
     Answer,
 }
@@ -400,6 +402,12 @@ impl Narrator {
                 format!("~ {text}"),
                 false,
             ),
+            Input::Continue { text } => (
+                TurnKind::Continuation,
+                text.clone(),
+                format!("/continue {text}").trim_end().to_owned(),
+                false,
+            ),
             Input::Ask { text } => (TurnKind::Answer, text.clone(), format!("? {text}"), true),
             _ => (TurnKind::Answer, String::new(), String::new(), true),
         };
@@ -434,8 +442,14 @@ impl Narrator {
         } else {
             ""
         };
+        let steering = match game.steering() {
+            Some(note) if !read_only => {
+                format!("\n\n[To keep in mind, from the player. Never mention it.]\n{note}")
+            }
+            _ => String::new(),
+        };
         messages.push(Message::user(format!(
-            "{}{}{}{directed}",
+            "{}{}{steering}{}{directed}",
             lore_text(&lore),
             if open {
                 open_prompt(player, kind, &text, &situation, &game.world_help())
@@ -696,7 +710,10 @@ impl Narrator {
         };
         // Time passes in the story, not when the director steps out of it.
         let mut events = Vec::new();
-        if matches!(kind, TurnKind::Story | TurnKind::Narration) {
+        if matches!(
+            kind,
+            TurnKind::Story | TurnKind::Narration | TurnKind::Continuation
+        ) {
             let (lines, more) = game.end_turn(player);
             events = lines;
             changes.extend(more);
@@ -981,6 +998,9 @@ Scenario:\n{scenario}",
             tokens(&situation),
             situation.replace('\n', " / ")
         ));
+        if let Some(note) = game.steering() {
+            lines.push(format!("[steer] {} tokens: {note}", tokens(note)));
+        }
         lines.push(format!(
             "[tools] {}",
             tools(false)
@@ -1470,6 +1490,10 @@ fn open_prompt(
         TurnKind::Narration => {
             format!("{player} writes this part themselves: {text}\nGo on from it.")
         }
+        TurnKind::Continuation => format!(
+            "{player} says nothing and waits. Go on by yourself.{}",
+            wish(text)
+        ),
         TurnKind::Direction => format!("{player}, about the game: {text}"),
         TurnKind::Story => format!("{player}: {text}"),
     };
@@ -1481,6 +1505,15 @@ fn open_prompt(
     format!(
         "[The game so far keeps]\n{situation}\n\n[Commands it has]\n{commands}\n\n[{player}'s line]\n{input}"
     )
+}
+
+/// What the player wants from a continuation, if they said.
+fn wish(text: &str) -> String {
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!(" They want: {text}")
+    }
 }
 
 fn turn_prompt(
@@ -1521,6 +1554,11 @@ fn turn_prompt(
         (TurnKind::Narration, _) => {
             format!("{player} narrates: {text}\nContinue the story from it.")
         }
+        (TurnKind::Continuation, _) => format!(
+            "{player} does nothing new. Go on with the story from where it stopped: let what is \
+             under way happen, and others act. Decide nothing for {player}.{}",
+            wish(text)
+        ),
         (TurnKind::Answer, _) => format!(
             "{player} asks, out of character: {text}\n\
              Answer briefly and truthfully from the game state. Change nothing."

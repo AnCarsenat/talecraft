@@ -95,9 +95,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: `lore` layer: keyword-triggered docs (`load: keys`), in the per-turn message
 - [x] feat: `/context` shows what the narrator receives, per layer, with token estimates
 - [x] feat: narrator tools `doc_search` and `doc_read` (word scoring; BM25 or embeddings later)
-- [ ] feat: `steer` layer + `/steer`
+- [x] feat: `steer` layer + `/steer`
 - [x] feat: `/retry [how]` (`Ctrl+R`) tells the last turn again, `/alt` switches between versions
-- [ ] feat: story control: continue, edit, branch switch
+- [x] feat: `/continue`
+- [ ] feat: story control: edit, branch switch
 - [x] feat: `/recap`
 - [ ] feat: recap on load; transcript export (`/transcript md|html`)
 - [x] feat: input routing (meta, then command, then narrator)
