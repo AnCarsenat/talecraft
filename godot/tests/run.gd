@@ -34,6 +34,16 @@ func fit(window: Vector2i) -> void:
 		await process_frame
 
 
+func press(code: Key, shift := false) -> void:
+	for down: bool in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.shift_pressed = shift
+		event.pressed = down
+		root.push_input(event)
+	await process_frame
+
+
 func say(line: String) -> void:
 	main.screen._say(line)
 	await until(func() -> bool: return not main.screen._busy, "an answer to " + line)
@@ -140,6 +150,30 @@ func _initialize() -> void:
 	await until(func() -> bool: return not main.screen._busy, "an answer")
 	check(story().contains("? who am I"), "Ask puts a ? before the line")
 	main.screen._set_voice(0)
+
+	# Several lines, typed or pasted, are one message, in a box that grows with them.
+	var entry: TextEdit = main.screen._entry
+	var low := entry.size.y
+	entry.grab_focus()
+	entry.insert_text_at_caret("a farm\ncows\nand hens")
+	for i in 3:
+		await process_frame
+	check(entry.size.y > low and not main.screen._busy, "the box grows, and nothing is sent")
+	check_layout("several lines on a phone")
+	entry.insert_text_at_caret("\nmore".repeat(30))
+	for i in 3:
+		await process_frame
+	check(entry.size.y < low * 5, "but only so far (%d)" % entry.size.y)
+	check_layout("many lines on a phone")
+	main.screen._write("a farm\nand hens")
+	await press(KEY_ENTER)
+	await until(func() -> bool: return not main.screen._busy and entry.text.is_empty(), "Enter sends")
+	check(story().contains("a farm\nand hens"), "Enter sends all the lines")
+	await press(KEY_UP)
+	check(entry.text == "a farm\nand hens", "up brings them back")
+	await press(KEY_ENTER, true)
+	check(entry.text == "a farm\nand hens\n", "Shift+Enter is a new line")
+	entry.clear()
 
 	# Turning the phone, and another look, keep the story.
 	var before := story()

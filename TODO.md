@@ -109,7 +109,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: new game setup, load game, settings screens
 - [x] feat: game screen: transcript (wrapped, scrollable), Location/Inventory panels from the core, input line with live prefix hint, status bar; `talecraft play` opens it in a terminal (`--plain` for line mode)
 - [x] feat: input editing: Ctrl+Backspace (a word), Shift+Enter (a new line), Ctrl+arrows
-- [ ] feat: paste several lines at once into the input (bracketed paste)
+- [x] feat: paste several lines at once into the input (bracketed paste; the Godot box grows with them)
 - [x] feat: touchpad and wheel scrolling; resizing redraws at once
 - [x] feat: streaming narration: text appears as it is written, `Esc` stops a turn
 - [ ] feat: streaming in line mode (`--plain`) and the Godot client

@@ -143,6 +143,20 @@ impl InputLine {
         LineAction::None
     }
 
+    /// Puts pasted text at the cursor, all its lines, without sending anything.
+    pub(crate) fn paste(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = text.trim_end_matches('\n').replace('\t', "    ");
+        let pasted: Vec<char> = text
+            .chars()
+            .filter(|c| *c == '\n' || !c.is_control())
+            .collect();
+        let end = self.cursor + pasted.len();
+        self.text.splice(self.cursor..self.cursor, pasted);
+        self.cursor = end;
+        self.dismissed = false;
+    }
+
     /// Deletes between the cursor and `to`, on either side of it.
     fn delete_to(&mut self, to: usize) {
         let (from, to) = (self.cursor.min(to), self.cursor.max(to));

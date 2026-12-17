@@ -10,6 +10,8 @@ const KEY_NAMES := {
 	KEY_LEFT: "left", KEY_RIGHT: "right", KEY_UP: "up", KEY_DOWN: "down",
 	KEY_SPACE: "space", KEY_ENTER: "enter",
 }
+# How tall the input box grows before it scrolls.
+const ENTRY_LINES := 5
 # How the input line starts: what it says, its prefix, what it does.
 const VOICES := [
 	["Act", "", "Say or do something"],
@@ -38,7 +40,7 @@ var _choices: VBoxContainer
 var _tray: HBoxContainer
 var _tray_scroll: ScrollContainer
 var _suggest: PanelContainer
-var _entry: LineEdit
+var _entry: TextEdit
 var _voice_button: Button
 var _send: Button
 var _status: Label
@@ -226,13 +228,14 @@ func _input_row(c: Dictionary) -> Control:
 	_voice_button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 	_voice_button.pressed.connect(func() -> void: _set_voice((_voice + 1) % VOICES.size()))
 	row.add_child(_voice_button)
-	_entry = LineEdit.new()
+	_entry = TextEdit.new()
+	_entry.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_entry.custom_minimum_size.y = Style.TOUCH
 	_entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_entry.keep_editing_on_text_submit = true
 	_entry.accessibility_name = "What you say or do"
-	_entry.text_submitted.connect(func(_text: String) -> void: _submit())
-	_entry.text_changed.connect(_on_typed)
+	_entry.text_changed.connect(func() -> void: _on_typed(_entry.text))
+	for changed: Signal in [_entry.text_changed, _entry.text_set, _entry.resized]:
+		changed.connect(_fit_entry)
 	row.add_child(_entry)
 	_send = Button.new()
 	_send.theme_type_variation = "Primary"
@@ -568,6 +571,23 @@ func _say(line: String, shown := "") -> void:
 	main.ask({"do": "say", "line": line})
 
 
+# The box grows with what is written in it, up to a few lines.
+func _fit_entry() -> void:
+	var lines := 0
+	for i in _entry.get_line_count():
+		lines += 1 + _entry.get_line_wrap_count(i)
+	var around := _entry.get_theme_stylebox("normal").get_minimum_size().y
+	var height := mini(lines, ENTRY_LINES) * _entry.get_line_height() + around
+	_entry.custom_minimum_size.y = maxf(Style.TOUCH, height)
+
+
+# Writes `text` in the box, with the caret after it.
+func _write(text: String) -> void:
+	_entry.text = text
+	_entry.set_caret_line(_entry.get_line_count() - 1)
+	_entry.set_caret_column(_entry.get_line(_entry.get_caret_line()).length())
+
+
 func _on_typed(text: String) -> void:
 	_recall = -1
 	if text.begins_with("/") or text.begins_with("!"):
@@ -594,8 +614,7 @@ func _show_suggestions(items: Array) -> void:
 
 
 func _take_suggestion(text: String) -> void:
-	_entry.text = text
-	_entry.caret_column = text.length()
+	_write(text)
 	_entry.grab_focus()
 	_on_typed(text)
 
@@ -613,13 +632,25 @@ func _input(event: InputEvent) -> void:
 			return
 	if get_viewport().gui_get_focus_owner() != _entry:
 		return
-	var items := _suggest.get_child(0).get_children() if _suggest.visible else []
-	if event.keycode == KEY_TAB and not items.is_empty():
-		items[0].pressed.emit()
-	elif event.keycode == KEY_UP and not _typed.is_empty():
+	var items: Array[Node] = []
+	if _suggest.visible:
+		items = _suggest.get_child(0).get_children()
+	var at_top := _entry.get_caret_line() == 0 and _entry.get_caret_wrap_index() == 0
+	if event.keycode == KEY_TAB:
+		if items.is_empty():
+			_voice_button.grab_focus() if event.shift_pressed else _send.grab_focus()
+		else:
+			items[0].pressed.emit()
+	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		# On a phone, Enter is a new line and the button sends. So pasted lines stay
+		# together there: they come in as keys.
+		if event.shift_pressed or event.alt_pressed or OS.has_feature("mobile"):
+			_entry.insert_text_at_caret("\n")
+		else:
+			_submit()
+	elif event.keycode == KEY_UP and at_top and not _typed.is_empty():
 		_recall = _typed.size() - 1 if _recall < 0 else maxi(0, _recall - 1)
-		_entry.text = _typed[_recall]
-		_entry.caret_column = _entry.text.length()
+		_write(_typed[_recall])
 	elif event.keycode == KEY_Z and event.ctrl_pressed and _entry.text.is_empty():
 		_say("/undo")
 	else:

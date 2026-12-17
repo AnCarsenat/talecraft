@@ -229,6 +229,20 @@ fn shift_enter_starts_a_new_line_and_enter_sends_it_all() {
 }
 
 #[test]
+fn pasted_lines_are_one_message() {
+    let mut app = App::new("t", "s");
+    typed(&mut app, "Make this: !");
+    app.handle_key(key(KeyCode::Left));
+    app.paste("a farm\r\n\tcows\rand \x1b[31mhens\n\n");
+    let whole = "Make this: a farm\n    cows\nand [31mhens!";
+    assert_eq!(app.input(), whole, "nothing is sent yet");
+    assert_eq!(
+        app.handle_key(key(KeyCode::Enter)),
+        Action::Submit(whole.into())
+    );
+}
+
+#[test]
 fn up_and_down_move_between_lines_before_history() {
     let mut app = App::new("t", "s");
     typed(&mut app, "earlier");

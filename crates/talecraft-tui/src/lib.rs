@@ -278,6 +278,11 @@ impl App {
         self.line.text()
     }
 
+    /// Puts pasted text into the input line. It is sent with Enter, like typed text.
+    pub fn paste(&mut self, text: &str) {
+        self.line.paste(text);
+    }
+
     /// Handles one key press. Shortcuts submit the typed command they stand for.
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -635,6 +640,8 @@ fn render_panels(frame: &mut Frame, area: Rect, panels: &[Panel]) {
 /// What the terminal reported.
 enum Happened {
     Key(KeyEvent),
+    /// Text was pasted, in one go.
+    Paste(String),
     /// The wheel or touchpad moved: lines back (positive) or forward.
     Scroll(isize),
     /// The window changed size.
@@ -656,6 +663,19 @@ fn mouse_wheel(on: bool) {
     let _ = out.write_all(codes.as_bytes()).and_then(|()| out.flush());
 }
 
+/// Asks the terminal to say what is pasted, or stops asking. Without it, every line of a
+/// pasted text would be sent as if typed.
+fn whole_pastes(on: bool) {
+    use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+    use ratatui::crossterm::execute;
+    // Failing is fine: pasted text then comes as keys.
+    let _ = if on {
+        execute!(io::stdout(), EnableBracketedPaste)
+    } else {
+        execute!(io::stdout(), DisableBracketedPaste)
+    };
+}
+
 /// The terminal, taken over for the whole session (alternate screen, raw mode), and
 /// given back when dropped.
 pub struct Tui {
@@ -674,8 +694,8 @@ pub struct Tui {
         (std::path::PathBuf, ratatui::layout::Size),
         Option<ratatui_image::sliced::SlicedProtocol>,
     >,
-    /// Keys pressed while the driver was busy.
-    waiting: VecDeque<KeyEvent>,
+    /// Keys pressed and text pasted while the driver was busy.
+    waiting: VecDeque<Happened>,
 }
 
 /// Reads a picture. `None` leaves its alt text to speak for it.
@@ -700,9 +720,10 @@ impl Screen for Tui {
                 Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => {
                     stop |= stops(key);
                     if key.code != KeyCode::Esc {
-                        self.waiting.push_back(key);
+                        self.waiting.push_back(Happened::Key(key));
                     }
                 }
+                Ok(Event::Paste(text)) => self.waiting.push_back(Happened::Paste(text)),
                 Ok(Event::Mouse(mouse)) => match mouse.kind {
                     MouseEventKind::ScrollUp => scrolled += WHEEL_STEP,
                     MouseEventKind::ScrollDown => scrolled -= WHEEL_STEP,
@@ -756,6 +777,7 @@ impl Tui {
         // After the query: its answer is easier to read in the plain key mode.
         detailed_keys(true);
         mouse_wheel(true);
+        whole_pastes(true);
         Tui {
             terminal,
             picker,
@@ -845,8 +867,8 @@ impl Tui {
     /// Waits for something to react to. Wheel movement that is already waiting is
     /// added up, so a fast touchpad swipe is drawn once and not a hundred times.
     fn next_event(&mut self) -> io::Result<Happened> {
-        if let Some(key) = self.waiting.pop_front() {
-            return Ok(Happened::Key(key));
+        if let Some(happened) = self.waiting.pop_front() {
+            return Ok(happened);
         }
         let mut scrolled = 0;
         loop {
@@ -862,6 +884,7 @@ impl Tui {
                     MouseEventKind::ScrollDown => scrolled -= WHEEL_STEP,
                     _ => {}
                 },
+                Event::Paste(text) => return Ok(Happened::Paste(text)),
                 Event::Resize(..) => return Ok(Happened::Redraw),
                 _ => {}
             }
@@ -881,6 +904,14 @@ impl Tui {
                 }
                 .into(),
             ),
+            // The menus' lines are single commands: the first line is typed into them.
+            Happened::Paste(text) => {
+                let line = text.trim().lines().next().unwrap_or("");
+                let keys = line.chars().filter(|c| !c.is_control());
+                let keys = keys.map(|c| Happened::Key(KeyCode::Char(c).into()));
+                self.waiting.extend(keys);
+                None
+            }
             Happened::Redraw => None,
         })
     }
@@ -890,11 +921,13 @@ impl Tui {
     pub fn suspend<T>(&mut self, f: impl FnOnce() -> T) -> T {
         detailed_keys(false);
         mouse_wheel(false);
+        whole_pastes(false);
         ratatui::restore();
         let result = f();
         self.terminal = ratatui::init();
         detailed_keys(true);
         mouse_wheel(true);
+        whole_pastes(true);
         result
     }
 
@@ -941,6 +974,10 @@ impl Tui {
                 }
                 None => match self.next_event()? {
                     Happened::Key(key) => app.handle_key(key),
+                    Happened::Paste(text) => {
+                        app.paste(&text);
+                        Action::None
+                    }
                     Happened::Scroll(lines) => {
                         app.scroll(lines, self.terminal.size()?.into());
                         continue;
@@ -1001,6 +1038,7 @@ impl Drop for Tui {
     fn drop(&mut self) {
         detailed_keys(false);
         mouse_wheel(false);
+        whole_pastes(false);
         ratatui::restore();
     }
 }

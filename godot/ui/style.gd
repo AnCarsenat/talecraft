@@ -92,13 +92,14 @@ static func theme(look: String, text_size: int) -> Theme:
 		var fill: Color = {"normal": c.raised, "hover": c.lifted, "pressed": c.edge}[state]
 		theme.set_stylebox(state, "Chip", box(fill, 22, c.edge, Vector2(16, 8)))
 
-	theme.set_stylebox("normal", "LineEdit", box(c.raised, 12, c.edge))
-	theme.set_stylebox("focus", "LineEdit", ring)
-	theme.set_stylebox("read_only", "LineEdit", box(c.deep, 12, c.edge))
-	theme.set_color("font_color", "LineEdit", c.text)
-	theme.set_color("font_placeholder_color", "LineEdit", c.soft)
-	theme.set_color("caret_color", "LineEdit", c.accent)
-	theme.set_color("selection_color", "LineEdit", Color(c.accent, 0.35))
+	for field: String in ["LineEdit", "TextEdit"]:
+		theme.set_stylebox("normal", field, box(c.raised, 12, c.edge))
+		theme.set_stylebox("focus", field, ring)
+		theme.set_stylebox("read_only", field, box(c.deep, 12, c.edge))
+		theme.set_color("font_color", field, c.text)
+		theme.set_color("font_placeholder_color", field, c.soft)
+		theme.set_color("caret_color", field, c.accent)
+		theme.set_color("selection_color", field, Color(c.accent, 0.35))
 
 	theme.set_stylebox("panel", "PanelContainer", box(c.raised, 16, c.edge))
 	theme.set_stylebox("panel", "PopupMenu", box(c.raised, 12, c.edge, Vector2(8, 8)))
