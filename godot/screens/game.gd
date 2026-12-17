@@ -1,10 +1,15 @@
-# The story. A wide window has the panels beside it; on a phone they slide in. What can be
+# The game. A wide window has the panels beside it; on a phone they slide in. What can be
 # done here and now is there to tap, so nobody has to type commands.
 extends Control
 
 const Style = preload("res://ui/style.gd")
 const Prose = preload("res://ui/prose.gd")
 const PANEL_WIDTH := 280.0
+# What scripts call the keys that have no letter.
+const KEY_NAMES := {
+	KEY_LEFT: "left", KEY_RIGHT: "right", KEY_UP: "up", KEY_DOWN: "down",
+	KEY_SPACE: "space", KEY_ENTER: "enter",
+}
 # How the input line starts: what it says, its prefix, what it does.
 const VOICES := [
 	["Act", "", "Say or do something"],
@@ -41,11 +46,19 @@ var _drawer: Control
 var _side: VBoxContainer
 var _more: PopupMenu
 var _heading: Label
+# A script's screen: its text, its keys to tap, and its clock.
+var _canvas: VBoxContainer
+var _canvas_text: RichTextLabel
+var _canvas_keys: HFlowContainer
+var _clock := Timer.new()
+var _ticking := false
 
 
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_clock.timeout.connect(_tick)
+	add_child(_clock)
 	redraw()
 
 
@@ -71,6 +84,15 @@ func on_event(event: Dictionary) -> void:
 				_entries.append(line)
 				_add(line)
 			_show_around()
+		"played":
+			_ticking = false
+			_screen = event.screen
+			for line: Dictionary in event.screen.entries:
+				_entries.append(line)
+				_add(line)
+			_show_canvas()
+			_show_tray()
+			_fill_panels(_side)
 		"completions":
 			if event.text == _entry.text:
 				_show_suggestions(event.items)
@@ -90,7 +112,8 @@ func _take(screen: Dictionary) -> void:
 func redraw() -> void:
 	var typed := _entry.text if _entry != null else ""
 	for child in get_children():
-		child.queue_free()
+		if child != _clock:
+			child.queue_free()
 	_live = null
 	_drawer = null
 	var c: Dictionary = main.colours()
@@ -123,6 +146,7 @@ func redraw() -> void:
 	_scene.hide()
 	main_column.add_child(_margins(_scene, 0))
 
+	main_column.add_child(_margins(_canvas_box(), 0))
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -316,8 +340,90 @@ func _show_around() -> void:
 		button.custom_minimum_size.y = Style.TOUCH
 		button.pressed.connect(_say.bind(str(i + 1), choices[i]))
 		_choices.add_child(button)
+	_show_canvas()
 	_show_tray()
 	_fill_panels(_side)
+
+
+func _canvas_box() -> Control:
+	_canvas = VBoxContainer.new()
+	_canvas.add_theme_constant_override("separation", 8)
+	var panel := PanelContainer.new()
+	_canvas.add_child(panel)
+	_canvas_text = RichTextLabel.new()
+	_canvas_text.bbcode_enabled = true
+	_canvas_text.fit_content = true
+	_canvas_text.scroll_active = false
+	_canvas_text.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_canvas_text.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	for kind: String in ["normal", "bold"]:
+		_canvas_text.add_theme_font_override(kind + "_font", Style.font(Style.MONO))
+	panel.add_child(_canvas_text)
+	_canvas_keys = HFlowContainer.new()
+	_canvas_keys.alignment = FlowContainer.ALIGNMENT_CENTER
+	_canvas.add_child(_canvas_keys)
+	_canvas.hide()
+	return _canvas
+
+
+# A script's screen, as it is now: as large as fits, and its keys as buttons.
+func _show_canvas() -> void:
+	var canvas = _screen.get("canvas")
+	_canvas.visible = canvas != null
+	if canvas == null:
+		_clock.stop()
+		return
+	var widest := 1
+	var text := PackedStringArray()
+	for line: Array in canvas.lines:
+		var shown := ""
+		var length := 0
+		for piece: Array in line:
+			length += piece[0].length()
+			var safe: String = piece[0].replace("[", "[lb]")
+			shown += "[color=#%s]%s[/color]" % [Style.ink(piece[1], main.colours()).to_html(false), safe] if piece[1] else safe
+		widest = maxi(widest, length)
+		text.append(shown)
+	_canvas_text.text = "\n".join(text)
+	var room: float = size.x - (72.0 if main.compact else 112.0 + PANEL_WIDTH)
+	var font := _canvas_text.get_theme_font("normal_font")
+	var em := font.get_string_size("M", HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x / 100.0
+	var fits := mini(int(room / (widest * em)), int(size.y * 0.5 / (canvas.lines.size() * 1.3)))
+	var points := clampi(fits, 6, int(main.text_size * 1.3))
+	_canvas_text.add_theme_font_size_override("normal_font_size", points)
+	_canvas_text.custom_minimum_size.x = minf(room, widest * em * points + 4.0)
+	var keys: Array = canvas.keys
+	if keys != _canvas_keys.get_meta("keys", []):
+		_canvas_keys.set_meta("keys", keys)
+		for child in _canvas_keys.get_children():
+			_canvas_keys.remove_child(child)
+			child.queue_free()
+		for key: Array in keys:
+			var button := Button.new()
+			button.text = key[1] if key[1] else key[0]
+			button.tooltip_text = key[0]
+			button.theme_type_variation = "Chip"
+			button.focus_mode = Control.FOCUS_NONE
+			button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+			button.pressed.connect(_press.bind(key[0]))
+			_canvas_keys.add_child(button)
+	if canvas.every > 0.0:
+		if _clock.is_stopped() or not is_equal_approx(_clock.wait_time, canvas.every):
+			_clock.start(canvas.every)
+	else:
+		_clock.stop()
+
+
+func _press(key: String) -> void:
+	if not _busy:
+		main.ask({"do": "key", "key": key})
+
+
+# One tick at a time, and none while something is being typed or told.
+func _tick() -> void:
+	if not _ticking and not _busy and _entry.text.is_empty():
+		_ticking = true
+		main.ask({"do": "tick"})
 
 
 func _show_tray() -> void:
@@ -495,7 +601,17 @@ func _take_suggestion(text: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed) or get_viewport().gui_get_focus_owner() != _entry:
+	if not (event is InputEventKey and event.pressed):
+		return
+	# With a script's screen there, its keys are its keys while nothing is typed.
+	var canvas = _screen.get("canvas")
+	if canvas != null and _entry.text.is_empty() and not event.ctrl_pressed and not event.alt_pressed:
+		var key: String = KEY_NAMES.get(event.keycode, String.chr(event.unicode).to_lower() if event.unicode else "")
+		if canvas.keys.any(func(k: Array) -> bool: return k[0] == key):
+			_press(key)
+			get_viewport().set_input_as_handled()
+			return
+	if get_viewport().gui_get_focus_owner() != _entry:
 		return
 	var items := _suggest.get_child(0).get_children() if _suggest.visible else []
 	if event.keycode == KEY_TAB and not items.is_empty():

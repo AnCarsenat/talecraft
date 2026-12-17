@@ -175,6 +175,40 @@ func _initialize() -> void:
 	main.screen.go_back()
 	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen, "the menu after it")
 
+	# A script's screen: drawn, with keys to tap and to press, and a clock.
+	var scene := folder.path_join("scenarios/catch")
+	DirAccess.make_dir_recursive_absolute(scene.path_join("scripts"))
+	var script := FileAccess.open(scene.path_join("scripts/catch.lua"), FileAccess.WRITE)
+	script.store_string("""
+local function n(ctx, k) return ctx.get("/world/flags/" .. k) or 0 end
+tc.screen { draw = function(ctx) return { "{red}#{/}[b]" .. n(ctx, "x"), "time " .. n(ctx, "t") } end,
+  keys = { { "a", "Strike" }, { "left", "Back" } },
+  key = function(ctx, key) ctx.set("/world/flags/x", n(ctx, "x") + 1) end,
+  every = 0.05, tick = function(ctx) ctx.set("/world/flags/t", n(ctx, "t") + 1) end }
+""")
+	script.close()
+	FileAccess.open(scene.path_join("story.md"), FileAccess.WRITE).store_string("# Catch")
+	main.ask({"do": "menu"})
+	main.ask({"do": "new", "name": "catch"})
+	await until(func() -> bool: return main.screen.get_script() == main.GameScreen and main.screen._canvas.visible, "the script's screen")
+	for i in 3:
+		await process_frame
+	check(main.screen._canvas_text.get_parsed_text().begins_with("#[b]0"), "the screen is drawn as it is")
+	check(main.screen._canvas_keys.get_child(0).text == "Strike", "its keys are buttons, in order")
+	check_layout("a script's screen on a phone")
+	main.screen._canvas_keys.get_child(0).pressed.emit()
+	await until(func() -> bool: return main.screen._canvas_text.get_parsed_text().begins_with("#[b]1"), "a tapped key")
+	var press := InputEventKey.new()
+	press.keycode = KEY_A
+	press.unicode = 97
+	press.pressed = true
+	main.screen._input(press)
+	await until(func() -> bool: return main.screen._canvas_text.get_parsed_text().begins_with("#[b]2"), "a pressed key")
+	await until(func() -> bool: return not main.screen._canvas_text.get_parsed_text().ends_with("time 0"), "time")
+	check(main.screen._entries.all(func(l: Dictionary) -> bool: return l.kind != "player"), "keys leave no lines in the story")
+	main.screen.go_back()
+	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen, "the menu after it")
+
 	main.open_narrator()
 	await until(func() -> bool: return not main.screen._options.is_empty(), "the narrators")
 	for i in 3:

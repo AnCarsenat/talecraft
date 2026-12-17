@@ -822,11 +822,14 @@ fn play_in_tui(
     }
     let mut session = OnScreen(prepared.session(runtime, options, usize::MAX));
     app.set_panels(session.0.panels());
+    app.set_canvas(session.0.canvas());
     app.set_inline_pictures(session.0.inline_pictures());
     if let Some(line) = first {
         app.say_first(line);
     }
-    tui.game(&mut app, &mut session)
+    let exit = tui.game(&mut app, &mut session);
+    session.0.finish();
+    exit
 }
 
 /// The library as the TUI shows it.
@@ -1369,6 +1372,17 @@ fn main_menu(options: PlayOptions) -> ExitCode {
 /// A session on the full-screen terminal.
 struct OnScreen<'a>(Session<'a>);
 
+impl OnScreen<'_> {
+    /// Shows what a key or a tick did.
+    fn played(&self, app: &mut App, said: Option<String>) {
+        if let Some(text) = said {
+            app.push(EntryKind::System, &text);
+        }
+        app.set_canvas(self.0.canvas());
+        app.set_panels(self.0.panels());
+    }
+}
+
 impl talecraft_tui::Driver for OnScreen<'_> {
     fn submit(
         &mut self,
@@ -1398,12 +1412,23 @@ impl talecraft_tui::Driver for OnScreen<'_> {
             }
         }
         app.set_title(&session.title());
+        app.set_canvas(session.canvas());
         app.set_panels(session.panels());
         app.set_inline_pictures(session.inline_pictures());
         if let Some(label) = session.narrator_label() {
             app.set_status(&label);
         }
         true
+    }
+
+    fn key(&mut self, app: &mut App, key: &str) {
+        let said = self.0.press(key);
+        self.played(app, said);
+    }
+
+    fn tick(&mut self, app: &mut App) {
+        let said = self.0.tick();
+        self.played(app, said);
     }
 
     fn complete(&mut self, input: &str) -> Vec<talecraft_core::game::Completion> {

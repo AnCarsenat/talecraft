@@ -229,6 +229,8 @@ impl Game {
             let mut copy = self.state.clone();
             self.mechanics.end_turn(&mut copy, player);
             self.mechanics.panels(&copy, player);
+            self.mechanics.canvas(&copy, player);
+            self.mechanics.tick(&mut copy, player);
             self.mechanics.context(&copy, player);
             let broken = self.mechanics.problems().into_iter();
             problems.extend(broken.filter(|(f, _)| *f == path).map(|(_, p)| p));

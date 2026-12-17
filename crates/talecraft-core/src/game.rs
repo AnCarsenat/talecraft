@@ -91,7 +91,7 @@ pub struct Completion {
 
 /// Developer commands (`!`): (completion, usage, help). `state` and `history` are
 /// answered by the core; the frontend answers the rest.
-pub const DEV_COMMANDS: [(&str, &str, &str); 12] = [
+pub const DEV_COMMANDS: [(&str, &str, &str); 13] = [
     (
         "!tool ",
         "!tool [name] [args]",
@@ -137,6 +137,11 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 12] = [
         "!state ",
         "!state [pointer]",
         "The raw game state, or the part at a JSON Pointer.",
+    ),
+    (
+        "!keys ",
+        "!keys <key...>",
+        "Press keys on a script's screen, and show it. `!tick 5` lets time run.",
     ),
     (
         "!history",
@@ -241,6 +246,9 @@ pub struct Possible {
     /// What it can take, with a detail: where a way leads, or where a thing is.
     pub what: Vec<(String, String)>,
 }
+
+/// What the log shows as typed for a stretch of playing on a script's screen.
+pub const PLAYED: &str = "!keys";
 
 /// Commands of the game itself, with their aliases: a scenario can't take their names.
 const ENGINE_COMMANDS: [&str; 26] = [
@@ -460,7 +468,7 @@ impl Game {
         match input {
             Input::Empty => Reply::Empty,
             Input::TableChat { text } => Reply::Chat(text),
-            Input::Dev { name, args } => self.dev(&name, &args),
+            Input::Dev { name, args } => self.dev(player, &name, &args),
             Input::Command { name, args } => self.command(player, line.trim(), &name, &args),
             other => Reply::NeedsAgent(other),
         }
@@ -1136,7 +1144,7 @@ impl Game {
     }
 
     /// `!state` and `!history` here; other developer commands go to the frontend.
-    fn dev(&self, name: &str, args: &str) -> Reply {
+    fn dev(&mut self, player: &str, name: &str, args: &str) -> Reply {
         match name {
             "state" => {
                 let pointer = args.trim();
@@ -1153,6 +1161,29 @@ impl Game {
                 })
             }
             "mechanics" => Reply::Text(self.mechanics_text()),
+            // For walkthroughs and line mode, where no keys arrive one by one.
+            "keys" | "key" | "tick" => {
+                let mut said = Vec::new();
+                if name == "tick" {
+                    let times = args.trim().parse().unwrap_or(1).min(10_000);
+                    said.extend((0..times).filter_map(|_| self.tick(player)));
+                } else {
+                    said.extend(
+                        args.split_whitespace()
+                            .filter_map(|k| self.press(player, k)),
+                    );
+                }
+                if let Some(canvas) = self.canvas(player) {
+                    said.push(canvas.plain());
+                    said.push(canvas.keys_line());
+                }
+                said.retain(|text| !text.is_empty());
+                Reply::Text(if said.is_empty() {
+                    "No script shows a screen now.".to_owned()
+                } else {
+                    said.join("\n")
+                })
+            }
             "history" => {
                 let turns = self.log.current_branch();
                 if turns.is_empty() {
@@ -1189,6 +1220,47 @@ impl Game {
             .get("/world/settings/choices")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
+    }
+
+    /// The screen a script shows now, if any.
+    pub fn canvas(&self, player: &str) -> Option<crate::canvas::Canvas> {
+        self.mechanics.canvas(&self.state, player)
+    }
+
+    /// Presses a key on that screen. Returns what it has to say, if anything.
+    pub fn press(&mut self, player: &str, key: &str) -> Option<String> {
+        let result = self.mechanics.key(&mut self.state, player, key);
+        self.played(player, result)
+    }
+
+    /// Lets a moment pass on that screen. Returns what it has to say, if anything.
+    pub fn tick(&mut self, player: &str) -> Option<String> {
+        let result = self.mechanics.tick(&mut self.state, player);
+        self.played(player, result)
+    }
+
+    /// Logs playing on a screen. One stretch of it is one turn, until the screen says
+    /// something or anything else happens: `/undo` takes back the stretch.
+    fn played(&mut self, player: &str, result: CommandResult) -> Option<String> {
+        let (text, changes) = match result {
+            CommandResult::Done { text, changes, .. } => (text, changes),
+            CommandResult::Refused { text } | CommandResult::Ask { text, .. } => {
+                return Some(text);
+            }
+            CommandResult::Unknown => return None,
+        };
+        if changes.is_empty() {
+            return (!text.is_empty()).then_some(text);
+        }
+        let goes_on = self.log.head().is_some_and(|turn| {
+            turn.input == PLAYED && turn.player == player && turn.output.is_empty()
+        });
+        if goes_on {
+            self.log.extend_head(&text, changes);
+        } else {
+            self.log.record(player, PLAYED, &text, changes);
+        }
+        (!text.is_empty()).then_some(text)
     }
 
     /// Whether this game is open: nothing is given, the player makes it up with the

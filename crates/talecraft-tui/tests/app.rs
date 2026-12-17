@@ -376,3 +376,50 @@ fn narration_shows_while_it_is_written() {
     app.set_live("");
     assert!(!draw(&app, 100, 24).contains("Far below"));
 }
+
+#[test]
+fn a_scripts_screen_takes_its_keys_until_you_type() {
+    use talecraft_core::canvas::Canvas;
+    let pair = |key: &str, what: &str| (key.to_owned(), what.to_owned());
+    let keys = vec![pair("left", "Back"), pair("a", "Strike")];
+    let mut app = sample();
+    app.set_canvas(Some(Canvas::new("{red}R{/}  @\nHP 3", keys, None)));
+    let screen = draw(&app, 100, 24);
+    assert!(
+        screen.contains("R  @") && screen.contains("HP 3"),
+        "{screen}"
+    );
+    assert!(screen.contains("[left] Back  [a] Strike"), "{screen}");
+    assert!(
+        screen.contains("Taken: brass lamp."),
+        "the story stays: {screen}"
+    );
+
+    assert_eq!(
+        app.handle_key(key(KeyCode::Left)),
+        Action::Key("left".into())
+    );
+    assert_eq!(
+        app.handle_key(key(KeyCode::Char('a'))),
+        Action::Key("a".into())
+    );
+    // Any other key types, and then every key does.
+    typed(&mut app, "hah");
+    assert_eq!(app.input(), "hah");
+    assert!(!app.plays());
+    app.handle_key(key(KeyCode::Enter));
+    assert!(app.plays());
+    // Esc: to type a line that starts with one of the keys.
+    app.handle_key(key(KeyCode::Esc));
+    typed(&mut app, "a");
+    assert_eq!(app.input(), "a");
+    app.handle_key(key(KeyCode::Backspace));
+    app.handle_key(key(KeyCode::Esc));
+    assert_eq!(
+        app.handle_key(key(KeyCode::Char('a'))),
+        Action::Key("a".into())
+    );
+    app.set_canvas(None);
+    typed(&mut app, "a");
+    assert_eq!(app.input(), "a");
+}

@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use mlua::{Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
+use talecraft_core::canvas::Canvas;
 use talecraft_core::game::{Panel, is_engine_command};
 use talecraft_core::world::{
     CommandHooks, CommandResult, CommandSpec, Ctx, Mechanic, Mechanics, NotFound, Place, Takes,
@@ -109,6 +110,17 @@ struct ScriptFn {
     run: Function,
 }
 
+/// `tc.screen { draw, keys, key, every, tick }`.
+struct ScriptScreen {
+    file: String,
+    draw: Function,
+    /// The keys, or a function that lists them.
+    keys: Value,
+    key: Option<Function>,
+    every: Option<f64>,
+    tick: Option<Function>,
+}
+
 /// What scripts registered while they loaded.
 #[derive(Default)]
 struct Registry {
@@ -117,6 +129,7 @@ struct Registry {
     mixins: Vec<ScriptMixin>,
     turns: Vec<ScriptFn>,
     panels: Vec<ScriptFn>,
+    screens: Vec<ScriptScreen>,
     contexts: Vec<ScriptFn>,
     errors: Vec<String>,
 }
@@ -128,6 +141,7 @@ struct Inner {
     mixins: Vec<ScriptMixin>,
     turns: Vec<ScriptFn>,
     panels: Vec<ScriptFn>,
+    screens: Vec<ScriptScreen>,
     contexts: Vec<ScriptFn>,
     /// Files that broke while playing, and how. Their code doesn't run any more.
     disabled: RefCell<BTreeMap<String, String>>,
@@ -146,6 +160,7 @@ impl Inner {
             mixins: Vec::new(),
             turns: Vec::new(),
             panels: Vec::new(),
+            screens: Vec::new(),
             contexts: Vec::new(),
             disabled: RefCell::new(BTreeMap::new()),
             budget: Rc::new(Cell::new(0)),
@@ -201,6 +216,7 @@ impl Scripts {
                 reg.mixins.retain(|m| m.file != path);
                 reg.turns.retain(|f| f.file != path);
                 reg.panels.retain(|f| f.file != path);
+                reg.screens.retain(|s| s.file != path);
                 reg.contexts.retain(|f| f.file != path);
             }
         }
@@ -277,6 +293,7 @@ impl Scripts {
                 mixins,
                 turns: reg.turns,
                 panels,
+                screens: reg.screens,
                 contexts: reg.contexts,
                 disabled: RefCell::new(BTreeMap::new()),
                 budget,
@@ -499,6 +516,22 @@ fn install_api(
 
     let (reg, file) = (registry.clone(), current.clone());
     tc.set(
+        "screen",
+        lua.create_function(move |_, def: Table| {
+            reg.borrow_mut().screens.push(ScriptScreen {
+                file: file.borrow().clone(),
+                draw: def.get("draw")?,
+                keys: def.get("keys")?,
+                key: def.get("key")?,
+                every: def.get("every")?,
+                tick: def.get("tick")?,
+            });
+            Ok(())
+        })?,
+    )?;
+
+    let (reg, file) = (registry.clone(), current.clone());
+    tc.set(
         "context",
         lua.create_function(move |_, run: Function| {
             reg.borrow_mut().contexts.push(ScriptFn {
@@ -559,6 +592,32 @@ fn place(name: Option<String>) -> mlua::Result<Place> {
     }
 }
 
+/// The keys of a screen: `{ { "left", "Step back" }, { "a", "Strike" } }` in that order,
+/// or `{ left = "Step back" }` in any.
+fn key_list(keys: &Table) -> mlua::Result<Vec<(String, String)>> {
+    let mut list = Vec::new();
+    for pair in keys.pairs::<Value, Value>() {
+        match pair? {
+            (Value::Integer(_), Value::Table(pair)) => list.push((pair.get(1)?, pair.get(2)?)),
+            (Value::String(key), Value::String(what)) => {
+                list.push((key.to_str()?.to_owned(), what.to_str()?.to_owned()));
+            }
+            _ => {
+                return Err(mlua::Error::RuntimeError(
+                    "tc.screen: `keys` is a list like { { \"left\", \"Step back\" } }".to_owned(),
+                ));
+            }
+        }
+    }
+    if keys.raw_len() == 0 {
+        list.sort();
+    }
+    for (key, _) in &mut list {
+        *key = key.to_lowercase();
+    }
+    Ok(list)
+}
+
 /// What a script returns to refuse: `ctx.fail(message)`.
 fn refusal(lua: &Lua, message: &str) -> mlua::Result<Table> {
     let marker = lua.create_table()?;
@@ -608,6 +667,8 @@ enum CallArgs<'a> {
     Tool(&'a serde_json::Value),
     /// A turn hook, panel or context note: `(ctx)`.
     Bare,
+    /// A screen's `key`: `(ctx, key)`.
+    Key(&'a str),
 }
 
 /// What a script function returned.
@@ -826,6 +887,7 @@ impl Inner {
                 CallArgs::After(args, text) => function.call((api, args, text))?,
                 CallArgs::Tool(params) => function.call((api, lua.to_value(params)?))?,
                 CallArgs::Bare => function.call(api)?,
+                CallArgs::Key(key) => function.call((api, key))?,
             };
             Ok(match (first, second) {
                 (Value::String(s), _) => Outcome::Text(s.to_str()?.to_owned()),
@@ -873,6 +935,70 @@ impl Inner {
                     short_error(&e)
                 ))
             }
+        }
+    }
+
+    /// The screen to show now, and the script's that draws it.
+    fn screen(&self, ctx: &mut Ctx<'_>) -> Option<(&ScriptScreen, Canvas)> {
+        for screen in self.screens.iter().filter(|s| !self.is_disabled(&s.file)) {
+            let drawn = self.call(ctx, &screen.draw, CallArgs::Bare);
+            let text = match drawn {
+                Ok(Outcome::Text(text)) => text,
+                Ok(Outcome::Lines(lines)) if !lines.is_empty() => lines.join("\n"),
+                Ok(_) => continue,
+                Err(e) => {
+                    self.disable(&screen.file, &e);
+                    continue;
+                }
+            };
+            let keys = match &screen.keys {
+                Value::Function(list) => self.call_for_keys(ctx, list),
+                Value::Table(keys) => key_list(keys),
+                _ => Ok(Vec::new()),
+            };
+            match keys {
+                Ok(keys) => return Some((screen, Canvas::new(&text, keys, screen.every))),
+                Err(e) => self.disable(&screen.file, &e),
+            }
+        }
+        None
+    }
+
+    /// Keys that depend on the moment: the function returns them as lines, `a Strike`.
+    fn call_for_keys(
+        &self,
+        ctx: &mut Ctx<'_>,
+        list: &Function,
+    ) -> mlua::Result<Vec<(String, String)>> {
+        let lines = match self.call(ctx, list, CallArgs::Bare)? {
+            Outcome::Lines(lines) => lines,
+            Outcome::Text(line) => vec![line],
+            _ => Vec::new(),
+        };
+        let pair = |line: String| {
+            let (key, what) = line.split_once(' ').unwrap_or((&line, ""));
+            (key.to_lowercase(), what.trim().to_owned())
+        };
+        Ok(lines.into_iter().map(pair).collect())
+    }
+
+    /// Runs what a screen does on a key or a tick.
+    fn act(
+        &self,
+        ctx: &mut Ctx<'_>,
+        file: &str,
+        run: Option<&Function>,
+        args: CallArgs<'_>,
+    ) -> CommandResult {
+        let Some(run) = run else {
+            return CommandResult::Unknown;
+        };
+        match self.call(ctx, run, args) {
+            Ok(Outcome::Text(text)) => ctx.done(text),
+            Ok(Outcome::Lines(lines)) => ctx.done(lines.join("\n")),
+            Ok(Outcome::Nothing) => ctx.done(""),
+            Ok(Outcome::Fail(text) | Outcome::Ask(text, _)) => ctx.fail(text),
+            Err(e) => self.failed(ctx, file, &e),
         }
     }
 
@@ -961,6 +1087,30 @@ impl Mechanic for ScriptCommands {
             }
         }
         out
+    }
+
+    fn canvas(&self, ctx: &mut Ctx<'_>) -> Option<Canvas> {
+        self.0.screen(ctx).map(|(_, canvas)| canvas)
+    }
+
+    fn key(&self, ctx: &mut Ctx<'_>, key: &str) -> CommandResult {
+        let mark = ctx.mark();
+        let Some((screen, _)) = self.0.screen(ctx) else {
+            return CommandResult::Unknown;
+        };
+        ctx.roll_back(mark); // drawing changes nothing
+        let run = screen.key.as_ref();
+        self.0.act(ctx, &screen.file, run, CallArgs::Key(key))
+    }
+
+    fn tick(&self, ctx: &mut Ctx<'_>) -> CommandResult {
+        let mark = ctx.mark();
+        let Some((screen, _)) = self.0.screen(ctx) else {
+            return CommandResult::Unknown;
+        };
+        ctx.roll_back(mark); // drawing changes nothing
+        let run = screen.tick.as_ref();
+        self.0.act(ctx, &screen.file, run, CallArgs::Bare)
     }
 
     fn panels(&self, ctx: &mut Ctx<'_>) -> Vec<Panel> {

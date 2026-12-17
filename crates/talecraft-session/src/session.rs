@@ -8,6 +8,7 @@ use talecraft_ai::agent::{Narrator, RetryError};
 use talecraft_ai::by_hand;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::provider::{Provider, ProviderError};
+use talecraft_core::canvas::Canvas;
 use talecraft_core::game::{Completion, EntryKind, Game, Panel, Possible, Reply};
 use talecraft_core::library::data_dir;
 use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile};
@@ -45,6 +46,8 @@ impl Prepared {
             dev: DevLog::default(),
             pictures: std::collections::VecDeque::new(),
             inline_images: inline_images(options),
+            unsaved: false,
+            saved_at: std::time::Instant::now(),
         }
     }
 }
@@ -81,6 +84,9 @@ pub struct Session<'a> {
     pictures: std::collections::VecDeque<PathBuf>,
     /// Images go into the story (`/images inline`) instead of the box above it.
     inline_images: bool,
+    /// Whether keys or ticks changed something since the last save.
+    unsaved: bool,
+    saved_at: std::time::Instant,
 }
 
 /// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
@@ -120,6 +126,42 @@ impl Session<'_> {
                 .collect();
         }
         self.game.complete(PLAYER, input)
+    }
+
+    /// The screen a script shows now, if any.
+    pub fn canvas(&self) -> Option<Canvas> {
+        self.game.canvas(PLAYER)
+    }
+
+    /// Presses a key on that screen. Returns what there is to show in the transcript.
+    pub fn press(&mut self, key: &str) -> Option<String> {
+        let said = self.game.press(PLAYER, key);
+        self.save_now_and_then();
+        said
+    }
+
+    /// Lets a moment pass on that screen. Returns what there is to show.
+    pub fn tick(&mut self) -> Option<String> {
+        let said = self.game.tick(PLAYER);
+        self.save_now_and_then();
+        said
+    }
+
+    /// Keys and ticks come many times a second: they are saved every few seconds, and
+    /// when the game is left ([`Session::finish`]).
+    fn save_now_and_then(&mut self) {
+        self.unsaved = true;
+        if self.saved_at.elapsed() > std::time::Duration::from_secs(5) {
+            self.finish();
+        }
+    }
+
+    /// Saves what keys and ticks changed. Call it when the player leaves.
+    pub fn finish(&mut self) {
+        if std::mem::take(&mut self.unsaved) {
+            self.autosave();
+        }
+        self.saved_at = std::time::Instant::now();
     }
 
     /// The side panels now.

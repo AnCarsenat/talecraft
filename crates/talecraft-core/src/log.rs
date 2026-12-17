@@ -75,6 +75,31 @@ impl Log {
         id
     }
 
+    /// Adds to the head turn instead of starting a new one. Writes to the same place
+    /// become one, so a long stretch of playing stays small.
+    pub fn extend_head(&mut self, output: &str, changes: Vec<Change>) {
+        let Some(turn) = self.head.map(|id| &mut self.turns[id]) else {
+            return;
+        };
+        if !output.is_empty() {
+            output.clone_into(&mut turn.output);
+        }
+        for change in changes {
+            let related = |other: &Change| {
+                let inside =
+                    |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+                other.path == change.path
+                    || inside(&other.path, &change.path)
+                    || inside(&change.path, &other.path)
+            };
+            // Only with the last change that touched the place: order matters otherwise.
+            match turn.changes.iter_mut().rev().find(|other| related(other)) {
+                Some(last) if last.path == change.path => last.after = change.after,
+                _ => turn.changes.push(change),
+            }
+        }
+    }
+
     /// Reverts the head turn and moves the head to its parent. Returns the undone turn's
     /// input, or `None` when there is nothing to undo.
     pub fn undo(&mut self, state: &mut State) -> Result<Option<String>, StateError> {

@@ -105,6 +105,28 @@ the narrator does inside one turn counts as that one turn. `"turn"` is the only 
 `order` is a number: smaller is higher. Without it, 0. The standard Location and Inventory boxes
 have -2 and -1.
 
+### `tc.screen { ... }`: a screen to play on
+
+For a board, a fight, a map, a little arcade game: text drawn as it is, above the story, with keys.
+On a phone the keys are buttons.
+
+| Field | | |
+|---|---|---|
+| `draw(ctx)` | required | Returns the text, or a list of lines. Return nothing to hide the screen. |
+| `keys` | optional | What can be pressed, in this order: `{ { "left", "Step back" }, { "a", "Strike" } }`. Letters, digits, `left`, `right`, `up`, `down`, `space`, `enter`. Or a function that returns lines like `"a Strike"`, if it depends on the moment. |
+| `key(ctx, key)` | optional | Runs when one is pressed. |
+| `every` | optional | Seconds between ticks, if time runs by itself. At least 0.05. |
+| `tick(ctx)` | optional | Runs at each. Time stands still while the player types. |
+
+- `{red}text{/}` colours a part: `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `dim`.
+- Every character is as wide as the next. At most 120 wide and 40 high; for phones, stay under 40
+  wide.
+- What `key` and `tick` return is shown in the story. Return nothing for what the screen shows.
+- Drawing can't change anything.
+- A stretch of playing is one turn: `/undo` takes back all of it.
+- The narrator doesn't see the screen. Tell it what matters with `tc.context`.
+- Pressing and waiting can be tested: `> !keys left left a` and `> !tick 5`.
+
 ### `tc.context(function(ctx) ... end)`: tell the narrator
 
 The text it returns is part of what the narrator knows each turn. Without it, the narrator
@@ -469,6 +491,57 @@ tc.command {
 > /cast fireball
 expect output contains "don't know"
 > /cast light
+```
+
+### A game with keys
+
+No rooms, no story: catch the falling stars.
+
+```yaml
+flags: { catch: { x: 5, star: 3, y: 1, score: 0 } }
+```
+
+```lua
+local WIDE, HIGH = 9, 5
+local PLACE = "/world/flags/catch"
+
+tc.screen {
+  draw = function(ctx)
+    local s, rows = ctx.get(PLACE), {}
+    for y = 1, HIGH do
+      rows[y] = y == s.y and string.rep(" ", s.star - 1) .. "{yellow}*{/}" or ""
+    end
+    rows[HIGH + 1] = string.rep(" ", s.x - 1) .. "{cyan}U{/}"
+    rows[HIGH + 2] = "Score " .. s.score
+    return rows
+  end,
+  keys = { { "left", "Left" }, { "right", "Right" } },
+  key = function(ctx, key)
+    local s = ctx.get(PLACE)
+    s.x = math.max(1, math.min(WIDE, s.x + (key == "left" and -1 or 1)))
+    ctx.set(PLACE, s)
+  end,
+  every = 0.4,
+  tick = function(ctx)
+    local s, caught = ctx.get(PLACE), false
+    s.y = s.y + 1
+    if s.y > HIGH then
+      caught = s.star == s.x
+      if caught then s.score = s.score + 1 end
+      s.star, s.y = ctx.roll("1d" .. WIDE), 1
+    end
+    ctx.set(PLACE, s)
+    if caught and s.score % 10 == 0 then return "*** " .. s.score .. " stars! ***" end
+  end,
+}
+```
+
+```walk
+> !keys right
+expect state /world/flags/catch/x is 6
+> !keys left left left
+> !tick 5
+expect output contains "Score 1"
 ```
 
 ### Changing `/take`

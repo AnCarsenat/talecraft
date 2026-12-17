@@ -18,6 +18,7 @@
 
 use serde_json::{Value, json};
 
+use crate::canvas::Canvas;
 use crate::game::Panel;
 use crate::state::{Change, State, StateError};
 
@@ -154,6 +155,22 @@ pub trait Mechanic {
     fn choices(&self, ctx: &mut Ctx<'_>, command: &str) -> Vec<String> {
         let _ = (ctx, command);
         Vec::new()
+    }
+    /// The screen it draws, if it has one to show now. Works on a copy of the state:
+    /// writes are lost.
+    fn canvas(&self, ctx: &mut Ctx<'_>) -> Option<Canvas> {
+        let _ = ctx;
+        None
+    }
+    /// A key was pressed on its screen.
+    fn key(&self, ctx: &mut Ctx<'_>, key: &str) -> CommandResult {
+        let _ = (ctx, key);
+        CommandResult::Unknown
+    }
+    /// A moment passed on its screen.
+    fn tick(&self, ctx: &mut Ctx<'_>) -> CommandResult {
+        let _ = ctx;
+        CommandResult::Unknown
     }
     /// Side panels for the player. Works on a copy of the state: writes are lost.
     fn panels(&self, ctx: &mut Ctx<'_>) -> Vec<Panel> {
@@ -562,6 +579,38 @@ impl Mechanics {
         let mut copy = state.clone();
         let mut ctx = Ctx::new(&mut copy, player, self);
         self.list.iter().flat_map(|m| m.panels(&mut ctx)).collect()
+    }
+
+    /// The screen to show now: the first mechanic's that has one.
+    pub fn canvas(&self, state: &State, player: &str) -> Option<Canvas> {
+        self.screen(state, player).map(|(_, canvas)| canvas)
+    }
+
+    fn screen(&self, state: &State, player: &str) -> Option<(&dyn Mechanic, Canvas)> {
+        let mut copy = state.clone();
+        let mut ctx = Ctx::new(&mut copy, player, self);
+        let mut list = self.list.iter();
+        list.find_map(|m| m.canvas(&mut ctx).map(|canvas| (m.as_ref(), canvas)))
+    }
+
+    /// Presses a key on the screen shown now, if it takes that key.
+    pub fn key(&self, state: &mut State, player: &str, key: &str) -> CommandResult {
+        match self.screen(state, player) {
+            Some((mechanic, canvas)) if canvas.keys.iter().any(|(k, _)| k == key) => {
+                mechanic.key(&mut Ctx::new(state, player, self), key)
+            }
+            _ => CommandResult::Unknown,
+        }
+    }
+
+    /// Lets a moment pass on the screen shown now, if its time runs by itself.
+    pub fn tick(&self, state: &mut State, player: &str) -> CommandResult {
+        match self.screen(state, player) {
+            Some((mechanic, canvas)) if canvas.every.is_some() => {
+                mechanic.tick(&mut Ctx::new(state, player, self))
+            }
+            _ => CommandResult::Unknown,
+        }
     }
 
     /// What the mechanics tell the narrator about now. Runs on a copy of the state.

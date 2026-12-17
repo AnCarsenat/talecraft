@@ -19,6 +19,7 @@ const LOOKS := {
 # Fonts every system has some of; the last name is the system's own choice.
 const SERIF := ["Literata", "Source Serif 4", "Georgia", "Noto Serif", "Droid Serif", "serif"]
 const SANS := ["Inter", "Noto Sans", "Roboto", "Segoe UI", "Helvetica Neue", "sans-serif"]
+const MONO := ["JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono", "Menlo", "Consolas", "monospace"]
 # Where fingers go: never smaller than this.
 const TOUCH := 48
 
@@ -120,6 +121,18 @@ static func theme(look: String, text_size: int) -> Theme:
 		theme.set_constant(kind, "GridContainer", 12)
 		theme.set_constant(kind, "HFlowContainer", 8)
 	return theme
+
+
+# The colours scripts can write in, so that they suit the look.
+static func ink(colour: String, c: Dictionary) -> Color:
+	var dark: bool = c.ground.get_luminance() < 0.5
+	var inks := {
+		"red": Color("e2746a"), "green": Color("8ccf7e"), "yellow": Color("e6c95a"),
+		"blue": Color("7aa7e8"), "magenta": Color("d08ad8"), "cyan": Color("78c9cf"),
+	}
+	if inks.has(colour):
+		return inks[colour] if dark else inks[colour].darkened(0.45)
+	return c.soft if colour == "dim" else c.text
 
 
 # A label. `kind` is "title", "heading", "body", "soft" or "small".
