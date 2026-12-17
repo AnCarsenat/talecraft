@@ -123,6 +123,7 @@ workspace:
 | `talecraft-script` | Embedded **Lua** (via `mlua`, sandboxed) for scripts and mixins. |
 | `talecraft-mcp` | MCP client and server (official Rust SDK `rmcp`). |
 | `talecraft-tui` | **ratatui** + crossterm renderer; images through `ratatui-image`. |
+| `talecraft-session` | A game as a player has it, for any frontend: the library, saves, narrator turns and `!` commands; typed lines in, what to show out. Its `worker` runs one on a thread and speaks JSON. |
 | `talecraft-godot` | **godot-rust (gdext)** GDExtension `cdylib` that links the core into Godot 4. |
 | `talecraft-cli` | The `talecraft` binary: `play`, `host`, `join`, `serve`, `mcp`, `new`, `check`, `test`. |
 
@@ -677,7 +678,7 @@ if something interrupts.
 - **Stopping:** `Esc` stops the turn. What it had changed is taken back and nothing is logged. A
   stopped `/retry` leaves the turn as it was.
 - A reply that breaks off halfway is an error, never half a turn.
-- Not yet: line mode (`--plain`) and the Godot client show each reply when it's complete.
+- Not yet: line mode (`--plain`) shows each reply when it's complete.
 
 ## 9. Story control
 

@@ -124,13 +124,15 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 
 ## M5 — Godot client
 - [x] feat: `talecraft-godot` GDExtension (gdext) linking the core (`TalecraftCore`: version, input placeholder)
-- [ ] feat: `TalecraftSession` node speaking the protocol to an embedded core
+- [x] feat: the game session as a crate for every frontend (`talecraft-session`), with a worker thread that speaks JSON
+- [x] feat: playable Godot client: menu, stories, saves, improvise, narrator setup, game, look; streaming and stop
+- [x] feat: phone layout: one column, actions to tap, panels that slide in, notches and keyboard
 - [x] feat: Godot 4 project in `godot/` loading the extension, first screen, headless tests in the gauntlet
 - [x] chore: AppImage for the Godot client; adds itself to the start menu on run (`scripts/build-appimage.sh`, nightly)
 - [ ] feat: optional WebSocket mode for a remote core
 - [ ] chore: Windows and macOS Godot client builds
-- [ ] feat: all screens from docs/UI.md §4 (menu, library, setup, lobby, join, load, create, settings)
-- [ ] feat: game screen: canvas or image area, transcript, panels, input, choice buttons, retry/alternatives buttons, portraits
+- [ ] feat: the other screens from docs/UI.md §4 (lobby, join, create, all settings)
+- [ ] feat: game screen: canvas, odds on choices, portraits, collapsing panels
 - [ ] feat: dice roll animation, reduce-motion, UI scale, gamepad navigation
 - [ ] feat: render text, grid, image and sprite layers
 - [ ] feat: context editor + diff review

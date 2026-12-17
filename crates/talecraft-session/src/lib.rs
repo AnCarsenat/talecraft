@@ -20,8 +20,12 @@ use talecraft_mcp::Hub;
 use talecraft_script::{LuaHost, Scripts, rules};
 
 mod session;
+pub mod worker;
 
 pub use session::{Follow, Session};
+
+/// What [`profile_label`] says before any narrator was set up.
+pub const NO_NARRATOR: &str = "no narrator configured";
 
 /// The model Improvise builds scenarios with: the player's narrator.
 pub fn improviser(options: &PlayOptions) -> Result<Provider, String> {
@@ -458,7 +462,7 @@ pub fn profile_label(options: &PlayOptions) -> String {
         .unwrap_or_default()
         .with_key_fallback(has_key);
     if config.text.is_empty() && options.profile.is_none() {
-        return "no narrator configured".to_owned();
+        return NO_NARRATOR.to_owned();
     }
     Provider::from_config(
         &config,

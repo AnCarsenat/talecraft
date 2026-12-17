@@ -137,6 +137,7 @@ crates/
   talecraft-ai/          Provider trait, providers, context builder, tool registry, orchestrator
   talecraft-script/      sandboxed Lua runtime: scripts, mixins
   talecraft-mcp/         MCP client + server (rmcp)
+  talecraft-session/     library, saves, narrator turns: a game for any frontend
   talecraft-tui/         ratatui renderer only
   talecraft-godot/       gdext GDExtension (cdylib) embedding the core
   talecraft-cli/         `talecraft` binary: play | host | join | serve | mcp | new | test

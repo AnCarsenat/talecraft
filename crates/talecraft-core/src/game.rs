@@ -229,6 +229,19 @@ pub struct Panel {
     pub lines: Vec<String>,
 }
 
+/// A command that has something to work on here and now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Possible {
+    /// Its name.
+    pub command: String,
+    /// One line of help.
+    pub help: String,
+    /// Whether it goes somewhere.
+    pub moves: bool,
+    /// What it can take, with a detail: where a way leads, or where a thing is.
+    pub what: Vec<(String, String)>,
+}
+
 /// Commands of the game itself, with their aliases: a scenario can't take their names.
 const ENGINE_COMMANDS: [&str; 26] = [
     "quit",
@@ -744,6 +757,21 @@ impl Game {
         commands.map(|spec| spec.name).collect()
     }
 
+    /// What can be done here and now, for frontends with buttons: say `/command name`.
+    pub fn possible(&self, player: &str) -> Vec<Possible> {
+        let here = self
+            .mechanics
+            .possible_here(&self.state, player)
+            .into_iter();
+        here.map(|(spec, what)| Possible {
+            command: spec.name,
+            help: spec.help,
+            moves: spec.takes == crate::world::Takes::Exit,
+            what,
+        })
+        .collect()
+    }
+
     /// `/actions`: the scenario's commands, and what can be done here and now.
     fn actions(&self, player: &str) -> String {
         let commands = command_lines(&self.mechanics.commands());
@@ -752,7 +780,22 @@ impl Game {
         } else {
             format!("{COMMANDS}\n{}", commands.join("\n"))
         }];
-        let here = self.mechanics.possible_here(&self.state, player);
+        let here: Vec<String> = self
+            .possible(player)
+            .into_iter()
+            .map(|action| {
+                let what: Vec<String> = action
+                    .what
+                    .into_iter()
+                    .map(|(name, detail)| match detail.as_str() {
+                        // A way says where it leads; that a thing is here goes without saying.
+                        place if action.moves && !place.is_empty() => format!("{name} ({place})"),
+                        _ => name,
+                    })
+                    .collect();
+                format!("/{} {}", action.command, what.join(", "))
+            })
+            .collect();
         if !here.is_empty() {
             parts.push(format!("Here and now:\n  {}", here.join("\n  ")));
         }

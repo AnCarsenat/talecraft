@@ -1,0 +1,143 @@
+# Colours, fonts and shapes, in one place. Two looks: dusk (dark) and parchment (light).
+extends RefCounted
+
+const LOOKS := {
+	"dusk": {
+		"ground": Color("14121f"), "deep": Color("0d0c16"), "raised": Color("211d33"),
+		"lifted": Color("2d2745"), "edge": Color("3b3459"), "text": Color("ece5d6"),
+		"soft": Color("a59fb8"), "accent": Color("e6a94a"), "on_accent": Color("1b1408"),
+		"player": Color("8fc7d6"), "danger": Color("e2746a"),
+	},
+	"parchment": {
+		"ground": Color("f1e8d6"), "deep": Color("e6dac2"), "raised": Color("faf4e6"),
+		"lifted": Color("fffaf0"), "edge": Color("cdbd9c"), "text": Color("2f2618"),
+		"soft": Color("6f614a"), "accent": Color("96511a"), "on_accent": Color("fff8ea"),
+		"player": Color("1f5f73"), "danger": Color("a3322a"),
+	},
+}
+
+# Fonts every system has some of; the last name is the system's own choice.
+const SERIF := ["Literata", "Source Serif 4", "Georgia", "Noto Serif", "Droid Serif", "serif"]
+const SANS := ["Inter", "Noto Sans", "Roboto", "Segoe UI", "Helvetica Neue", "sans-serif"]
+# Where fingers go: never smaller than this.
+const TOUCH := 48
+
+
+static func font(names: Array, weight := 400, italic := false) -> SystemFont:
+	var font := SystemFont.new()
+	# Android answers an unknown name with its usual font, so the search would end there.
+	font.font_names = PackedStringArray([names[-1]] if OS.has_feature("android") else names)
+	font.font_weight = weight
+	font.font_italic = italic
+	return font
+
+
+static func box(color: Color, radius := 12, edge := Color.TRANSPARENT, pad := Vector2(16, 12)) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = color
+	box.set_corner_radius_all(radius)
+	box.content_margin_left = pad.x
+	box.content_margin_right = pad.x
+	box.content_margin_top = pad.y
+	box.content_margin_bottom = pad.y
+	if edge.a > 0:
+		box.set_border_width_all(1)
+		box.border_color = edge
+	return box
+
+
+static func theme(look: String, text_size: int) -> Theme:
+	var c: Dictionary = LOOKS[look]
+	var theme := Theme.new()
+	theme.default_font = font(SANS)
+	theme.default_font_size = text_size
+	var none := StyleBoxEmpty.new()
+	var ring := box(Color.TRANSPARENT, 12, c.accent)
+	ring.set_border_width_all(2)
+
+	theme.set_color("font_color", "Label", c.text)
+	theme.set_color("default_color", "RichTextLabel", c.text)
+	theme.set_color("selection_color", "RichTextLabel", Color(c.accent, 0.35))
+
+	for state: String in ["normal", "hover", "pressed", "disabled"]:
+		var fill: Color = {"normal": c.raised, "hover": c.lifted, "pressed": c.edge, "disabled": c.raised}[state]
+		theme.set_stylebox(state, "Button", box(fill, 12, c.edge))
+	theme.set_stylebox("focus", "Button", ring)
+	theme.set_color("font_color", "Button", c.text)
+	theme.set_color("font_hover_color", "Button", c.text)
+	theme.set_color("font_focus_color", "Button", c.text)
+	theme.set_color("font_pressed_color", "Button", c.accent)
+	theme.set_color("font_disabled_color", "Button", Color(c.soft, 0.6))
+
+	# The one thing to do next.
+	theme.set_type_variation("Primary", "Button")
+	for state: String in ["normal", "hover", "pressed"]:
+		var fill: Color = {"normal": c.accent, "hover": c.accent.lightened(0.1), "pressed": c.accent.darkened(0.15)}[state]
+		theme.set_stylebox(state, "Primary", box(fill))
+	for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		theme.set_color(state, "Primary", c.on_accent)
+	theme.set_stylebox("disabled", "Primary", box(c.edge))
+
+	# Quiet buttons, as in the top bar.
+	theme.set_type_variation("Quiet", "Button")
+	theme.set_stylebox("normal", "Quiet", box(Color.TRANSPARENT, 12, Color.TRANSPARENT, Vector2(12, 8)))
+	theme.set_stylebox("hover", "Quiet", box(c.raised, 12, Color.TRANSPARENT, Vector2(12, 8)))
+	theme.set_stylebox("pressed", "Quiet", box(c.lifted, 12, Color.TRANSPARENT, Vector2(12, 8)))
+	theme.set_color("font_color", "Quiet", c.soft)
+
+	# Things to tap instead of typing.
+	theme.set_type_variation("Chip", "Button")
+	for state: String in ["normal", "hover", "pressed"]:
+		var fill: Color = {"normal": c.raised, "hover": c.lifted, "pressed": c.edge}[state]
+		theme.set_stylebox(state, "Chip", box(fill, 22, c.edge, Vector2(16, 8)))
+
+	theme.set_stylebox("normal", "LineEdit", box(c.raised, 12, c.edge))
+	theme.set_stylebox("focus", "LineEdit", ring)
+	theme.set_stylebox("read_only", "LineEdit", box(c.deep, 12, c.edge))
+	theme.set_color("font_color", "LineEdit", c.text)
+	theme.set_color("font_placeholder_color", "LineEdit", c.soft)
+	theme.set_color("caret_color", "LineEdit", c.accent)
+	theme.set_color("selection_color", "LineEdit", Color(c.accent, 0.35))
+
+	theme.set_stylebox("panel", "PanelContainer", box(c.raised, 16, c.edge))
+	theme.set_stylebox("panel", "PopupMenu", box(c.raised, 12, c.edge, Vector2(8, 8)))
+	theme.set_stylebox("hover", "PopupMenu", box(c.lifted, 8))
+	theme.set_color("font_color", "PopupMenu", c.text)
+	theme.set_color("font_hover_color", "PopupMenu", c.accent)
+	theme.set_constant("v_separation", "PopupMenu", 16)
+
+	theme.set_stylebox("panel", "ScrollContainer", none)
+	theme.set_stylebox("focus", "ScrollContainer", none)
+	var grab := box(Color(c.soft, 0.35), 4, Color.TRANSPARENT, Vector2(3, 3))
+	for bar: String in ["VScrollBar", "HScrollBar"]:
+		theme.set_stylebox("scroll", bar, box(Color.TRANSPARENT, 4, Color.TRANSPARENT, Vector2(3, 3)))
+		theme.set_stylebox("grabber", bar, grab)
+		theme.set_stylebox("grabber_highlight", bar, grab)
+		theme.set_stylebox("grabber_pressed", bar, grab)
+	for kind: String in ["VBoxContainer", "HBoxContainer"]:
+		theme.set_constant("separation", kind, 12)
+	for kind: String in ["h_separation", "v_separation"]:
+		theme.set_constant(kind, "GridContainer", 12)
+		theme.set_constant(kind, "HFlowContainer", 8)
+	return theme
+
+
+# A label. `kind` is "title", "heading", "body", "soft" or "small".
+static func label(text: String, kind: String, c: Dictionary, base: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	match kind:
+		"title":
+			label.add_theme_font_override("font", font(SERIF, 600))
+			label.add_theme_font_size_override("font_size", base * 2)
+			label.add_theme_color_override("font_color", c.accent)
+		"heading":
+			label.add_theme_font_override("font", font(SERIF, 600))
+			label.add_theme_font_size_override("font_size", int(base * 1.25))
+		"soft":
+			label.add_theme_color_override("font_color", c.soft)
+		"small":
+			label.add_theme_color_override("font_color", c.soft)
+			label.add_theme_font_size_override("font_size", int(base * 0.8))
+	return label

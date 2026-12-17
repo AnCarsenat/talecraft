@@ -423,6 +423,27 @@ Enter will do on the left, the model on the right.
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+**As built:**
+- **Screens:** the menu (go on, invent a story, stories, saved games), choosing the narrator (who,
+  key, model), the game, and the look (text size, dusk or parchment, motion).
+- **Tap instead of typing:** a row above the input shows what can be done here and now, from what
+  each command `takes`: `→ The hall`, `Take brass lamp`, `Examine…` (which opens its items).
+  Choices are buttons.
+- **The chip** beside the input (Act, Direct, Ask, Narrate) puts the prefix before the line. A line
+  that brings its own prefix keeps it.
+- **More** has retry, other version, undo, hint, draw, all commands and the look.
+- The story appears as it is written; **Stop** takes the turn back. The view follows the text
+  unless you scrolled up.
+- **Phones and narrow windows** (below 760 points): one column, pictures in the story, and the
+  panels slide in from **You**. Everything to press is at least 48 points. The layout keeps
+  clear of notches and the keyboard; back closes what is open, then leaves the game.
+- The game runs on a thread of its own (`talecraft_session::worker`), so the window never
+  waits. Asks and events are JSON.
+- Not yet: grid layers, odds on choices and dice animation, portraits, collapsing panels,
+  multiplayer screens.
+
+**The full design:**
+
 - The same regions as the TUI. The canvas is larger and shows real images.
 - Choices are buttons. Checks show the odds on the button, then an animated dice roll.
 - `⟲` runs `/retry` and `⇆` runs `/alt`. Clicking the prefix chip lists the prefixes

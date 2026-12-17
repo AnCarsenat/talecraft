@@ -277,6 +277,9 @@ impl Config {
 
     /// `$XDG_CONFIG_HOME/talecraft/config.toml`, or `~/.config/talecraft/config.toml`.
     pub fn default_path() -> Option<PathBuf> {
+        if let Some(folder) = talecraft_core::library::one_folder() {
+            return Some(folder.join("config.toml"));
+        }
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())

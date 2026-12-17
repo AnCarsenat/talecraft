@@ -173,8 +173,8 @@ The first run adds **Talecraft** to your start menu, with its icon. Move the fil
 it again, and the menu entry follows. To remove the entry, run it with
 `--remove-desktop-integration`. To run it without touching the menu, set
 `TALECRAFT_NO_INTEGRATION=1`. Build it yourself with `scripts/build-appimage.sh` (needs
-Godot 4.7+ with export templates). For now, the client only shows its first screen: the
-game is not playable yet.
+Godot 4.7+ with export templates). It uses the same scenarios, saves and narrator as the
+terminal client, and can set up a narrator by itself.
 
 ### Stable releases 🚧
 

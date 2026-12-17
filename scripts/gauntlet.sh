@@ -88,7 +88,13 @@ stage_godot() {
     godot --headless --path godot --check-only -s "res://${script#godot/}" > /dev/null 2>&1 \
       || { echo "GDScript errors in $script:"; godot --headless --path godot --check-only -s "res://${script#godot/}" 2>&1 | grep -i error; return 1; }
   done < <(find godot -name '*.gd' -not -path 'godot/.godot/*' | sort)
-  godot --headless --path godot -s tests/run.gd
+  # A folder of its own, so the tests never touch your scenarios, saves or keys.
+  local folder rc=0
+  folder=$(mktemp -d)
+  XDG_DATA_HOME="$folder/godot" TALECRAFT_KEYRING=off \
+    godot --headless --path godot -s tests/run.gd -- --folder="$folder/talecraft" || rc=$?
+  rm -rf "$folder"
+  return $rc
 }
 
 stage_deny() {
