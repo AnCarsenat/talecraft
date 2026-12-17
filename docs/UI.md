@@ -439,6 +439,9 @@ Enter will do on the left, the model on the right.
   - *Game:* `↑`/`↓` pick a suggestion while there are some, and else walk through earlier lines.
     `Tab` completes; without suggestions it goes to the choices and actions, where arrows move and
     `Enter` does it. Typing goes back to the line from there. `Alt+1`–`9` pick a choice.
+  - *A script's screen* takes its keys while it has the focus; `Tab` goes to the line, where the
+    same letters are letters, and `Esc` goes back to playing. After a line, the focus stays in it.
+    The screen is as large as fits, and follows the size of the window.
   - *`Esc`* goes back one step: the suggestions or the actions, what is typed, the turn being
     told, then the game (it is saved).
   - *`Ctrl+K`* lists everything that can be done now, with its keys; type to find it. `Ctrl+L` is
