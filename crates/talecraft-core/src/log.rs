@@ -24,6 +24,9 @@ pub struct Turn {
     pub output: String,
     /// The state changes, in order.
     pub changes: Vec<Change>,
+    /// Notes of the story up to and including this turn, where the narrator made some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 /// The tree of turns, and where the game currently is in it.
@@ -70,9 +73,25 @@ impl Log {
             input: input.to_owned(),
             output: output.to_owned(),
             changes,
+            summary: None,
         });
         self.head = Some(id);
         id
+    }
+
+    /// Keeps notes of the story up to and including a turn.
+    pub fn summarize(&mut self, id: usize, notes: String) {
+        if let Some(turn) = self.turns.get_mut(id) {
+            turn.summary = Some(notes);
+        }
+    }
+
+    /// The newest notes on the current branch, and the turn they reach up to.
+    pub fn summary(&self) -> Option<(&Turn, &str)> {
+        let branch = self.current_branch().into_iter().rev();
+        branch
+            .filter_map(|turn| Some((turn, turn.summary.as_deref()?)))
+            .next()
     }
 
     /// Adds to the head turn instead of starting a new one. Writes to the same place

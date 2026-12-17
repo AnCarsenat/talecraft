@@ -39,6 +39,8 @@ impl Fake {
         let script = format!(
             r#"#!/bin/sh
 prev=; for a in "$@"; do [ "$prev" = --system-prompt-file ] && cp "$a" "{d}/system"; prev=$a; done
+case "$*" in *--input-format*) ;; *) cat >> "{d}/aside"
+  echo '{{"type":"result","is_error":false,"result":"Notes."}}'; exit;; esac
 echo "$*" >> "{d}/starts"
 echo '{{"type":"system","subtype":"init"}}'
 while read -r line; do
@@ -373,4 +375,30 @@ async fn the_reply_can_be_followed_while_it_is_written() {
     assert_eq!(turn.unwrap().narration, "You hum.");
     assert_eq!(live.text(), "You hum.");
     assert!(fake.lines("starts")[0].contains("--include-partial-messages"));
+}
+
+#[tokio::test]
+async fn taking_notes_of_older_turns_leaves_the_session_running() {
+    let replies: Vec<String> = (0..30).map(|i| format!("Reply {i}.")).collect();
+    let replies: Vec<&str> = replies.iter().map(String::as_str).collect();
+    let fake = Fake::new(&replies);
+    let (mut game, mut narrator) = setup(&fake, &[]);
+    for i in 0..26 {
+        let line = story(&format!("step {i}"));
+        narrator.turn(&mut game, "ana", &line).await.unwrap();
+    }
+    assert_eq!(game.log().summary().unwrap().1, "Notes.");
+    let read = fake.lines("aside").join("\n");
+    assert!(
+        read.contains("step 11") && !read.contains("step 12"),
+        "{read}"
+    );
+    assert_eq!(fake.starts(), 1, "the notes are made beside the session");
+    let sent = fake.sent();
+    let last = &sent[sent.len() - 1];
+    assert!(last.contains("step 25"), "{last}");
+    assert!(
+        !last.contains("step 24") && !last.contains("Notes."),
+        "it has seen the rest: {last}"
+    );
 }

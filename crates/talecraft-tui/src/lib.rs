@@ -994,6 +994,7 @@ impl Tui {
                     let busy = match parse(&line) {
                         Input::Command { name, .. } => match name.as_str() {
                             "retry" => Some(WRITING),
+                            "recap" => Some("remembering…"),
                             "illustrate" | "draw" | "picture" => Some("drawing…"),
                             _ => None,
                         },

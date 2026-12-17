@@ -101,6 +101,7 @@ Commands of the game itself are always there:
 | `/save before-the-hall`, `/load` | Save and load. |
 | `/choices on` | The narrator ends each turn with numbered choices. |
 | `/model` | Switch to another AI model; the story goes on. |
+| `/recap` | What happened so far, in short. |
 | `/illustrate`, `/illustrate last 12`, `/illustrate scene`, `/illustrate a red door` | Draw what just happened, the last 12 messages, where you are, or what you say. |
 | `/roll 2d6`, `/hint`, `/help` | Dice, hints, every command. |
 
@@ -137,8 +138,10 @@ Any of these can narrate. `talecraft setup` helps you choose, and `/model` switc
 | **A model on your computer** | Ollama, LM Studio, llama.cpp, KoboldCpp. Free and private. |
 | **An online service** | Anthropic, OpenAI, OpenRouter (some models are free), Gemini, Groq. Needs a key, which is kept in your system's keyring. |
 
-With all but Claude Code, the narrator remembers the last 12 turns, plus everything the game
-knows. `/context` shows what it is sent.
+The narrator remembers the last 12 to 24 turns word for word, notes it keeps of what came before,
+and everything the game knows. The notes are saved with the game, so a long story goes on where it
+was, also with another narrator. Every 12 turns or so, the narrator takes a moment longer to write
+them. `/context` shows them and all else it is sent, and `/recap` tells you what happened so far.
 
 Characters are played by the narrator, unless the scenario gives one a mind of their own (an
 *agent*, below).

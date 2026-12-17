@@ -205,13 +205,13 @@ func _bar(c: Dictionary) -> Control:
 	more.theme_type_variation = "Quiet"
 	more.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 	_more = more.get_popup()
-	for item: String in ["Tell the last turn again", "Other version", "Take it back", "Give me a hint", "Draw what just happened", "Draw this place", "All commands", "Look"]:
+	for item: String in ["What happened so far", "Tell the last turn again", "Other version", "Take it back", "Give me a hint", "Draw what just happened", "Draw this place", "All commands", "Look"]:
 		_more.add_item(item)
 	_more.index_pressed.connect(func(index: int) -> void:
-		if index == 7:
+		if index == 8:
 			main.open_look()
 		else:
-			_say(["/retry", "/alt", "/undo", "/hint", "/illustrate", "/illustrate scene", "/help"][index]))
+			_say(["/recap", "/retry", "/alt", "/undo", "/hint", "/illustrate", "/illustrate scene", "/help"][index]))
 	bar.add_child(more)
 	return _margins(bar, 4)
 

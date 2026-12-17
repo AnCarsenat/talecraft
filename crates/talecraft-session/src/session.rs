@@ -234,6 +234,22 @@ impl Session<'_> {
         self.inline_images
     }
 
+    /// `/recap`: the story so far, told by the narrator if there is one.
+    fn recap(&mut self) -> (EntryKind, String) {
+        let told = match self.narrator.as_deref_mut() {
+            Some(narrator) => {
+                let told = self.runtime.block_on(narrator.recap(self.game));
+                let told = told.inspect(|(_, usage)| self.dev.count(&narrator.label(), usage));
+                told.map(|(text, _)| text)
+            }
+            None => talecraft_ai::memory::plain_recap(self.game),
+        };
+        match told {
+            Some(text) => (EntryKind::Narration, text),
+            None => (EntryKind::System, "Nothing has happened yet.".to_owned()),
+        }
+    }
+
     /// `/illustrate`: draws what just happened, where the player is, or what they say.
     fn illustrate(&mut self, subject: &Subject) -> (EntryKind, String) {
         let Some(narrator) = self.narrator.as_deref_mut() else {
@@ -856,6 +872,7 @@ impl Session<'_> {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => self.load(name),
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
+            Reply::Recap => vec![self.recap()],
             Reply::Illustrate(subject) => vec![self.illustrate(&subject)],
             Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
             Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
