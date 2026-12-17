@@ -9,6 +9,7 @@ pub mod chat;
 pub mod claude_code;
 pub mod config;
 pub mod detect;
+mod http;
 pub mod images;
 pub mod keys;
 pub mod live;

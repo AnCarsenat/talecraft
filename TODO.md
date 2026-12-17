@@ -130,6 +130,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: Godot 4 project in `godot/` loading the extension, first screen, headless tests in the gauntlet
 - [x] chore: AppImage for the Godot client; adds itself to the start menu on run (`scripts/build-appimage.sh`, nightly)
 - [ ] feat: optional WebSocket mode for a remote core
+- [x] feat: Android app (arm64), built nightly and started in an emulator
+- [ ] chore: a lasting key to sign the Android app with, so updates keep games
+- [ ] feat: iPhone app (needs a Mac and an Apple developer account)
+- [ ] feat: share scenarios and saves between a phone and a computer
 - [ ] chore: Windows and macOS Godot client builds
 - [ ] feat: the other screens from docs/UI.md §4 (lobby, join, create, all settings)
 - [ ] feat: game screen: canvas, odds on choices, portraits, collapsing panels

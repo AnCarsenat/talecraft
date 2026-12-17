@@ -34,7 +34,7 @@ pub async fn list_models(
             })
             .collect());
     }
-    let http = reqwest::Client::builder()
+    let http = crate::http::client()
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| format!("could not set up HTTP: {e}"))?;

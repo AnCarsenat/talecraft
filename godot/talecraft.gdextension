@@ -6,6 +6,11 @@ reloadable = false
 
 [libraries]
 
-; Copied here from target/ by the gauntlet (debug) and scripts/build-appimage.sh (release).
+; Copied here from target/ by the gauntlet (debug), scripts/build-appimage.sh (release) and
+; scripts/build-android.sh.
 linux.debug.x86_64 = "res://bin/libtalecraft_godot.so"
 linux.release.x86_64 = "res://bin/libtalecraft_godot.so"
+android.debug.arm64 = "res://bin/android/arm64/libtalecraft_godot.so"
+android.release.arm64 = "res://bin/android/arm64/libtalecraft_godot.so"
+android.debug.x86_64 = "res://bin/android/x86_64/libtalecraft_godot.so"
+android.release.x86_64 = "res://bin/android/x86_64/libtalecraft_godot.so"
