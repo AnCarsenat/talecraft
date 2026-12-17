@@ -129,7 +129,8 @@ like, and the narrator forgets what you take back.
 - The game saves itself after every turn and every undo. **Continue** in the menu, or
   `talecraft continue`, goes on where you left off, with the whole story on screen.
 - `/save name` keeps a moment, and `/load name` returns to it.
-- Starting over, or going on from an older save, keeps your last game as `previous`.
+- Starting over, or going on from an older save, keeps your last game as `previous`, and the ones
+  before it as `previous-2`, `previous-3` and so on.
 
 ## The narrator
 

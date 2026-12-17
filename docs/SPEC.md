@@ -1218,7 +1218,9 @@ Scenarios can lock modes.
   are saved and offered again.
 - The autosave follows every turn **and every undo**. Loading writes nothing. The first
   autosave of a new game, or after loading another save, first moves the old one to
-  `previous`, so starting over or going back never destroys the longer game.
+  `previous`, and the `previous` before it to `previous-2`, `previous-3`... (unless the new one
+  is the same game, played on). So starting over, even several times, never destroys a longer
+  game. Nine are kept besides `previous`; after that the shortest goes.
 - **Continue** (the menu, or `talecraft continue`) takes the newest save whose scenario
   still exists. Saves of missing scenarios are listed with that reason.
 - Mechanics, scripts and commands are deterministic given a seed, so walkthroughs and
