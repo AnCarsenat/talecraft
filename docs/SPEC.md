@@ -530,6 +530,24 @@ bribe`, `@ I want to cast spells`.
 - Mixins on `go` get the exit's name in full (`east`, `bridge`), however it was typed.
 - Live mechanics run in the same sandbox as scenario scripts (§6.4).
 
+### 6.6 Screens
+
+`tc.screen{ draw, keys, key, every, tick }` gives a script a screen: text in a fixed-width font with
+eight named colours, the keys it takes, and a clock if it wants one. With it a game can be
+played and not only told: a board, a fight, an arcade game.
+
+- The first script (in load order) whose `draw` returns something is shown, above the transcript,
+  in the place of the scene picture. `draw` works on a copy of the game.
+- **Keys:** in the terminal they go to the screen while nothing is typed; `Esc` switches between
+  the keys and typing. Any other key starts typing. In Godot they are buttons too.
+- **Time** stands still while the player types or the narrator writes. No faster than 20 ticks a
+  second.
+- **The log:** keys and ticks in a row are one turn (`!keys`), until the screen says something or
+  anything else happens. Writes to the same place are joined, so it stays small. It is saved every
+  few seconds and when the game is left.
+- `!keys <key...>` and `!tick [n]` play it in line mode and in walkthroughs.
+- Not yet: pictures or sound on it, the mouse, and several players.
+
 ## 7. The simple-to-complex ladder
 
 | Level | What the author writes | What you get |

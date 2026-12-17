@@ -44,6 +44,26 @@ tc.mixin("command:go", {               -- change a command: guards, locks, costs
 })
 ```
 
+For anything better seen and pressed than told (a board, a fight, a map, an arcade game, a menu),
+draw a screen. It stays above the text; keys are buttons on a phone.
+
+```lua
+tc.screen {
+  draw = function(ctx)                 -- text or a list of lines; nothing hides the screen
+    local x = ctx.get("/world/flags/x") or 3
+    return { string.rep(" ", x) .. "{cyan}@{/}", "{dim}----------{/}" }
+  end,                                 -- colours: red green yellow blue magenta cyan white dim
+  keys = { { "left", "Back" }, { "right", "On" } },  -- a-z 0-9 left right up down space enter
+  key = function(ctx, key)             -- return text only for what the story should say
+    ctx.set("/world/flags/x", math.max(0, math.min(9, (ctx.get("/world/flags/x") or 3) + (key == "left" and -1 or 1))))
+  end,
+  -- every = 0.3, tick = function(ctx) end    time runs by itself; leave out for turns
+}
+```
+
+At most 40 wide for phones, 120x40 at all. You don't see the screen: use `tc.context` to know how it
+stands.
+
 - `ctx.get(path)`, `ctx.set(path, value)` (nil removes): JSON Pointers. `/world/rooms/<id>`
   (name, desc, exits, ways, items, dark), `/world/items/<id>` (name, desc, aliases, portable,
   light, lit), `/world/flags/<name>` (anything), `/players/<id>` (location, inventory, and

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use talecraft_ai::agent::Narrator;
 use talecraft_ai::config::Config;
 use talecraft_ai::provider::Provider;
-use talecraft_core::game::{EntryKind, Game};
+use talecraft_core::game::{EntryKind, Game, PLAYED};
 use talecraft_core::library::{Library, Source, data_dir, short_name};
 use talecraft_core::save::{self, AUTOSAVE, SaveInfo, saves_root};
 use talecraft_core::scenario::Scenario;
@@ -459,7 +459,11 @@ fn story_so_far(game: &Game, limit: usize) -> Vec<(EntryKind, String)> {
     let mut entries = Vec::new();
     for turn in turns.into_iter().skip(skip) {
         let command = turn.input.starts_with(['/', '!']);
-        entries.push((EntryKind::Player, turn.input.clone()));
+        if turn.input != PLAYED {
+            entries.push((EntryKind::Player, turn.input.clone()));
+        } else if turn.output.is_empty() {
+            continue; // keys on a screen that had nothing to say
+        }
         entries.push((
             if command {
                 EntryKind::System

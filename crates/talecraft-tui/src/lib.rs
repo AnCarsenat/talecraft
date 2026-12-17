@@ -25,6 +25,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Padding, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+use talecraft_core::canvas::Canvas;
 pub use talecraft_core::game::EntryKind;
 use talecraft_core::game::{Completion, Panel};
 use talecraft_core::input::{Input, hint, parse};
@@ -60,6 +61,8 @@ pub enum Action {
     None,
     /// Send this line to the game.
     Submit(String),
+    /// Press this key on the script's screen.
+    Key(String),
     /// Leave.
     Quit,
 }
@@ -78,6 +81,10 @@ pub trait Driver {
     /// Handles one submitted line, adding its results to `app`. Returns `false` when the
     /// player leaves the game. While that takes time, it calls [`Screen::tick`] often.
     fn submit(&mut self, app: &mut App, line: String, screen: &mut dyn Screen) -> bool;
+    /// A key was pressed on the script's screen ([`App::set_canvas`]).
+    fn key(&mut self, app: &mut App, key: &str);
+    /// A moment passed on it.
+    fn tick(&mut self, app: &mut App);
     /// Suggestions for the text typed so far.
     fn complete(&mut self, input: &str) -> Vec<Completion>;
 }
@@ -113,6 +120,10 @@ pub struct App {
     live: String,
     /// A line to play before any is typed.
     first: Option<String>,
+    /// The screen a script draws.
+    canvas: Option<Canvas>,
+    /// The player types: the screen's keys are only letters now, and its time stands.
+    typing: bool,
     panels: Vec<Panel>,
     line: InputLine,
     scroll_back: usize,
@@ -131,6 +142,8 @@ impl App {
             transcript: Vec::new(),
             live: String::new(),
             first: None,
+            canvas: None,
+            typing: false,
             panels: Vec::new(),
             line: InputLine::new(true),
             scroll_back: 0,
@@ -206,6 +219,16 @@ impl App {
         self.first = Some(line.to_owned());
     }
 
+    /// Shows the screen a script draws, above the story (or nothing).
+    pub fn set_canvas(&mut self, canvas: Option<Canvas>) {
+        self.canvas = canvas;
+    }
+
+    /// Whether keys go to the script's screen: there is one, and nothing is being typed.
+    pub fn plays(&self) -> bool {
+        self.canvas.is_some() && !self.typing && self.line.text().is_empty()
+    }
+
     /// Changes the title in the header.
     pub fn set_title(&mut self, title: &str) {
         title.clone_into(&mut self.title);
@@ -262,8 +285,24 @@ impl App {
             KeyCode::F(1) => return Action::Submit("/help".to_owned()),
             _ => {}
         }
+        if self.canvas.is_some() {
+            if key.code == KeyCode::Esc && self.line.text().is_empty() {
+                self.typing = !self.typing;
+                return Action::None;
+            }
+            if self.plays()
+                && let Some(name) = key_name(key)
+                && let Some(canvas) = &self.canvas
+                && canvas.keys.iter().any(|(k, _)| *k == name)
+            {
+                return Action::Key(name);
+            }
+        }
         match self.line.handle_key(key) {
-            LineAction::Submit(line) => Action::Submit(line),
+            LineAction::Submit(line) => {
+                self.typing = false;
+                Action::Submit(line)
+            }
             LineAction::None => Action::None,
             LineAction::Unhandled => {
                 match key.code {
@@ -281,11 +320,12 @@ impl App {
     }
 }
 
-/// Draws the game screen.
 /// Where each part of the game screen goes.
 struct Regions {
     header: Rect,
     panels: Option<Rect>,
+    /// The script's screen. It takes the place of the scene picture.
+    canvas: Option<Rect>,
     scene: Option<Rect>,
     transcript: Rect,
     input: Rect,
@@ -311,7 +351,17 @@ fn regions(area: Rect, app: &App) -> Regions {
     } else {
         (body, None)
     };
+    let (canvas, left) = match &app.canvas {
+        Some(canvas) => {
+            let rows = (canvas.lines.len() as u16 + 2).min(left.height * 3 / 4);
+            let [top, rest] =
+                Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(left);
+            (Some(top), rest)
+        }
+        None => (None, left),
+    };
     let (scene, transcript) = if app.scene.is_some()
+        && canvas.is_none()
         && !app.inline_pictures
         && !app.pictures_closed
         && left.width >= SCENE_MIN_BODY.0
@@ -327,6 +377,7 @@ fn regions(area: Rect, app: &App) -> Regions {
     Regions {
         header,
         panels,
+        canvas,
         scene,
         transcript,
         input,
@@ -366,11 +417,16 @@ pub fn render(frame: &mut Frame, app: &App) {
             inner,
         );
     }
+    if let (Some(area), Some(canvas)) = (r.canvas, &app.canvas) {
+        render_canvas(frame, area, canvas, app.plays());
+    }
     render_transcript(frame, r.transcript, app);
     app.line.render_box(frame, r.input);
     let text = app.line.text();
     let left = match &app.busy {
         Some(busy) => (busy.as_str(), Style::default().fg(Color::Yellow)),
+        None if app.plays() => ("keys play · Esc to type", dim()),
+        None if app.canvas.is_some() && text.is_empty() => ("type · Esc back to the keys", dim()),
         None => (hint(&text), dim()),
     };
     let right = [
@@ -379,6 +435,49 @@ pub fn render(frame: &mut Frame, app: &App) {
         String::new(),
     ];
     app.line.render_below(frame, r.below, left, &right);
+}
+
+/// A script's screen: its text in the middle, its keys under it.
+fn render_canvas(frame: &mut Frame, area: Rect, canvas: &Canvas, plays: bool) {
+    let keys = format!(" {} ", canvas.keys_line());
+    let block = Block::bordered()
+        .border_style(if plays {
+            Style::default().fg(Color::Yellow)
+        } else {
+            dim()
+        })
+        .title_bottom(Line::styled(keys, dim()).centered());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let width = |line: &Vec<talecraft_core::canvas::Piece>| -> usize {
+        line.iter().map(|piece| piece.text.chars().count()).sum()
+    };
+    // Centred as a whole, so that columns stay under each other.
+    let widest = canvas.lines.iter().map(width).max().unwrap_or(0) as u16;
+    let side = inner.width.saturating_sub(widest) / 2;
+    let middle = Rect {
+        x: inner.x + side,
+        width: inner.width - side,
+        ..inner
+    };
+    let lines = canvas.lines.iter().map(|line| {
+        Line::from_iter(line.iter().map(|piece| {
+            let style = Style::default();
+            let style = match piece.colour.as_str() {
+                "red" => style.fg(Color::Red),
+                "green" => style.fg(Color::Green),
+                "yellow" => style.fg(Color::Yellow),
+                "blue" => style.fg(Color::Blue),
+                "magenta" => style.fg(Color::Magenta),
+                "cyan" => style.fg(Color::Cyan),
+                "white" => style.fg(Color::White).add_modifier(Modifier::BOLD),
+                "dim" => dim(),
+                _ => style,
+            };
+            Span::styled(piece.text.clone(), style)
+        }))
+    });
+    frame.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), middle);
 }
 
 /// The one-line header: `─ title ───── right`.
@@ -613,6 +712,26 @@ impl Screen for Tui {
     }
 }
 
+/// What scripts call a key: `a`, `left`, `space`.
+fn key_name(key: KeyEvent) -> Option<String> {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    Some(match key.code {
+        KeyCode::Char(' ') => "space".to_owned(),
+        KeyCode::Char(c) => c.to_lowercase().collect(),
+        KeyCode::Left => "left".to_owned(),
+        KeyCode::Right => "right".to_owned(),
+        KeyCode::Up => "up".to_owned(),
+        KeyCode::Down => "down".to_owned(),
+        KeyCode::Enter => "enter".to_owned(),
+        _ => return None,
+    })
+}
+
 /// Whether a key pressed while the narrator writes stops it.
 fn stops(key: KeyEvent) -> bool {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -698,6 +817,22 @@ impl Tui {
             }
         })?;
         Ok(())
+    }
+
+    /// On a screen whose time runs: waits for the next tick or an event, whichever comes
+    /// first. `false`: the tick did.
+    fn due(&self, app: &App, ticked: &mut std::time::Instant) -> io::Result<bool> {
+        let every = app.canvas.as_ref().and_then(|canvas| canvas.every);
+        let Some(every) = every else {
+            return Ok(true);
+        };
+        let left = Duration::from_secs_f64(every).saturating_sub(ticked.elapsed());
+        // Keys pressed while the driver was busy come first.
+        if !self.waiting.is_empty() || event::poll(left)? {
+            return Ok(true);
+        }
+        *ticked = std::time::Instant::now();
+        Ok(false)
     }
 
     /// Waits for something to react to. Wheel movement that is already waiting is
@@ -788,10 +923,15 @@ impl Tui {
     pub fn game(&mut self, app: &mut App, driver: &mut impl Driver) -> io::Result<GameExit> {
         let suggestions = driver.complete(&app.input());
         app.set_completions(suggestions);
+        let mut ticked = std::time::Instant::now();
         loop {
             self.draw_game(app)?;
             let action = match app.first.take() {
                 Some(line) => Action::Submit(line),
+                None if app.plays() && !self.due(app, &mut ticked)? => {
+                    driver.tick(app);
+                    continue;
+                }
                 None => match self.next_event()? {
                     Happened::Key(key) => app.handle_key(key),
                     Happened::Scroll(lines) => {
@@ -805,6 +945,7 @@ impl Tui {
                 // PageUp past the start must not need as many PageDowns to come back.
                 Action::None => app.scroll(0, self.terminal.size()?.into()),
                 Action::Quit => return Ok(GameExit::Quit),
+                Action::Key(key) => driver.key(app, &key),
                 Action::Submit(line) => {
                     let asks_narrator = match parse(&line) {
                         Input::Command { name, .. } => name == "retry",

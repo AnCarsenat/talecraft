@@ -52,6 +52,13 @@ pub enum Ask {
         /// The line.
         line: String,
     },
+    /// A key pressed on a script's screen, in a game ([`Event::Played`]).
+    Key {
+        /// One of the screen's keys.
+        key: String,
+    },
+    /// A moment passed on a script's screen that runs by itself ([`Event::Played`]).
+    Tick,
     /// Suggestions for a line being typed, in a game.
     Complete {
         /// The text so far.
@@ -86,7 +93,7 @@ pub enum Ask {
 }
 
 /// What a frontend is told.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// The main menu.
@@ -123,6 +130,11 @@ pub enum Event {
     },
     /// The answer to a line.
     Said {
+        /// What to show.
+        screen: Screen,
+    },
+    /// What a key or a tick did.
+    Played {
         /// What to show.
         screen: Screen,
     },
@@ -177,7 +189,7 @@ pub struct Item {
 }
 
 /// The part of the game screen that changed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
     /// Whether the transcript starts over with these entries.
     pub fresh: bool,
@@ -191,8 +203,21 @@ pub struct Screen {
     pub actions: Vec<Action>,
     /// The narrator's label. Empty: there is none.
     pub narrator: String,
+    /// The screen a script shows, if any.
+    pub canvas: Option<CanvasView>,
     /// What the game is called now: an open one gets its name while playing.
     pub title: String,
+}
+
+/// A script's screen ([`talecraft_core::canvas`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CanvasView {
+    /// Its lines, each as pieces of text and their colour (empty: the usual one).
+    pub lines: Vec<Vec<(String, String)>>,
+    /// The keys it takes, with what each does.
+    pub keys: Vec<(String, String)>,
+    /// Seconds between the ticks it wants, or 0.
+    pub every: f64,
 }
 
 /// A command and what it can take right now. Say `/command name`.
@@ -379,7 +404,11 @@ impl Desk {
                     continue;
                 }
                 // These belong to a game that was just left.
-                Ask::Say { .. } | Ask::Complete { .. } | Ask::Leave => continue,
+                Ask::Say { .. }
+                | Ask::Key { .. }
+                | Ask::Tick
+                | Ask::Complete { .. }
+                | Ask::Leave => continue,
             };
             match game {
                 Ok(prepared) => {
@@ -492,7 +521,7 @@ impl Desk {
                     };
                     self.busy("The narrator is writing…", true);
                     let Some(entries) = session.handle(&line, Some(&mut follow)) else {
-                        return;
+                        break;
                     };
                     let fresh = session.was_loaded();
                     let choices = session.choices().to_vec();
@@ -512,12 +541,23 @@ impl Desk {
                         text,
                     });
                 }
-                Ask::Leave => return,
+                Ask::Key { .. } | Ask::Tick => {
+                    let said = match &ask {
+                        Ask::Key { key } => session.press(key),
+                        _ => session.tick(),
+                    };
+                    let said = said.map(|text| (EntryKind::System, text));
+                    let choices = session.choices().to_vec();
+                    let screen = show(&mut session, said.into_iter().collect(), &choices);
+                    self.tell(Event::Played { screen });
+                }
+                Ask::Leave => break,
                 _ => self.tell(Event::Error {
                     text: "Leave the game first.".to_owned(),
                 }),
             }
         }
+        session.finish();
     }
 
     fn narrators(&self, runtime: &Runtime) {
@@ -624,6 +664,15 @@ fn show(
             })
             .collect(),
         narrator: session.narrator_label().unwrap_or_default(),
+        canvas: session.canvas().map(|canvas| CanvasView {
+            lines: canvas
+                .lines
+                .into_iter()
+                .map(|line| line.into_iter().map(|p| (p.text, p.colour)).collect())
+                .collect(),
+            keys: canvas.keys,
+            every: canvas.every.unwrap_or(0.0),
+        }),
         title: session.title(),
     }
 }
