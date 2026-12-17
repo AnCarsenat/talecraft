@@ -45,7 +45,7 @@ Everything goes through one line. Its first character says what it is:
 | `!usage` | Tools for you and for scenario authors. `!help` lists them. | no |
 
 `Shift+Enter` starts a new line, `Tab` completes, `↑` brings back earlier lines, and `F1` is
-help.
+help. Pasted text stays together until you press `Enter`.
 
 ## What happens in a turn
 
