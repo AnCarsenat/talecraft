@@ -58,8 +58,8 @@ Only the drawing differs. Section numbers in [`SPEC.md`](SPEC.md) are written as
   *(none)* say/do · `/` command · `@` direct the narrator · `?` ask · `~` narrate ·
   `#` table chat. The text is tinted to match (for example, commands in the accent
   colour, `@` in amber), so you always know what Enter will do.
-- **The main menu's line is a chat:** plain text starts a game from it (SPEC §5.0). In lists,
-  plain text **filters**, `/` runs a command, `↑`/`↓` and
+- **On menu screens**, plain text **filters** the list (in New game, text that names nothing there
+  becomes the idea for a new scenario, SPEC §5.0), `/` runs a command, `↑`/`↓` and
   Enter pick an item, and `Esc` goes back.
 - **Themes:** `dusk` (default dark), `parchment` (light), `terminal` (green on black),
   `high-contrast`. A scenario can suggest a Godot theme and accent colour. The player's
@@ -425,8 +425,7 @@ Enter will do on the left, the model on the right.
 ```
 
 **As built:**
-- **Screens:** the menu (go on, scenarios, saved games, and the same chat box as in a game: what is
-  typed there starts one), choosing the narrator (who,
+- **Screens:** the menu (go on, a new scenario, the others, saved games), choosing the narrator (who,
   key, model), the game, and the look (text size, dusk or parchment, motion).
 - **Tap instead of typing:** a row above the input shows what can be done here and now, from what
   each command `takes`: `→ The hall`, `Take brass lamp`, `Examine…` (which opens its items).

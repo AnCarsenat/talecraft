@@ -2,7 +2,7 @@
 //! [`Worker::ask`] and [`Worker::poll`], and never wait. Both are plain data that turns
 //! into JSON, so a frontend in another language needs nothing else.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -19,8 +19,8 @@ use tokio::runtime::Runtime;
 
 use crate::{
     OPEN_TAG, PlayOptions, Prepared, Session, ago, attach_images, attach_mcp, choice_list, chosen,
-    has_key, latest_playable, open_game, open_library, prepare, prepare_from_save, profile_label,
-    runtime, scenario_exists,
+    has_key, latest_playable, on_path, open_game, open_library, prepare, prepare_from_save,
+    profile_label, runtime, scenario_exists,
 };
 
 /// What a frontend can ask for.
@@ -34,10 +34,10 @@ pub enum Ask {
         /// Its name, as [`Event::Menu`] gave it.
         name: String,
     },
-    /// Start an open game with this line: what it becomes is between the player and the
-    /// narrator.
-    Chat {
-        /// The first line. It is played at once.
+    /// Start a new scenario: the player says what it should be, in the game screen.
+    NewScenario {
+        /// What they said already. Empty: nothing yet.
+        #[serde(default)]
         line: String,
     },
     /// Go on with the last game.
@@ -368,9 +368,9 @@ impl Desk {
                     let entry = library.playable(&name).map_err(|e| vec![e]);
                     entry.and_then(|entry| prepare(&entry.path, &self.options))
                 }
-                Ask::Chat { line } => {
+                Ask::NewScenario { line } => {
                     let game = open_game(&line, &self.options);
-                    first = Some(line);
+                    first = Some(line).filter(|line| !line.trim().is_empty());
                     game
                 }
                 Ask::Continue => {
@@ -455,7 +455,7 @@ impl Desk {
             scenarios: library
                 .entries()
                 .into_iter()
-                // Open games are found under the saves, unless they were kept.
+                // Still being made: found under the saves.
                 .filter(|entry| !entry.tags.iter().any(|tag| tag == OPEN_TAG))
                 .map(|entry| {
                     let mut facts = entry.tags;
@@ -701,13 +701,6 @@ fn option(kind: Kind, summary: &str, needs_key: bool) -> NarratorOption {
 
 fn kind(provider: &str) -> Result<Kind, String> {
     Kind::parse(provider).ok_or_else(|| format!("there is no provider `{provider}`"))
-}
-
-fn on_path(program: &str) -> bool {
-    let paths = std::env::var_os("PATH");
-    paths.is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir: PathBuf| Path::new(&dir).join(program).is_file())
-    })
 }
 
 fn models(runtime: &Runtime, provider: &str, base_url: &str, key: &str) -> Result<Event, String> {

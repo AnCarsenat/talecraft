@@ -176,6 +176,26 @@ impl Session<'_> {
         title.unwrap_or_default().to_owned()
     }
 
+    /// The scenario's folder, if it has one.
+    pub fn folder(&self) -> Option<&Path> {
+        self.saves.map(|saves| saves.path.as_path())
+    }
+
+    /// The scenario's folder to work on with another program. One still being made has
+    /// only this game to it so far: it is written there first.
+    pub fn folder_to_edit(&mut self) -> Result<PathBuf, String> {
+        let folder = self.folder().map(Path::to_path_buf);
+        let folder = folder.ok_or("This game has no scenario folder.")?;
+        let made = Scenario::discover(&folder).is_ok_and(|scenario| {
+            let meta = scenario.manifest.map(|manifest| manifest.scenario);
+            !meta.is_some_and(|meta| meta.tags.iter().any(|tag| tag == crate::OPEN_TAG))
+        });
+        if self.game.open() && !made {
+            self.keep(None);
+        }
+        Ok(folder)
+    }
+
     /// What can be done here and now, for buttons.
     pub fn possible(&self) -> Vec<Possible> {
         self.game.possible(PLAYER)
@@ -399,22 +419,22 @@ impl Session<'_> {
     }
 
     /// `!keep`: writes the mechanics added in this game into the scenario's scripts.
-    fn keep(&mut self) -> String {
+    /// An open game keeps everything: it becomes the scenario as it stands now, with
+    /// `notes` for the next narrator.
+    fn keep(&mut self, notes: Option<&str>) -> String {
         let Some(dir) = self.saves.map(|s| s.path.clone()) else {
             return "This game has no scenario folder.".to_owned();
         };
         let files = self.game.live_files();
-        if files.is_empty() {
+        let mut kept = Vec::new();
+        if self.game.open() {
+            match crate::made::write(&dir, &self.title(), self.game.state(), notes) {
+                Ok(written) => kept.extend(written),
+                Err(e) => return format!("Could not save the scenario: {e}"),
+            }
+        } else if files.is_empty() {
             return "This game has no mechanics of its own to keep.".to_owned();
         }
-        if self.game.open() {
-            let title = self.saves.map(|s| s.title.clone()).unwrap_or_default();
-            let title = self.game.title().map_or(title, str::to_owned);
-            if let Err(e) = crate::adopt_open(&dir, &title) {
-                return format!("Could not keep it: {e}");
-            }
-        }
-        let mut kept = Vec::new();
         for (path, source) in files {
             let file = dir.join(&path);
             let done = if source.is_empty() {
@@ -438,6 +458,20 @@ impl Session<'_> {
         }
         self.game.adopt_live(PLAYER);
         self.autosave();
+        if self.game.open() {
+            if let Err(errors) = crate::load(&dir) {
+                return format!(
+                    "Saved in {}, but it can't be played like this:\n  {}",
+                    dir.display(),
+                    errors.join("\n  ")
+                );
+            }
+            return format!(
+                "(Saved as a scenario: {}. New games of it begin as it is now. `!open scenario` \
+                 shows its files, `!claude` opens it in Claude Code.)",
+                self.title()
+            );
+        }
         format!(
             "Kept in {}:\n  {}\nNew games of this scenario have them too.",
             dir.display(),
@@ -498,6 +532,17 @@ impl Session<'_> {
                 .map(|(_, usage, help)| format!("{usage:<38} {help}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            "claude" => {
+                let opened = self
+                    .folder_to_edit()
+                    .and_then(|folder| crate::claude::in_a_window(&folder, args));
+                match opened {
+                    Ok(()) => "Claude Code opens in a window of its own. When it has changed \
+                               something, `!reload` brings it into this game."
+                        .to_owned(),
+                    Err(e) => e,
+                }
+            }
             "usage" => {
                 if self.dev.usage.is_empty() {
                     return "No narrator turns yet this session.".to_owned();
@@ -562,7 +607,7 @@ impl Session<'_> {
             }
             "edit" => self.edit(args.trim()),
             "reload" => self.reload(),
-            "keep" => self.keep(),
+            "keep" => self.keep(None),
             "tool" | "tools" => {
                 let args = args.trim();
                 match args.split_once(char::is_whitespace) {
@@ -879,6 +924,9 @@ impl Session<'_> {
         if turn.kind != talecraft_ai::agent::TurnKind::Answer {
             self.choices = turn.choices;
             self.choices_set = true;
+        }
+        if let Some(notes) = turn.save {
+            entries.push((EntryKind::System, self.keep(Some(&notes))));
         }
         entries
     }

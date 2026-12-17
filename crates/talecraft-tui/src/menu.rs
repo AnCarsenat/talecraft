@@ -19,8 +19,9 @@ pub enum MenuChoice {
     Continue,
     /// Start a new game: open the library, or the scenario named (`/new lamp`).
     NewGame(Option<String>),
-    /// Start an open game with this line: anything typed that isn't a command.
-    Chat(Option<String>),
+    /// Make a new scenario in the game screen (`/new scenario`), starting with what was
+    /// said already (`/new scenario a date in Lisbon`).
+    NewScenario(Option<String>),
     /// Load a save: open the list, or the save named (`/load before-the-hall`).
     Load(Option<String>),
     /// Settings: set up the narrator (the AI model).
@@ -28,6 +29,9 @@ pub enum MenuChoice {
     /// Leave Talecraft.
     Quit,
 }
+
+/// What follows `/new` to make one instead of picking one.
+pub const NEW_SCENARIO: &str = "scenario";
 
 /// One menu item: label, command, description, and whether it works yet.
 struct Item {
@@ -147,15 +151,21 @@ impl MainMenu {
                 .collect(),
             Some(("new", partial)) => {
                 let partial = partial.trim().to_lowercase();
-                self.scenarios
+                let new = NEW_SCENARIO.starts_with(&partial).then(|| Completion {
+                    text: format!("/new {NEW_SCENARIO} "),
+                    label: "New scenario".to_owned(),
+                    detail: "say what it should be, and it is made as you talk".to_owned(),
+                });
+                let named = self
+                    .scenarios
                     .iter()
                     .filter(|name| name.to_lowercase().starts_with(&partial))
                     .map(|name| Completion {
                         text: format!("/new {name}"),
                         label: name.clone(),
                         detail: "scenario".to_owned(),
-                    })
-                    .collect()
+                    });
+                new.into_iter().chain(named).collect()
             }
             Some(_) => Vec::new(),
         }
@@ -204,23 +214,23 @@ impl MainMenu {
     }
 
     fn command(&mut self, text: &str) -> Option<MenuChoice> {
-        if !text.trim_start().starts_with('/') {
-            self.message = None;
-            return Some(MenuChoice::Chat(Some(text.trim().to_owned())));
-        }
         let (name, args) = match text.split_once(' ') {
             Some((name, args)) => (name, args.trim()),
             None => (text, ""),
         };
+        if name == "/new"
+            && let Some(about) = args.strip_prefix(NEW_SCENARIO)
+            && (about.is_empty() || about.starts_with(' '))
+        {
+            self.message = None;
+            let about = about.trim();
+            return Some(MenuChoice::NewScenario(
+                (!about.is_empty()).then(|| about.to_owned()),
+            ));
+        }
         if name == "/new" {
             self.message = None;
             return Some(MenuChoice::NewGame(
-                (!args.is_empty()).then(|| args.to_owned()),
-            ));
-        }
-        if name == "/improvise" {
-            self.message = None;
-            return Some(MenuChoice::Chat(
                 (!args.is_empty()).then(|| args.to_owned()),
             ));
         }
@@ -234,7 +244,7 @@ impl MainMenu {
         }
         if name == "/help" {
             self.message = Some(
-                "Type what you want to play, or a command: /continue, /new [scenario], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
+                "Commands: /continue, /new [name], /new scenario [what it should be], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
                     .to_owned(),
             );
             return None;
@@ -308,10 +318,14 @@ pub fn render_menu(frame: &mut Frame, menu: &MainMenu) {
     menu.line.render_below(
         frame,
         below,
-        ("type to play anything · ↑↓ choose · / commands", dim()),
+        ("↑↓ choose · Enter open · / commands", dim()),
         &right,
     );
 }
+
+/// The name of the list entry that makes a new scenario. What was typed into the list
+/// follows it, if that names nothing there.
+pub const NEW_ITEM: &str = "+new ";
 
 /// A scenario as the library shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,6 +378,8 @@ impl LibraryScreen {
             .iter()
             .filter(|i| {
                 filter.is_empty()
+                    // Always there: what is typed may be what the new one should be.
+                    || i.name == NEW_ITEM
                     || [&i.name, &i.title, &i.facts]
                         .iter()
                         .any(|f| f.to_lowercase().contains(&filter))
@@ -402,6 +418,11 @@ impl LibraryScreen {
                         self.message =
                             Some(format!("Can't {} {}: {problem}", self.verb, item.name));
                         return None;
+                    }
+                    // With nothing else matching, what was typed is the idea for it.
+                    let typed = self.line.text().trim().to_owned();
+                    if item.name == NEW_ITEM && count == 1 && !typed.is_empty() {
+                        return Some(Some(format!("{NEW_ITEM}{typed}")));
                     }
                     Some(Some(item.name))
                 }

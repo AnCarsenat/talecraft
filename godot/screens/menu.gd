@@ -1,30 +1,22 @@
-# The first screen. The box at the bottom is the same one as in a game: what is typed there
-# starts one, whatever it is. Above it, what was played before and scenarios to pick.
-extends VBoxContainer
+# The first screen: go on, make a new scenario, or pick one.
+extends ScrollContainer
 
 const Style = preload("res://ui/style.gd")
 const Card = preload("res://ui/card.gd")
 
 var main: Control
-var _scroll := ScrollContainer.new()
 var _page := MarginContainer.new()
-var _foot := MarginContainer.new()
-var _box: LineEdit
-var _begin: Button
 var _column: VBoxContainer
 var _busy: Label
 var _saves_open := false
 
 
 func _ready() -> void:
+	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_child(_scroll)
 	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.add_child(_page)
-	add_child(_foot)
+	add_child(_page)
 	resized.connect(_fit)
 	redraw()
 
@@ -32,10 +24,8 @@ func _ready() -> void:
 func _fit() -> void:
 	# Lines longer than this are hard to read.
 	var side := maxi(16, int((size.x - 1000.0) / 2.0))
-	for part: MarginContainer in [_page, _foot]:
-		part.add_theme_constant_override("margin_left", side)
-		part.add_theme_constant_override("margin_right", side)
-	_foot.add_theme_constant_override("margin_bottom", 12)
+	_page.add_theme_constant_override("margin_left", side)
+	_page.add_theme_constant_override("margin_right", side)
 	_page.add_theme_constant_override("margin_top", 16 if main.compact else 48)
 	_page.add_theme_constant_override("margin_bottom", 32)
 
@@ -49,7 +39,6 @@ func on_event(event: Dictionary) -> void:
 			_busy.show()
 		"error":
 			_busy.hide()
-			_begin.disabled = false
 
 
 func go_back() -> void:
@@ -58,11 +47,6 @@ func go_back() -> void:
 
 func redraw() -> void:
 	_fit()
-	var typed := _box.text if _box != null else ""
-	for child in _foot.get_children():
-		_foot.remove_child(child)
-		child.queue_free()
-	_foot.add_child(_chat_box(typed))
 	if _column != null:
 		_column.queue_free()
 	_column = VBoxContainer.new()
@@ -101,6 +85,12 @@ func redraw() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 1 if main.compact else 2
 	_column.add_child(grid)
+	# Made in the game screen: there the player says what it should be.
+	var new := _card("+ New scenario", "Say what it should be, and it is made as you talk. Any kind of game.", [], true)
+	new.name = "New"
+	new.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	new.pressed.connect(_make)
+	grid.add_child(new)
 	for story: Dictionary in main.menu.scenarios:
 		var card := _card(story.title, story.problem if story.problem else story.summary, story.facts, false)
 		card.disabled = story.problem != ""
@@ -144,38 +134,12 @@ func redraw() -> void:
 	_column.add_child(version)
 
 
-func _chat_box(typed: String) -> Control:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	_box = LineEdit.new()
-	_box.text = typed
-	_box.placeholder_text = "What do you want to play?"
-	_box.accessibility_name = "What do you want to play?"
-	_box.custom_minimum_size.y = Style.TOUCH
-	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(_box)
-	_begin = Button.new()
-	_begin.text = "Send"
-	_begin.theme_type_variation = "Primary"
-	_begin.custom_minimum_size = Vector2(72, Style.TOUCH)
-	row.add_child(_begin)
-	_begin.pressed.connect(_start)
-	_box.text_submitted.connect(func(_text: String) -> void: _start())
-	if not DisplayServer.is_touchscreen_available():
-		_box.grab_focus.call_deferred()
-	return row
-
-
-func _start() -> void:
-	var line := _box.text.strip_edges()
-	if line.is_empty() or _begin.disabled:
-		return
+func _make() -> void:
 	if main.menu.get("needs_setup", false):
-		main.first_line = line
+		main.make_after_setup = true
 		main.open_narrator()
-		return
-	_begin.disabled = true
-	main.ask({"do": "chat", "line": line})
+	else:
+		main.ask({"do": "new_scenario"})
 
 
 func _card(title: String, about: String, facts: Array, bright: bool) -> PanelContainer:

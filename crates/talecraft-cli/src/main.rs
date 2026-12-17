@@ -23,11 +23,11 @@ use talecraft_mcp::Hub;
 use talecraft_script::rules;
 use talecraft_session::{
     NO_NARRATOR, OPEN_TAG, PlayOptions, Prepared, Session, add_rules, ago, attach_images,
-    attach_mcp, choice_list, chosen, has_key, latest_playable, load, open_game, open_library,
-    open_library_in, prepare, prepare_from_save, profile_label, resolve, runtime, scenario_exists,
-    script_files, scripts_for,
+    attach_mcp, choice_list, chosen, claude, has_key, latest_playable, load, open_game,
+    open_library, open_library_in, prepare, prepare_from_save, profile_label, resolve, runtime,
+    scenario_exists, script_files, scripts_for,
 };
-use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
+use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice, NEW_ITEM};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
 /// Talecraft: games made of words, narrated by an AI. The story is free and the rules are
@@ -242,11 +242,10 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
-    /// Play anything, without a scenario: say what you want, and it takes shape while
-    /// you play. The same as typing into the main menu.
-    #[command(alias = "improvise")]
-    Chat {
-        /// Your first line, e.g. `a dating sim set in Lisbon`. Left out: type it there.
+    /// Make a new scenario: say what it should be, and it is made as you talk, in the
+    /// same screen you play it in.
+    New {
+        /// What it should be, e.g. `a dating sim set in Lisbon`. Left out: say it there.
         premise: Vec<String>,
         /// The text profile to use (default: the config's default profile).
         #[arg(long)]
@@ -281,6 +280,13 @@ enum Command {
     Rules {
         #[command(subcommand)]
         action: Option<RulesAction>,
+    },
+    /// Open a scenario in Claude Code, to work on its files.
+    Claude {
+        /// The scenario: its name in the library, or its folder.
+        scenario: PathBuf,
+        /// What Claude Code should start with.
+        ask: Vec<String>,
     },
     /// How Talecraft works, and how to write rules in Lua.
     Docs {
@@ -342,7 +348,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Check { path }) => check(path),
-        Some(Command::Chat {
+        Some(Command::New {
             premise,
             profile,
             config,
@@ -400,6 +406,20 @@ fn main() -> ExitCode {
         Some(Command::Test { path }) => test(path),
         Some(Command::List) => list(),
         Some(Command::Docs { which }) => docs(&which),
+        Some(Command::Claude { scenario, ask }) => {
+            let opened = resolve(&scenario).and_then(|folder| {
+                let status = claude::command(&folder, &ask.join(" ")).status();
+                status.map_err(|e| claude::trouble(&e))
+            });
+            match opened {
+                Ok(status) if status.success() => ExitCode::SUCCESS,
+                Ok(_) => ExitCode::FAILURE,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Command::Rules { action }) => rules_command(action),
         Some(Command::Key { action }) => key(action),
         Some(Command::Mcp { action }) => mcp(action),
@@ -832,12 +852,29 @@ fn play_in_tui(
     exit
 }
 
+/// The New game list: a new scenario first, then the library.
+fn new_game_items(library: &Library) -> Vec<LibraryItem> {
+    let mut items = vec![LibraryItem {
+        name: NEW_ITEM.to_owned(),
+        title: "+ New scenario".to_owned(),
+        summary: Some(
+            "Say what it should be, and it is made as you talk: any kind of game. You play it \
+             right there, and it is saved with your scenarios."
+                .to_owned(),
+        ),
+        facts: "made with the narrator".to_owned(),
+        problem: None,
+    }];
+    items.extend(library_items(library));
+    items
+}
+
 /// The library as the TUI shows it.
 fn library_items(library: &Library) -> Vec<LibraryItem> {
     library
         .entries()
         .into_iter()
-        // Open games are found under Load game, unless they were kept.
+        // Still being made: found under Load game.
         .filter(|entry| !entry.tags.iter().any(|tag| tag == OPEN_TAG))
         .map(|entry| {
             let mut facts = entry.tags.clone();
@@ -882,14 +919,20 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
             }
         };
         let mut tui = Tui::start();
-        let mut screen = LibraryScreen::new(library_items(&library));
+        let mut screen = LibraryScreen::new(new_game_items(&library));
         let Ok(Some(name)) = tui.library(&mut screen) else {
             return ExitCode::SUCCESS;
         };
-        let prepared = library
-            .playable(&name)
-            .map_err(|e| vec![e])
-            .and_then(|entry| prepare(&entry.path, &options));
+        let mut first = None;
+        let prepared = if let Some(idea) = name.strip_prefix(NEW_ITEM) {
+            first = (!idea.is_empty()).then(|| idea.to_owned());
+            open_game(idea, &options)
+        } else {
+            library
+                .playable(&name)
+                .map_err(|e| vec![e])
+                .and_then(|entry| prepare(&entry.path, &options))
+        };
         let mut prepared = match prepared {
             Ok(prepared) => prepared,
             Err(errors) => {
@@ -900,7 +943,13 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let result = play_in_tui(&mut tui, &mut prepared, None, &runtime, &options);
+        let result = play_in_tui(
+            &mut tui,
+            &mut prepared,
+            first.as_deref(),
+            &runtime,
+            &options,
+        );
         drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
@@ -1005,6 +1054,10 @@ fn play_prepared(
         }
         if let Some(choice) = chosen(session.choices(), &line) {
             println!("> {choice}");
+        }
+        if interactive && let Some(ask) = claude_ask(&line) {
+            println!("{}\n", open_claude(&mut session, ask));
+            continue;
         }
         let Some(entries) = session.handle(&line, None) else {
             break;
@@ -1292,7 +1345,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 }
                 continue;
             }
-            MenuChoice::Chat(line) => {
+            MenuChoice::NewScenario(line) => {
                 let game = open_game(line.as_deref().unwrap_or_default(), &options);
                 first = line;
                 game
@@ -1326,7 +1379,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 let query = match query {
                     Some(query) => query,
                     None => {
-                        let mut screen = LibraryScreen::new(library_items(&library));
+                        let mut screen = LibraryScreen::new(new_game_items(&library));
                         match tui.library(&mut screen) {
                             Ok(Some(name)) => name,
                             Ok(None) => continue,
@@ -1338,10 +1391,15 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                         }
                     }
                 };
-                library
-                    .playable(&query)
-                    .map_err(|e| vec![e])
-                    .and_then(|entry| prepare(&entry.path, &options))
+                if let Some(idea) = query.strip_prefix(NEW_ITEM) {
+                    first = (!idea.is_empty()).then(|| idea.to_owned());
+                    open_game(idea, &options)
+                } else {
+                    library
+                        .playable(&query)
+                        .map_err(|e| vec![e])
+                        .and_then(|entry| prepare(&entry.path, &options))
+                }
             }
         };
         let mut prepared = match prepared {
@@ -1365,6 +1423,29 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 eprintln!("error: the terminal UI failed: {e}");
                 return ExitCode::FAILURE;
             }
+        }
+    }
+}
+
+/// What follows `!claude`, if the line is that.
+fn claude_ask(line: &str) -> Option<&str> {
+    let rest = line.trim().strip_prefix("!claude")?;
+    (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
+}
+
+/// `!claude`: Claude Code in the game's scenario, here in this terminal. When the player
+/// comes back, its changes are loaded. Returns what to show.
+fn open_claude(session: &mut Session<'_>, ask: &str) -> String {
+    let folder = match session.folder_to_edit() {
+        Ok(folder) => folder,
+        Err(e) => return e,
+    };
+    match claude::command(&folder, ask).status() {
+        Err(e) => claude::trouble(&e),
+        Ok(_) => {
+            let loaded = session.handle("!reload", None).unwrap_or_default();
+            let loaded: Vec<String> = loaded.into_iter().map(|(_, text)| text).collect();
+            format!("(Back from Claude Code.)\n{}", loaded.join("\n"))
         }
     }
 }
@@ -1393,6 +1474,16 @@ impl talecraft_tui::Driver for OnScreen<'_> {
         let session = &mut self.0;
         let line = chosen(session.choices(), &line).map_or(line, str::to_owned);
         app.push(EntryKind::Player, &line);
+        if let Some(ask) = claude_ask(&line) {
+            let mut run = || {
+                let said = open_claude(session, ask);
+                app.push(EntryKind::System, &said);
+            };
+            screen.step_aside(&mut run);
+            app.set_canvas(session.canvas());
+            app.set_panels(session.panels());
+            return true;
+        }
         let mut follow = |text: &str| {
             app.set_live(text);
             screen.tick(app)

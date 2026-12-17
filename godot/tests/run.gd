@@ -164,14 +164,14 @@ func _initialize() -> void:
 	check(main.menu.last != null and main.menu.last.title == "The Lamp and the Key", "the game can go on")
 	check_layout("menu with large text")
 
-	# The box in the menu is a chat: what is typed starts a game, whatever it is.
-	main.screen._box.text = "a dating sim where everyone is a lighthouse"
-	main.screen._start()
-	await until(func() -> bool: return main.screen.get_script() == main.GameScreen and main.screen._entries.size() >= 2 and not main.screen._busy, "an open game")
-	check(main.screen._entries[0].text == "a dating sim where everyone is a lighthouse", "the first line is the player's")
-	check(main.screen._entries[1].kind == "narration", "and the narrator answers it")
+	# A new scenario is made in the game screen: say what it should be.
+	main.screen.find_child("New", true, false).pressed.emit()
+	await until(func() -> bool: return main.screen.get_script() == main.GameScreen and not main.screen._entries.is_empty(), "a new scenario")
+	check(main.screen._entries[0].text.begins_with("What should it be?"), "it asks what it should be")
 	check(main.screen._screen.actions.is_empty() and main.screen._screen.panels.is_empty(), "nothing is given: no rooms, no things")
-	check_layout("an open game")
+	await say("a dating sim where everyone is a lighthouse")
+	check(main.screen._entries[-1].kind == "narration", "and the narrator answers")
+	check_layout("a new scenario")
 	main.screen.go_back()
 	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen, "the menu after it")
 

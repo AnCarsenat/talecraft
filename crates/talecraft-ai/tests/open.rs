@@ -118,3 +118,29 @@ async fn a_scenario_keeps_its_rules_from_plain_lines() {
     let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     assert!(!names.contains(&"mechanic") && !names.contains(&"edit_state"));
 }
+
+#[tokio::test]
+async fn the_narrator_saves_the_scenario_it_made() {
+    let notes = json!({ "notes": "A duel. Rex is vain." });
+    let replies = vec![
+        ChatResponse::tool_call("c1", "save_scenario", json!({})),
+        ChatResponse::tool_call("c2", "save_scenario", notes),
+        ChatResponse::text("Rex bows."),
+    ];
+    let (mut game, mut narrator, mock) = setup(true, replies.clone());
+    let turn = narrator
+        .turn(&mut game, "ana", &line("a duel"))
+        .await
+        .unwrap();
+    assert_eq!(turn.save.as_deref(), Some("A duel. Rex is vain."));
+    assert_eq!(turn.narration, "Rex bows.");
+    let last = |i: usize| mock.requests()[i].messages.last().unwrap().content.clone();
+    assert!(last(1).starts_with("error: expected"));
+
+    // Only where a scenario is being made.
+    let (mut game, mut narrator, mock) = setup(false, replies);
+    let turn = narrator.turn(&mut game, "ana", &line("a duel")).await;
+    assert_eq!(turn.unwrap().save, None);
+    let tools = &mock.requests()[0].tools;
+    assert!(!tools.iter().any(|tool| tool.name == "save_scenario"));
+}
