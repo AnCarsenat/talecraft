@@ -196,27 +196,27 @@ Discovery rules:
 - Files and folders starting with `.` or `_` are ignored, as is anything matched by
   `.talecraftignore` (gitignore syntax).
 
-### 5.0 Improvised scenarios
+### 5.0 Open games
 
-`talecraft improvise [premise]` (**✨ Improvise a new story**, the first entry of the New
-game list; `/improvise <premise>` in the main menu) starts without a scenario:
-- The narrator's model builds one through a `create_scenario` tool: title, summary,
-  story notes for the narrator, start room, rooms (name, desc, exits, items, dark) and
-  items (name, desc, aliases, portable, light).
-- Talecraft checks it: the start room exists, every exit leads to a room and has `ways`
-  text, every listed item is defined, ids are lowercase words, and no description
-  names a compass direction the room has no exit for (the same rule `talecraft check`
-  warns about). Problems go back to the model, which gets
-  five tries.
-- It also writes **mechanics** (Lua scripts, §6.5) for what the game must enforce: a guard
-  who blocks the way, a lock, danger, money, time. When words should solve it, the script
-  guards the way and gives the narrator a tool that opens it. Each mechanic is tried in a
-  game of that world before anything is written; a broken one goes back to the model.
-- It is written as an ordinary folder in `scenarios/` (`scenario.toml` tagged
-  `improvised`, `story.md`, `map.md` and `items.md` with the world as frontmatter data,
-  `scripts/*.lua`),
-  so it plays, saves, `!edit`s and `!reload`s like any other.
-- With no premise, the model invents one.
+Anything typed into the main menu that isn't a command starts an **open game**, with that line
+as its first (`talecraft chat <line>` does the same). Nothing is given: no genre, map, goal or
+ending. It can become a romance, a role-playing game, a fight, a card game, a quiz, or only a
+talk.
+
+- `open: true` in a scenario's data makes it one (`/world/open`), so authors can start from a
+  half-finished idea too.
+- **The player is author and player at once.** The narrator has `edit_state` and `mechanic` on
+  every line, not only after `@`. Plain text can be a move or change the game itself.
+- **The instructions name no kind of game**: do what the player wants, begin at once, ask at most
+  one short question, don't steer it to rooms, items or quests, use whatever form fits, and make
+  what counts real with a mechanic instead of claiming it.
+- No say/do reading (§8.0). The game's commands are in each turn's message, not in the
+  instructions, so a new command doesn't restart a running narrator session.
+- The narrator names the game (`/world/title`): the header and its saves show that.
+- It has a folder in `scenarios/`, tagged `open`. The library leaves it out: it is found under
+  the saves. `!keep` writes its mechanics there and makes it a scenario of the library.
+- It needs a narrator. Without one, the menu asks to choose one first; the Godot client then goes
+  on with the line that was typed.
 
 ### 5.1 Docs
 
@@ -609,7 +609,7 @@ author's to change or delete (`crates/talecraft-script/rules/`):
   (without names: those its world has a use for and no script covers). It never overwrites.
 - `talecraft check`, and a new game, point out when a world has rooms, items, lights or
   clocks but no script with commands for them. Nothing is added.
-- Improvise makes the model choose them (`rules`), and the director's `mechanic` tool can
+- The narrator's `mechanic` tool can
   add one while playing (`standard`).
 - Scenarios in the player's folder from before this existed got the rules they were played
   with, once (`.rules-are-scripts` in the data folder marks it as done).
@@ -1062,7 +1062,7 @@ As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
   remembers the whole game, not only the last 12 turns.
 - It starts over, from the recent transcript, when it no longer matches the story: after an
   undo, a load, an edited scenario or new commands, or if the process stopped.
-- Sub-agents and Improvise run `claude -p --output-format json` once per request.
+- Sub-agents run `claude -p --output-format json` once per request.
 - `/undo` and `/rewind` also take turns out of what every other provider is sent.
 
 **Config:** `~/.config/talecraft/config.toml` holds named provider profiles

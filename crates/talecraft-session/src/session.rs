@@ -127,6 +127,13 @@ impl Session<'_> {
         self.game.panels(PLAYER)
     }
 
+    /// What the game is called now.
+    pub fn title(&self) -> String {
+        let given = self.saves.map(|saves| saves.title.as_str());
+        let title = self.game.title().or(given);
+        title.unwrap_or_default().to_owned()
+    }
+
     /// What can be done here and now, for buttons.
     pub fn possible(&self) -> Vec<Possible> {
         self.game.possible(PLAYER)
@@ -165,7 +172,7 @@ impl Session<'_> {
         };
         let prompt = prompt.unwrap_or_else(|| {
             let scene: String = self.game.situation(PLAYER).chars().take(600).collect();
-            format!("Atmospheric digital painting of a scene from a text adventure. {scene}")
+            format!("Atmospheric digital painting of a scene from a game. {scene}")
         });
         match self.runtime.block_on(images.generate(&prompt)) {
             Ok(file) => {
@@ -357,6 +364,13 @@ impl Session<'_> {
         let files = self.game.live_files();
         if files.is_empty() {
             return "This game has no mechanics of its own to keep.".to_owned();
+        }
+        if self.game.open() {
+            let title = self.saves.map(|s| s.title.clone()).unwrap_or_default();
+            let title = self.game.title().map_or(title, str::to_owned);
+            if let Err(e) = crate::adopt_open(&dir, &title) {
+                return format!("Could not keep it: {e}");
+            }
         }
         let mut kept = Vec::new();
         for (path, source) in files {
@@ -641,7 +655,7 @@ impl Session<'_> {
             self.game,
             &target.scenario,
             &target.path,
-            &target.title,
+            self.game.title().unwrap_or(&target.title),
             PLAYER,
             recap.as_deref().unwrap_or_default(),
         );

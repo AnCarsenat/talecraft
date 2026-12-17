@@ -15,6 +15,7 @@ talecraft-core.workspace = true
 talecraft-mcp.workspace = true
 talecraft-script.workspace = true
 tokio.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

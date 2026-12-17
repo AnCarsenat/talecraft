@@ -1,8 +1,8 @@
 # How Talecraft works
 
-Talecraft is a text adventure with two halves:
+Talecraft plays games made of words. It has two halves:
 
-- **The game** knows the facts: where you are, what you carry, which door is locked. It
+- **The game** knows the facts: where you are, who likes you, how many points you have. It
   follows rules, the same way every time.
 - **The narrator** is an AI. It tells the story, plays every character, and decides what your
   words mean.
@@ -11,13 +11,26 @@ The narrator can't change a fact by saying so. It has to ask the game, with the 
 you can type. If the game says the door is locked, the story says so too. You, as the
 **director**, can overrule both.
 
-**On this page:** [What you type](#what-you-type) · [What happens in a turn](#what-happens-in-a-turn) ·
+**On this page:** [Starting](#starting) · [What you type](#what-you-type) · [What happens in a turn](#what-happens-in-a-turn) ·
 [Commands](#commands) · [Being the director](#being-the-director) · [Undo and saves](#undo-and-saves) ·
 [The narrator](#the-narrator) · [Scenarios](#scenarios) · [Testing a scenario](#testing-a-scenario) ·
 [Where things are](#where-things-are) · [What leaves your computer](#what-leaves-your-computer)
 
 Other guides: [Scripting in Lua](SCRIPTING.md), for rules of your own. The full design, also
 of what isn't built yet, is in the [spec](SPEC.md).
+
+## Starting
+
+Type what you want to play into the main menu. Anything: *"a dating sim where everyone is a
+lighthouse"*, *"chess, but rude"*, *"hi"*. The narrator takes it from there with you. There is no
+form to fill in and no set kind of game. What you type can be a move, or change the game itself
+("harder", "show it as a table"). What counts, like points or turns, becomes a real rule that the
+narrator can't talk its way around.
+
+It saves itself like any game. To play it again from the start, or share it, `!keep` makes it a
+scenario.
+
+Or pick a ready-made **scenario**: a world with rules of its own, which you play by them.
 
 ## What you type
 
@@ -240,8 +253,7 @@ give away what Vex doesn't know.
 You always play your own copy. `!edit story.md` opens a file, `!reload` brings the changes into
 the running game, and `!open scenario` shows the folder.
 
-Don't want to write one? `talecraft improvise a haunted lighthouse` builds a whole scenario, rules
-included, and you can edit it like any other.
+Don't want to write one? [Start talking](#starting), and `!keep` what comes of it.
 
 ## Testing a scenario
 

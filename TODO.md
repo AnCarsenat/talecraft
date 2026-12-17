@@ -150,10 +150,10 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: hot reload of scenario files
 - [ ] feat: `debug` mode: state inspector, event log viewer, raw prompt viewer per agent, `/debug mixins <target>`
 - [ ] feat: scenario mode locks (`[modes] allowed = [...]`)
+- [x] feat: open games: anything typed into the menu starts one, with no kind of game given (replaces Improvise)
+- [ ] feat: `!keep` in an open game also keeps its world, not only its mechanics
 - [x] feat: Improvise writes mechanics too: guards, locks, danger, tools for the narrator (tried before they are written)
 - [x] feat: Improvise: no scenario, the narrator builds one (`create_scenario`, checked, written as a normal folder)
-- [ ] feat: Improvise grows the world as you play (new rooms written back to the scenario's docs)
-- [ ] feat: improvised scenarios can enforce their rules: guarded or locked exits ("Odile blocks the bridge" is only narration now, so `/go east` walks past her)
 - [ ] feat: `talecraft new <name> --level N` scaffolder
 - [ ] feat: Create workspace screen (file tree, editor or `$EDITOR`, live checks, author bar, playtest)
 

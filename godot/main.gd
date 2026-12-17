@@ -17,6 +17,8 @@ var text_size := 18
 var motion := true
 var compact := false
 var menu := {}
+# What was typed before there was a narrator to answer it.
+var first_line := ""
 var screen: Control
 var _safe := MarginContainer.new()
 var _backdrop := ColorRect.new()
@@ -99,6 +101,9 @@ func _on_event(event: Dictionary) -> void:
 			toast("Narrator: " + event.narrator)
 			ask({"do": "menu"})
 			open(MenuScreen.new())
+			if not first_line.is_empty():
+				ask({"do": "chat", "line": first_line})
+				first_line = ""
 	if event.event == "error" and not screen.has_method("on_error"):
 		toast(event.text)
 	screen.on_event(event)

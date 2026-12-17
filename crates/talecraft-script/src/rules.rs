@@ -2,7 +2,7 @@
 //!
 //! The game never adds them by itself. A scenario that wants `/take` has its own copy of
 //! `inventory.lua` in its `scripts/` folder, to read, change or delete. These are the
-//! originals that get copied: by `talecraft rules add`, by Improvise, and by the
+//! originals that get copied: by `talecraft rules add` and by the
 //! narrator's `mechanic` tool.
 
 use serde_json::Value;

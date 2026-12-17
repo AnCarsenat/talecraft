@@ -19,9 +19,8 @@ pub enum MenuChoice {
     Continue,
     /// Start a new game: open the library, or the scenario named (`/new lamp`).
     NewGame(Option<String>),
-    /// Start without a scenario: the narrator builds one, from the premise given
-    /// (`/improvise a haunted lighthouse`) or one it asks for.
-    Improvise(Option<String>),
+    /// Start an open game with this line: anything typed that isn't a command.
+    Chat(Option<String>),
     /// Load a save: open the list, or the save named (`/load before-the-hall`).
     Load(Option<String>),
     /// Settings: set up the narrator (the AI model).
@@ -205,6 +204,10 @@ impl MainMenu {
     }
 
     fn command(&mut self, text: &str) -> Option<MenuChoice> {
+        if !text.trim_start().starts_with('/') {
+            self.message = None;
+            return Some(MenuChoice::Chat(Some(text.trim().to_owned())));
+        }
         let (name, args) = match text.split_once(' ') {
             Some((name, args)) => (name, args.trim()),
             None => (text, ""),
@@ -217,7 +220,7 @@ impl MainMenu {
         }
         if name == "/improvise" {
             self.message = None;
-            return Some(MenuChoice::Improvise(
+            return Some(MenuChoice::Chat(
                 (!args.is_empty()).then(|| args.to_owned()),
             ));
         }
@@ -231,7 +234,7 @@ impl MainMenu {
         }
         if name == "/help" {
             self.message = Some(
-                "Commands: /continue, /new [scenario], /improvise [premise], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
+                "Type what you want to play, or a command: /continue, /new [scenario], /load [save], /join, /create, /settings, /quit. ↑↓ and Enter work too."
                     .to_owned(),
             );
             return None;
@@ -305,7 +308,7 @@ pub fn render_menu(frame: &mut Frame, menu: &MainMenu) {
     menu.line.render_below(
         frame,
         below,
-        ("↑↓ choose · Enter open · / commands", dim()),
+        ("type to play anything · ↑↓ choose · / commands", dim()),
         &right,
     );
 }

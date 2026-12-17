@@ -18,9 +18,9 @@ use talecraft_core::save::{self, saves_root};
 use tokio::runtime::Runtime;
 
 use crate::{
-    PlayOptions, Prepared, Session, ago, attach_images, attach_mcp, choice_list, chosen, has_key,
-    improvise, improviser, latest_playable, open_library, prepare, prepare_from_save,
-    profile_label, runtime, scenario_exists,
+    OPEN_TAG, PlayOptions, Prepared, Session, ago, attach_images, attach_mcp, choice_list, chosen,
+    has_key, latest_playable, open_game, open_library, prepare, prepare_from_save, profile_label,
+    runtime, scenario_exists,
 };
 
 /// What a frontend can ask for.
@@ -34,11 +34,11 @@ pub enum Ask {
         /// Its name, as [`Event::Menu`] gave it.
         name: String,
     },
-    /// Have the narrator build a scenario, and play it.
-    Improvise {
-        /// What it is about. Empty: a surprise.
-        #[serde(default)]
-        premise: String,
+    /// Start an open game with this line: what it becomes is between the player and the
+    /// narrator.
+    Chat {
+        /// The first line. It is played at once.
+        line: String,
     },
     /// Go on with the last game.
     Continue,
@@ -191,6 +191,8 @@ pub struct Screen {
     pub actions: Vec<Action>,
     /// The narrator's label. Empty: there is none.
     pub narrator: String,
+    /// What the game is called now: an open one gets its name while playing.
+    pub title: String,
 }
 
 /// A command and what it can take right now. Say `/command name`.
@@ -328,6 +330,7 @@ impl Desk {
         let mut library = open_library()?;
         self.menu(&library);
         while let Ok(ask) = self.inbox.recv() {
+            let mut first = None;
             let game = match ask {
                 Ask::Menu => {
                     // Scenarios may have been added meanwhile.
@@ -340,15 +343,10 @@ impl Desk {
                     let entry = library.playable(&name).map_err(|e| vec![e]);
                     entry.and_then(|entry| prepare(&entry.path, &self.options))
                 }
-                Ask::Improvise { premise } => {
-                    self.busy(
-                        "The narrator is building a world. This can take a minute…",
-                        false,
-                    );
-                    improviser(&self.options)
-                        .and_then(|provider| improvise(&premise, &provider, &runtime))
-                        .map_err(|e| vec![e])
-                        .and_then(|built| prepare(&built.path, &self.options))
+                Ask::Chat { line } => {
+                    let game = open_game(&line, &self.options);
+                    first = Some(line);
+                    game
                 }
                 Ask::Continue => {
                     let saves = data_dir().map(|data| save::list(&saves_root(&data)));
@@ -385,7 +383,7 @@ impl Desk {
             };
             match game {
                 Ok(prepared) => {
-                    self.play(prepared, &runtime);
+                    self.play(prepared, first, &runtime);
                     self.tell(Event::Left);
                     library = open_library()?;
                     self.menu(&library);
@@ -428,6 +426,8 @@ impl Desk {
             scenarios: library
                 .entries()
                 .into_iter()
+                // Open games are found under the saves, unless they were kept.
+                .filter(|entry| !entry.tags.iter().any(|tag| tag == OPEN_TAG))
                 .map(|entry| {
                     let mut facts = entry.tags;
                     facts.extend(entry.length);
@@ -448,7 +448,8 @@ impl Desk {
     }
 
     /// Plays until the player leaves, or the frontend is gone.
-    fn play(&self, mut prepared: Prepared, runtime: &Runtime) {
+    /// Starts with `first`, if the player typed it already.
+    fn play(&self, mut prepared: Prepared, first: Option<String>, runtime: &Runtime) {
         if prepared.narrator.is_none() && profile_label(&self.options) == crate::NO_NARRATOR {
             // There is a screen for it here, and no command line.
             prepared.narrator_note = "No narrator yet: choose one in the menu".to_owned();
@@ -459,12 +460,22 @@ impl Desk {
         ];
         let choices = prepared.choices.clone();
         let opening = prepared.opening(notes.into_iter().flatten());
-        let title = prepared.title.clone();
         let mut session = prepared.session(runtime, &self.options, usize::MAX);
         let mut screen = show(&mut session, opening, &choices);
         screen.fresh = true;
-        self.tell(Event::Opened { title, screen });
-        while let Ok(ask) = self.inbox.recv() {
+        if let Some(line) = &first {
+            screen.entries.push(Line {
+                kind: "player".to_owned(),
+                text: line.clone(),
+                picture: None,
+            });
+        }
+        self.tell(Event::Opened {
+            title: session.title(),
+            screen,
+        });
+        let mut first = first.map(|line| Ask::Say { line });
+        while let Some(ask) = first.take().or_else(|| self.inbox.recv().ok()) {
             match ask {
                 Ask::Say { line } => {
                     self.stop.store(false, Ordering::Relaxed);
@@ -613,6 +624,7 @@ fn show(
             })
             .collect(),
         narrator: session.narrator_label().unwrap_or_default(),
+        title: session.title(),
     }
 }
 
