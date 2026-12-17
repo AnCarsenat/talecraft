@@ -205,13 +205,13 @@ func _bar(c: Dictionary) -> Control:
 	more.theme_type_variation = "Quiet"
 	more.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 	_more = more.get_popup()
-	for item: String in ["What happened so far", "Tell the last turn again", "Other version", "Take it back", "Give me a hint", "Draw what just happened", "Draw this place", "All commands", "Look"]:
+	for item: String in ["Go on", "What happened so far", "Tell the last turn again", "Other version", "Take it back", "Give me a hint", "Draw what just happened", "Draw this place", "All commands", "Look"]:
 		_more.add_item(item)
 	_more.index_pressed.connect(func(index: int) -> void:
-		if index == 8:
+		if index == 9:
 			main.open_look()
 		else:
-			_say(["/recap", "/retry", "/alt", "/undo", "/hint", "/illustrate", "/illustrate scene", "/help"][index]))
+			_say(["/continue", "/recap", "/retry", "/alt", "/undo", "/hint", "/illustrate", "/illustrate scene", "/help"][index]))
 	bar.add_child(more)
 	return _margins(bar, 4)
 
@@ -644,7 +644,9 @@ func _input(event: InputEvent) -> void:
 	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		# On a phone, Enter is a new line and the button sends. So pasted lines stay
 		# together there: they come in as keys.
-		if event.shift_pressed or event.alt_pressed or OS.has_feature("mobile"):
+		if event.ctrl_pressed and _entry.text.is_empty():
+			_say("/continue")
+		elif event.shift_pressed or event.alt_pressed or OS.has_feature("mobile"):
 			_entry.insert_text_at_caret("\n")
 		else:
 			_submit()

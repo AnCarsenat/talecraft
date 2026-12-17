@@ -44,6 +44,11 @@ pub enum Input {
         /// The question.
         text: String,
     },
+    /// `/continue [how]`: the narrator goes on by itself.
+    Continue {
+        /// What the player wants from it; may be empty.
+        text: String,
+    },
     /// `~ text`: narration written by the player.
     Narrate {
         /// The narration.

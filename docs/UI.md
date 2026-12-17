@@ -432,7 +432,7 @@ Enter will do on the left, the model on the right.
   Choices are buttons.
 - **The chip** beside the input (Act, Direct, Ask, Narrate) puts the prefix before the line. A line
   that brings its own prefix keeps it.
-- **More** has retry, other version, undo, hint, draw, all commands and the look.
+- **More** has go on, what happened so far, retry, other version, undo, hint, draw, all commands and the look.
 - The story appears as it is written; **Stop** takes the turn back. The view follows the text
   unless you scrolled up.
 - **Phones and narrow windows** (below 760 points): one column, pictures in the story, and the
@@ -495,7 +495,7 @@ There are **no single-letter shortcuts**, so typing is never hijacked.
 | `Ctrl+K` | Command palette |
 | `Ctrl+R` | `/retry` |
 | `Alt+←` / `Alt+→` | `/alt` previous / next |
-| `Ctrl+Enter` | `/continue` |
+| `Ctrl+Enter` on an empty line | `/continue` |
 | `Ctrl+Z` | `/undo` |
 | `Esc` while the narrator writes | Stop: the turn is taken back. Other keys wait until it's done |
 | `F1` | `/help` |

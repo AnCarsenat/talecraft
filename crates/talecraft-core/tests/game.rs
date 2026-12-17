@@ -579,3 +579,28 @@ fn notes_belong_to_their_branch_and_are_saved() {
     say(&mut g, "/undo");
     assert_eq!(notes(&g), Some((first, "Ana hummed.".into())));
 }
+
+#[test]
+fn steer_is_kept_until_it_is_changed_and_can_be_undone() {
+    let mut g = game();
+    assert!(say(&mut g, "/steer").starts_with("Nothing in particular"));
+    say(&mut g, "/steer slower, please");
+    assert_eq!(g.steering(), Some("slower, please"));
+    assert!(say(&mut g, "/steer").contains("slower, please"));
+    say(&mut g, "/steer off");
+    assert_eq!(g.steering(), None);
+    say(&mut g, "/undo");
+    assert_eq!(g.steering(), Some("slower, please"));
+}
+
+#[test]
+fn continue_goes_to_the_narrator_and_can_be_told_again() {
+    let mut g = game();
+    let go_on = Input::Continue {
+        text: "until dawn".into(),
+    };
+    let reply = g.submit("ana", "/continue until dawn");
+    assert_eq!(reply, Reply::NeedsAgent(go_on.clone()));
+    let id = g.record_turn("ana", "/continue until dawn", "Dawn comes.", Vec::new());
+    assert_eq!(g.story_turn(), Ok((id, go_on)));
+}

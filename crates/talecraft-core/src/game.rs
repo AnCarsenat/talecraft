@@ -191,7 +191,17 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 14] = [
 ];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 20] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 22] = [
+    (
+        "continue",
+        "continue [how]",
+        "The story goes on without you doing anything.",
+    ),
+    (
+        "steer",
+        "steer [note|off]",
+        "A note the narrator keeps in mind every turn.",
+    ),
     (
         "actions",
         "actions",
@@ -291,7 +301,9 @@ pub struct Possible {
 pub const PLAYED: &str = "!keys";
 
 /// Commands of the game itself, with their aliases: a scenario can't take their names.
-const ENGINE_COMMANDS: [&str; 27] = [
+const ENGINE_COMMANDS: [&str; 29] = [
+    "continue",
+    "steer",
     "quit",
     "menu",
     "recap",
@@ -338,7 +350,15 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 20] = [
+const GAME_COMMANDS: [(&str, &str); 22] = [
+    (
+        "/continue [how]",
+        "The story goes on without you doing anything.",
+    ),
+    (
+        "/steer [note|off]",
+        "A note the narrator keeps in mind every turn.",
+    ),
     ("/recap", "What happened so far, in short."),
     (
         "/actions",
@@ -526,6 +546,10 @@ impl Game {
             "quit" | "menu" => Reply::Quit,
             "context" => Reply::Context,
             "recap" => Reply::Recap,
+            "continue" => Reply::NeedsAgent(Input::Continue {
+                text: args.trim().to_owned(),
+            }),
+            "steer" => self.steer(player, typed, args),
             "illustrate" | "draw" | "picture" => Reply::Illustrate(Subject::parse(args)),
             "images" => Reply::Images((!args.trim().is_empty()).then(|| args.trim().to_owned())),
             "actions" | "commands" => Reply::Text(self.actions(player)),
@@ -678,6 +702,9 @@ impl Game {
         match parse(&turn.input) {
             input @ (Input::InStory { .. } | Input::Direct { .. } | Input::Narrate { .. }) => {
                 Ok((turn.id, input))
+            }
+            Input::Command { name, args } if name == "continue" => {
+                Ok((turn.id, Input::Continue { text: args }))
             }
             _ => Err(format!(
                 "The last turn ({}) was a command, not a story turn: it would come out the same. \
@@ -1271,6 +1298,13 @@ impl Game {
             .unwrap_or(false)
     }
 
+    /// What the player wants the narrator to keep in mind every turn (`/steer`), if
+    /// anything. It is in the state like `/choices`, so saves keep it and undo works.
+    pub fn steering(&self) -> Option<&str> {
+        let note = self.state.get("/world/settings/steer")?.as_str()?;
+        (!note.is_empty()).then_some(note)
+    }
+
     /// The screen a script shows now, if any.
     pub fn canvas(&self, player: &str) -> Option<crate::canvas::Canvas> {
         self.mechanics.canvas(&self.state, player)
@@ -1373,6 +1407,36 @@ impl Game {
             Ok(change) => {
                 self.log.record(player, typed, text, vec![change]);
                 Reply::Text(text.to_owned())
+            }
+            Err(e) => Reply::Text(format!("Could not change it: {e}")),
+        }
+    }
+
+    /// `/steer`: shows the note; `/steer <note>`: sets it; `/steer off`: drops it.
+    fn steer(&mut self, player: &str, typed: &str, args: &str) -> Reply {
+        let note = match args.trim() {
+            "" => {
+                return Reply::Text(match self.steering() {
+                    Some(note) => {
+                        format!("The narrator keeps in mind: {note}\n/steer off ends it.")
+                    }
+                    None => "Nothing in particular. /steer <note> tells the narrator what to keep \
+                             in mind from now on, e.g. /steer slower, and more about the weather."
+                        .to_owned(),
+                });
+            }
+            "off" | "none" => "",
+            note => note,
+        };
+        let text = if note.is_empty() {
+            "The narrator goes its own way again.".to_owned()
+        } else {
+            format!("The narrator keeps in mind from now on: {note}")
+        };
+        match self.state.set("/world/settings/steer", note.into()) {
+            Ok(change) => {
+                self.log.record(player, typed, &text, vec![change]);
+                Reply::Text(text)
             }
             Err(e) => Reply::Text(format!("Could not change it: {e}")),
         }

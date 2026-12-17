@@ -229,6 +229,15 @@ fn shift_enter_starts_a_new_line_and_enter_sends_it_all() {
 }
 
 #[test]
+fn ctrl_enter_on_an_empty_line_lets_the_story_go_on() {
+    let mut app = App::new("t", "s");
+    let go_on = with(KeyCode::Enter, KeyModifiers::CONTROL);
+    assert_eq!(app.handle_key(go_on), Action::Submit("/continue".into()));
+    typed(&mut app, "I bow.");
+    assert_eq!(app.handle_key(go_on), Action::None, "a new line otherwise");
+}
+
+#[test]
 fn pasted_lines_are_one_message() {
     let mut app = App::new("t", "s");
     typed(&mut app, "Make this: !");

@@ -1252,3 +1252,43 @@ async fn without_an_answer_the_last_message_is_drawn() {
         .await;
     assert!(prompt.ends_with("A bat leaves."), "{prompt}");
 }
+
+#[tokio::test]
+async fn the_story_goes_on_by_itself_with_the_players_note_in_mind() {
+    let (mut game, mut narrator, mock) = setup(vec![
+        ChatResponse::text("The wind drops."),
+        ChatResponse::text("A cave."),
+        ChatResponse::text("It is quiet."),
+    ]);
+    game.submit("ana", "/steer more weather");
+    let go_on = Input::Continue {
+        text: "until dawn".into(),
+    };
+    let turn = narrator.turn(&mut game, "ana", &go_on).await.unwrap();
+    assert_eq!(turn.kind, TurnKind::Continuation);
+    assert_eq!(game.log().head().unwrap().input, "/continue until dawn");
+    assert!(narrator.preview(&mut game, "ana").contains("[steer]"));
+
+    let ask = Input::Ask {
+        text: "where am I".into(),
+    };
+    narrator.turn(&mut game, "ana", &ask).await.unwrap();
+    game.submit("ana", "/steer off");
+    let go_on = Input::Continue {
+        text: String::new(),
+    };
+    narrator.turn(&mut game, "ana", &go_on).await.unwrap();
+    assert_eq!(game.log().head().unwrap().input, "/continue");
+
+    let sent: Vec<String> = mock
+        .requests()
+        .iter()
+        .map(|r| r.messages[r.messages.len() - 1].content.clone())
+        .collect();
+    assert!(sent[0].contains("They want: until dawn") && sent[0].contains("more weather"));
+    assert!(
+        !sent[1].contains("more weather"),
+        "a question is a question"
+    );
+    assert!(!sent[2].contains("They want") && !sent[2].contains("keep in mind"));
+}

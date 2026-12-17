@@ -84,6 +84,9 @@ impl InputLine {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         // Not every terminal tells Shift+Enter from Enter: Alt+Enter and Ctrl+J always work.
+        if key.code == KeyCode::Enter && ctrl && self.with_history && self.text.is_empty() {
+            return LineAction::Submit("/continue".to_owned());
+        }
         let newline = match key.code {
             KeyCode::Enter => shift || alt || ctrl,
             KeyCode::Char('j') => ctrl,
