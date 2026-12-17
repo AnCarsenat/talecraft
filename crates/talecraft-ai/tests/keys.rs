@@ -33,3 +33,26 @@ fn keys_can_be_removed() {
     store.remove("OPENAI_API_KEY").unwrap();
     assert_eq!(store.get("OPENAI_API_KEY"), None);
 }
+
+#[test]
+fn a_phones_keys_are_in_a_file_only_the_app_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("keys.json");
+    let store = talecraft_ai::keys::PrivateFile(file.clone());
+    assert_eq!(store.get("OPENAI_API_KEY"), None);
+    store.set("OPENAI_API_KEY", "not-a-real-key").unwrap();
+    store.set("GROQ_API_KEY", "another").unwrap();
+    store.remove("GROQ_API_KEY").unwrap();
+    let again = talecraft_ai::keys::PrivateFile(file.clone());
+    assert_eq!(
+        again.get("OPENAI_API_KEY").as_deref(),
+        Some("not-a-real-key")
+    );
+    assert_eq!(again.get("GROQ_API_KEY"), None);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

@@ -86,7 +86,7 @@ impl Images {
             "automatic1111" | "a1111" | "forge" => (Kind::Automatic1111, "http://127.0.0.1:7860"),
             other => return Err(format!("unknown image provider `{other}`: use {PROVIDERS}")),
         };
-        let http = reqwest::Client::builder()
+        let http = crate::http::client()
             .timeout(Duration::from_secs(180))
             .build()
             .map_err(|e| format!("could not set up HTTP: {e}"))?;

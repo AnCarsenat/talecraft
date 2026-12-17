@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use serde::{Deserialize, Serialize};
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::detect::{detect, local_candidates};
-use talecraft_ai::keys::{KeyStore as _, OsKeyring};
+use talecraft_ai::keys::{KeyStore as _, store};
 use talecraft_ai::models::list_models;
 use talecraft_core::game::EntryKind;
 use talecraft_core::library::{Library, Source, data_dir, short_name};
@@ -664,7 +664,7 @@ fn models(runtime: &Runtime, provider: &str, base_url: &str, key: &str) -> Resul
     let found = runtime.block_on(list_models(kind, base, key.as_deref()))?;
     if let (Some(key), Some(name)) = (typed, kind.default_key_env()) {
         // It works: the provider answered.
-        OsKeyring.set(name, key)?;
+        store().set(name, key)?;
     }
     Ok(Event::Models {
         provider: kind.as_str().to_owned(),

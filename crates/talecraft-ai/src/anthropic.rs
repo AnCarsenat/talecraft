@@ -84,7 +84,7 @@ impl AnthropicClient {
             }
         };
         let timeout = Duration::from_secs(profile.spec.timeout_secs.unwrap_or(300));
-        let http = reqwest::Client::builder()
+        let http = crate::http::client()
             .timeout(timeout)
             .build()
             .map_err(|e| format!("could not set up HTTP: {e}"))?;

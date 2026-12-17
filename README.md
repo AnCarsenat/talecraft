@@ -176,6 +176,12 @@ it again, and the menu entry follows. To remove the entry, run it with
 Godot 4.7+ with export templates). It uses the same scenarios, saves and narrator as the
 terminal client, and can set up a narrator by itself.
 
+**On an Android phone** (64-bit, Android 7 or newer), open `Talecraft-nightly-android-arm64.apk`
+and allow installing it. It narrates with an online service (your key stays in the app's own
+storage), or with Ollama on a computer in your network. Claude Code and MCP servers need a
+computer. Each nightly is signed with a new key: to install a newer one, remove the old one
+first, which deletes its games. Build it with `scripts/build-android.sh`.
+
 ### Stable releases 🚧
 
 Versioned releases start at v0.1. The Godot client will ship as a separate download.

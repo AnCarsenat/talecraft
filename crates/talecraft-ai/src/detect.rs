@@ -45,7 +45,7 @@ pub fn local_candidates() -> Vec<Candidate> {
 
 /// Asks each candidate for its models, quickly. Silent ones are skipped.
 pub async fn detect(candidates: &[Candidate]) -> Vec<Detected> {
-    let Ok(http) = reqwest::Client::builder()
+    let Ok(http) = crate::http::client()
         .timeout(Duration::from_millis(800))
         .build()
     else {
