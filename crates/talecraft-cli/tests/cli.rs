@@ -1462,3 +1462,20 @@ fn pictures_the_narrator_draws_are_shown() {
         "{out}"
     );
 }
+
+#[test]
+fn transcript_writes_the_story_into_the_data_folder() {
+    let home = TempDir::new().unwrap();
+    let out = play_lines(
+        home.path(),
+        "/transcript\n/take lamp\n/transcript html\n/transcript pdf\n/quit\n",
+    );
+    assert!(out.contains("Nothing has happened yet."), "{out}");
+    assert!(out.contains("Usage: /transcript"), "{out}");
+    let file = home
+        .path()
+        .join(".local/share/talecraft/transcripts/lamp-and-key.html");
+    assert!(out.contains(&file.display().to_string()), "{out}");
+    let text = fs::read_to_string(file).unwrap();
+    assert!(text.contains("<h1>The Lamp and the Key</h1>") && text.contains("Taken: brass lamp."));
+}

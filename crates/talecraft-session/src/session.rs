@@ -16,6 +16,7 @@ use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::PLAYER;
 
+use crate::transcript::{self, Format};
 use crate::{
     PlayOptions, Prepared, SaveTarget, ago, choice_list, chosen, has_key, inline_images,
     open_folder, script_files, story_so_far,
@@ -232,6 +233,28 @@ impl Session<'_> {
     /// Whether pictures belong in the story instead of beside it.
     pub fn inline_pictures(&self) -> bool {
         self.inline_images
+    }
+
+    /// `/transcript`: writes the story into a file.
+    fn transcript(&self, format: &str) -> String {
+        let Some(format) = Format::parse(format) else {
+            return "Usage: /transcript [md|html]".to_owned();
+        };
+        if transcript::is_empty(self.game) {
+            return "Nothing has happened yet.".to_owned();
+        }
+        let Some(data) = data_dir() else {
+            return "There is no data folder to write to (HOME is not set).".to_owned();
+        };
+        let (name, title) = match self.saves {
+            Some(target) => (target.scenario.as_str(), target.title.as_str()),
+            None => ("story", "Story"),
+        };
+        let title = self.game.title().unwrap_or(title);
+        match format.save(&data.join("transcripts"), name, title, self.game) {
+            Ok(path) => format!("The story is in {}", path.display()),
+            Err(e) => format!("Could not write it: {e}"),
+        }
     }
 
     /// `/recap`: the story so far, told by the narrator if there is one.
@@ -873,6 +896,7 @@ impl Session<'_> {
             Reply::Load(name) => self.load(name),
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
             Reply::Recap => vec![self.recap()],
+            Reply::Transcript(format) => vec![(EntryKind::System, self.transcript(&format))],
             Reply::Illustrate(subject) => vec![self.illustrate(&subject)],
             Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
             Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
