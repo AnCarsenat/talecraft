@@ -85,7 +85,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: `!tool`: run the narrator's tools by hand
 - [x] feat: `!` developer commands: usage, logs, state, history, paths, open folders
 - [x] feat: directed stories: `offer_choices` tool, `/choices on|off`, numbers pick
-- [ ] feat: choices as buttons in the Godot client; odds shown on choices
+- [x] feat: choices as buttons in the Godot client
+- [ ] feat: odds shown on choices
 - [x] feat: `/model`: switch the narrator's profile or provider mid-game, keeping the story
 - [x] feat: `@` is the director: anything goes (a one-line warning at most); `edit_state` tool, undoable
 - [ ] feat: scenario option to lock the director (`director = false`) and multiplayer host-only `@`
@@ -129,6 +130,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M5 — Godot client
 - [x] feat: `talecraft-godot` GDExtension (gdext) linking the core (`TalecraftCore`: version, input placeholder)
 - [x] feat: the game session as a crate for every frontend (`talecraft-session`), with a worker thread that speaks JSON
+- [x] feat: the Godot client is made for the keyboard on a computer: selection, search, palette, key hints
 - [x] feat: playable Godot client: menu, stories, saves, improvise, narrator setup, game, look; streaming and stop
 - [x] feat: phone layout: one column, actions to tap, panels that slide in, notches and keyboard
 - [x] feat: Godot 4 project in `godot/` loading the extension, first screen, headless tests in the gauntlet

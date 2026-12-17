@@ -12,6 +12,18 @@ const KEY_NAMES := {
 }
 # How tall the input box grows before it scrolls.
 const ENTRY_LINES := 5
+# What can be asked for at any time: what it says, the line it says, its keys.
+const COMMANDS := [
+	["Go on", "/continue", "Ctrl+Enter"],
+	["What happened so far", "/recap", ""],
+	["Tell the last turn again", "/retry", "Ctrl+R"],
+	["Other version", "/alt", "Alt+→"],
+	["Take it back", "/undo", "Ctrl+Z"],
+	["Give me a hint", "/hint", ""],
+	["Draw what just happened", "/illustrate", ""],
+	["Draw this place", "/illustrate scene", ""],
+	["All commands", "/help", "F1"],
+]
 # How the input line starts: what it says, its prefix, what it does.
 const VOICES := [
 	["Act", "", "Say or do something"],
@@ -30,6 +42,11 @@ var _voice := 0
 var _picked := ""
 var _typed: Array[String] = []
 var _recall := -1
+# What was being typed before going back to earlier lines.
+var _draft := ""
+# The suggestion Enter takes, and the text they are for.
+var _chosen := 0
+var _suggested_for := ""
 var _follow := true
 
 var _scroll: ScrollContainer
@@ -167,6 +184,7 @@ func redraw() -> void:
 	main_column.add_child(_margins(_choices, 0))
 	_tray_scroll = ScrollContainer.new()
 	_tray_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tray_scroll.follow_focus = true
 	_tray_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	_tray_scroll.custom_minimum_size.y = Style.TOUCH
 	_tray = HBoxContainer.new()
@@ -205,13 +223,14 @@ func _bar(c: Dictionary) -> Control:
 	more.theme_type_variation = "Quiet"
 	more.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 	_more = more.get_popup()
-	for item: String in ["Go on", "What happened so far", "Tell the last turn again", "Other version", "Take it back", "Give me a hint", "Draw what just happened", "Draw this place", "All commands", "Look"]:
-		_more.add_item(item)
+	for command: Array in COMMANDS:
+		_more.add_item(command[0] + ("   " + command[2] if main.keyboard and command[2] else ""))
+	_more.add_item("Look")
 	_more.index_pressed.connect(func(index: int) -> void:
-		if index == 9:
+		if index == COMMANDS.size():
 			main.open_look()
 		else:
-			_say(["/continue", "/recap", "/retry", "/alt", "/undo", "/hint", "/illustrate", "/illustrate scene", "/help"][index]))
+			_say(COMMANDS[index][1]))
 	bar.add_child(more)
 	return _margins(bar, 4)
 
@@ -268,6 +287,41 @@ func _quiet(text: String, pressed: Callable) -> Button:
 	button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 	button.pressed.connect(pressed)
 	return button
+
+
+func keys() -> String:
+	if _suggest.visible:
+		return "↑ ↓ choose  ·  Tab complete  ·  Enter take it  ·  Esc close"
+	if get_viewport().gui_get_focus_owner() in _targets():
+		return "← → choose  ·  Enter do it  ·  Esc or type: back to the line"
+	if _busy:
+		return "Esc stop" if _can_stop else ""
+	var actions := "" if _targets().is_empty() else "Tab actions  ·  "
+	return "Enter send  ·  %s↑ earlier lines  ·  PgUp scroll  ·  / commands  ·  Ctrl+K everything  ·  Esc leave" % actions
+
+
+func focus_first() -> void:
+	main.focus(_entry)
+
+
+# What the palette lists: what can be done here, then what always can.
+func everything() -> Array:
+	var items := []
+	var choices: Array = _screen.get("choices", [])
+	for i in choices.size():
+		items.append([choices[i], "Alt+%d" % (i + 1), _say.bind(str(i + 1), choices[i])])
+	for action: Dictionary in _screen.get("actions", []):
+		for what: Array in action.what:
+			var line := "/%s %s" % [action.command, what[0]]
+			var about: String = " (%s)" % what[1] if what[1] else ""
+			items.append(["%s %s%s" % [action.command.capitalize(), what[0], about], "", _say.bind(line)])
+	for command: Array in COMMANDS:
+		items.append([command[0], command[2], _say.bind(command[1])])
+	items.append(["Write the story into a file", "", _say.bind("/transcript html")])
+	if main.compact:
+		items.append(["Show the panels", "", _open_drawer])
+	items.append(["Leave the game", "Esc", func() -> void: main.ask({"do": "leave"})])
+	return items
 
 
 func go_back() -> void:
@@ -333,11 +387,12 @@ func _look_where(_value: float) -> void:
 # Choices, actions and panels: what surrounds the story.
 func _show_around() -> void:
 	for child in _choices.get_children():
+		_choices.remove_child(child)
 		child.queue_free()
 	var choices: Array = _screen.get("choices", [])
 	for i in choices.size():
 		var button := Button.new()
-		button.text = choices[i]
+		button.text = "%d   %s" % [i + 1, choices[i]]
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.custom_minimum_size.y = Style.TOUCH
@@ -431,6 +486,7 @@ func _tick() -> void:
 
 func _show_tray() -> void:
 	for child in _tray.get_children():
+		_tray.remove_child(child)
 		child.queue_free()
 	var all: Array = _screen.get("actions", [])
 	# Ways out first: they are what is tapped most.
@@ -440,9 +496,7 @@ func _show_tray() -> void:
 	_tray_scroll.scroll_horizontal = 0
 	for action: Dictionary in actions:
 		if _picked == action.command:
-			_chip("‹", func() -> void:
-				_picked = ""
-				_show_tray())
+			_chip("‹", _pick.bind(""))
 			for what: Array in action.what:
 				_chip(what[0], _say.bind("/%s %s" % [action.command, what[0]]), what[1])
 			return
@@ -454,9 +508,21 @@ func _show_tray() -> void:
 		elif action.what.size() == 1:
 			_chip("%s %s" % [verb, action.what[0][0]], _say.bind("/%s %s" % [action.command, action.what[0][0]]), action.help)
 		else:
-			_chip(verb + "…", func() -> void:
-				_picked = action.command
-				_show_tray(), action.help)
+			_chip(verb + "…", _pick.bind(action.command), action.help)
+
+
+# Opens a command's things (`""`: closes them). With the keys, the focus goes along.
+func _pick(command: String) -> void:
+	var by_key := get_viewport().gui_get_focus_owner() in _targets()
+	var before := _picked
+	_picked = command
+	_show_tray()
+	if not by_key:
+		return
+	for chip: Button in _tray.get_children():
+		if chip.text == before.capitalize() + "…" or (command and chip.text != "‹"):
+			main.focus(chip)
+			return
 
 
 func _chip(text: String, pressed: Callable, about := "") -> void:
@@ -541,8 +607,8 @@ func _set_busy(busy: bool, can_stop: bool, what: String) -> void:
 	for group: Node in [_choices, _tray]:
 		for button: Button in group.get_children():
 			button.disabled = busy
-	if not busy and not DisplayServer.is_touchscreen_available():
-		_entry.grab_focus.call_deferred()
+	focus_first()
+	main.show_keys()
 
 
 func _submit() -> void:
@@ -590,10 +656,12 @@ func _write(text: String) -> void:
 
 func _on_typed(text: String) -> void:
 	_recall = -1
+	_chosen = 0
 	if text.begins_with("/") or text.begins_with("!"):
 		main.ask({"do": "complete", "text": text})
 	else:
 		_suggest.hide()
+	main.show_keys()
 
 
 func _show_suggestions(items: Array) -> void:
@@ -601,16 +669,33 @@ func _show_suggestions(items: Array) -> void:
 		_suggest.remove_child(child)
 		child.queue_free()
 	_suggest.visible = not items.is_empty()
+	_suggested_for = _entry.text
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 2)
 	_suggest.add_child(column)
-	for item: Dictionary in items.slice(0, 4 if main.compact else 6):
+	for item: Dictionary in items.slice(0, 4 if main.compact else 8):
 		var button := _quiet(item.label + ("   " + item.detail if item.detail else ""), func() -> void:
 			_take_suggestion(item.text))
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		button.focus_mode = Control.FOCUS_NONE
+		button.set_meta("text", item.text)
 		column.add_child(button)
+	_choose(0)
+	main.show_keys()
+
+
+# The suggestions there are, if any are open.
+func _suggestions() -> Array[Node]:
+	var none: Array[Node] = []
+	return _suggest.get_child(0).get_children() if _suggest.visible else none
+
+
+func _choose(which: int) -> void:
+	var rows := _suggestions()
+	_chosen = posmod(which, maxi(1, rows.size()))
+	for i in rows.size():
+		rows[i].theme_type_variation = "Chosen" if main.keyboard and i == _chosen else "Quiet"
 
 
 func _take_suggestion(text: String) -> void:
@@ -619,57 +704,164 @@ func _take_suggestion(text: String) -> void:
 	_on_typed(text)
 
 
+# Enter: takes the suggestion, if it says more than the line. One that still needs
+# something more is only filled in.
+func _enter() -> void:
+	var rows := _suggestions()
+	if not rows.is_empty() and _suggested_for == _entry.text:
+		var text: String = rows[_chosen].get_meta("text")
+		if text.strip_edges() != _entry.text.strip_edges():
+			_take_suggestion(text)
+			if text.ends_with(" "):
+				return
+	_submit()
+
+
+# What can be pressed instead of typed, in order.
+func _targets() -> Array:
+	return (_choices.get_children() + _tray.get_children()).filter(func(b: Button) -> bool: return not b.disabled)
+
+
+func _scroll_by(pages: float) -> void:
+	_scroll.scroll_vertical += int(pages * _scroll.size.y * 0.8)
+
+
+# Earlier lines (-1) and back again (1), ending at what was being typed.
+func _walk(step: int) -> void:
+	if _recall < 0:
+		if step > 0:
+			return
+		_draft = _entry.text
+		_recall = _typed.size()
+	_recall = maxi(0, _recall + step)
+	if _recall >= _typed.size():
+		_recall = -1
+		_write(_draft)
+	else:
+		_write(_typed[_recall])
+
+
 func _input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed):
+	if not (event is InputEventKey and event.pressed) or main.overlaid():
 		return
+	var ctrl: bool = event.is_command_or_control_pressed()
+	var alt: bool = event.alt_pressed and not ctrl
+	var focused := get_viewport().gui_get_focus_owner()
+	var targets := _targets()
+	var handled := true
 	# With a script's screen there, its keys are its keys while nothing is typed.
 	var canvas = _screen.get("canvas")
-	if canvas != null and _entry.text.is_empty() and not event.ctrl_pressed and not event.alt_pressed:
+	if canvas != null and _entry.text.is_empty() and not focused in targets and not ctrl and not alt:
 		var key: String = KEY_NAMES.get(event.keycode, String.chr(event.unicode).to_lower() if event.unicode else "")
 		if canvas.keys.any(func(k: Array) -> bool: return k[0] == key):
 			_press(key)
 			get_viewport().set_input_as_handled()
 			return
-	if get_viewport().gui_get_focus_owner() != _entry:
-		return
-	var items: Array[Node] = []
-	if _suggest.visible:
-		items = _suggest.get_child(0).get_children()
-	var at_top := _entry.get_caret_line() == 0 and _entry.get_caret_wrap_index() == 0
-	if event.keycode == KEY_TAB:
-		if items.is_empty():
-			_voice_button.grab_focus() if event.shift_pressed else _send.grab_focus()
-		else:
-			items[0].pressed.emit()
-	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
-		# On a phone, Enter is a new line and the button sends. So pasted lines stay
-		# together there: they come in as keys.
-		if event.ctrl_pressed and _entry.text.is_empty():
-			_say("/continue")
-		elif event.shift_pressed or event.alt_pressed or OS.has_feature("mobile"):
-			_entry.insert_text_at_caret("\n")
-		else:
-			_submit()
-	elif event.keycode == KEY_UP and at_top and not _typed.is_empty():
-		_recall = _typed.size() - 1 if _recall < 0 else maxi(0, _recall - 1)
-		_write(_typed[_recall])
-	elif event.keycode == KEY_Z and event.ctrl_pressed and _entry.text.is_empty():
-		_say("/undo")
-	else:
-		return
-	get_viewport().set_input_as_handled()
-
-
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not event.is_pressed():
-		return
-	if event.keycode == KEY_ESCAPE:
-		go_back() if _drawer != null or _busy else _suggest.hide()
+	# The same everywhere. The number row's keys are told by place: not every layout has
+	# the digits on them.
+	if event.keycode == KEY_PAGEUP:
+		_scroll_by(-1.0)
+	elif event.keycode == KEY_PAGEDOWN:
+		_scroll_by(1.0)
+	elif event.keycode == KEY_ESCAPE:
+		_escape(focused in targets)
 	elif event.keycode == KEY_F1:
 		_say("/help")
-	elif event.ctrl_pressed and event.keycode == KEY_R:
+	elif ctrl and event.keycode == KEY_R:
 		_say("/retry")
+	elif alt and event.keycode == KEY_RIGHT:
+		_say("/alt")
+	elif alt and event.physical_keycode > KEY_0 and event.physical_keycode <= KEY_9:
+		var choice: int = event.physical_keycode - KEY_1
+		var choices: Array = _screen.get("choices", [])
+		if choice < choices.size():
+			_say(str(choice + 1), choices[choice])
+	elif focused == _entry:
+		handled = _entry_key(event, ctrl, targets)
+	elif focused in targets:
+		handled = _target_key(event, focused, targets)
+	elif focused == null and event.unicode >= 32 and not ctrl:
+		_entry.grab_focus()
+		handled = false # and now it gets the letter
 	else:
-		return
-	get_viewport().set_input_as_handled()
+		handled = false
+	if handled:
+		get_viewport().set_input_as_handled()
 
+
+# A key while the line is being typed. Returns whether that was all.
+func _entry_key(event: InputEventKey, ctrl: bool, targets: Array) -> bool:
+	var rows := _suggestions()
+	var line := _entry.get_caret_line()
+	var at_top := line == 0 and _entry.get_caret_wrap_index() == 0
+	var at_bottom := line == _entry.get_line_count() - 1 and _entry.get_caret_wrap_index() == _entry.get_line_wrap_count(line)
+	match event.keycode:
+		KEY_TAB:
+			if not rows.is_empty():
+				_take_suggestion(rows[_chosen].get_meta("text"))
+			elif not targets.is_empty():
+				targets[-1 if event.shift_pressed else 0].grab_focus()
+		KEY_ENTER, KEY_KP_ENTER:
+			# On a phone, Enter is a new line and the button sends. So pasted lines stay
+			# together there: they come in as keys.
+			if ctrl and _entry.text.is_empty():
+				_say("/continue")
+			elif event.shift_pressed or event.alt_pressed or not main.keyboard:
+				_entry.insert_text_at_caret("\n")
+			else:
+				_enter()
+		KEY_UP:
+			if not rows.is_empty():
+				_choose(_chosen - 1)
+			elif at_top and not _typed.is_empty():
+				_walk(-1)
+			else:
+				return false
+		KEY_DOWN:
+			if not rows.is_empty():
+				_choose(_chosen + 1)
+			elif at_bottom and _recall >= 0:
+				_walk(1)
+			else:
+				return false
+		KEY_Z:
+			if not (ctrl and _entry.text.is_empty()):
+				return false
+			_say("/undo")
+		_:
+			return false
+	return true
+
+
+# A key while a choice or an action has the focus.
+func _target_key(event: InputEventKey, focused: Control, targets: Array) -> bool:
+	var at := targets.find(focused)
+	match event.keycode:
+		KEY_LEFT, KEY_UP:
+			targets[posmod(at - 1, targets.size())].grab_focus()
+		KEY_RIGHT, KEY_DOWN:
+			targets[(at + 1) % targets.size()].grab_focus()
+		KEY_TAB:
+			# Past the last one is the line again.
+			var next := at + (-1 if event.shift_pressed else 1)
+			(targets[next] if next >= 0 and next < targets.size() else _entry).grab_focus()
+		_:
+			if event.unicode > 32 and not event.is_command_or_control_pressed():
+				_entry.grab_focus()
+			return false
+	return true
+
+
+# Esc goes back one step: what is open, then what is typed, then the game.
+func _escape(from_targets: bool) -> void:
+	if _suggest.visible:
+		_suggest.hide()
+		main.show_keys()
+	elif from_targets and _picked:
+		_pick("")
+	elif from_targets:
+		_entry.grab_focus()
+	elif _drawer == null and not _busy and not _entry.text.is_empty():
+		_entry.clear()
+	else:
+		go_back()

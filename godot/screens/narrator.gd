@@ -12,10 +12,14 @@ var _column: VBoxContainer
 var _note: Label
 var _options: Array = []
 var _at_start := true
+# What has the focus first, and a field to type in, if there is one.
+var _first: Control
+var _typing: LineEdit
 
 
 func _ready() -> void:
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	follow_focus = true
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -60,7 +64,36 @@ func go_back() -> void:
 		_show_options()
 
 
+func keys() -> String:
+	return "↑ ↓ choose  ·  Enter take it  ·  Esc back"
+
+
+func focus_first() -> void:
+	main.focus(_first)
+
+
+func everything() -> Array:
+	return [["Back", "Esc", go_back]]
+
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed) or main.overlaid():
+		return
+	var window := get_viewport() # what the key does can close this
+	if event.keycode == KEY_ESCAPE:
+		go_back()
+	elif _typing != null and not _typing.has_focus() and event.unicode > 32 and not event.is_command_or_control_pressed():
+		_typing.grab_focus()
+		_typing.caret_column = _typing.text.length()
+		return # and now it gets the letter
+	else:
+		return
+	window.set_input_as_handled()
+
+
 func _begin(title: String, note: String) -> void:
+	_first = null
+	_typing = null
 	if _column != null:
 		_column.queue_free()
 	_column = VBoxContainer.new()
@@ -146,6 +179,11 @@ func _show_models(event: Dictionary) -> void:
 	if event.items.size() > 12:
 		var search := _field("Search", false)
 		search.text_changed.connect(fill)
+		search.text_submitted.connect(func(_text: String) -> void:
+			for card in list.get_children():
+				if not card.is_queued_for_deletion():
+					card.pressed.emit()
+					return)
 	_column.add_child(list)
 	fill.call("")
 
@@ -158,7 +196,12 @@ func _field(hint: String, hidden: bool) -> LineEdit:
 		field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_PASSWORD
 	field.custom_minimum_size.y = Style.TOUCH
 	_column.add_child(field)
-	field.grab_focus.call_deferred()
+	_first = field
+	_typing = field
+	if main.keyboard:
+		focus_first()
+	else:
+		field.grab_focus.call_deferred()
 	return field
 
 
@@ -186,3 +229,6 @@ func _add_card(title: String, about: String, fact: String, chosen: Callable, int
 		column.add_child(Style.label(fact, "small", c, main.text_size))
 	card.pressed.connect(chosen)
 	(into if into != null else _column).add_child(card)
+	if _first == null:
+		_first = card
+		focus_first()

@@ -34,14 +34,116 @@ func fit(window: Vector2i) -> void:
 		await process_frame
 
 
-func press(code: Key, shift := false) -> void:
+func press(code: Key, shift := false, ctrl := false) -> void:
 	for down: bool in [true, false]:
 		var event := InputEventKey.new()
 		event.keycode = code
 		event.shift_pressed = shift
+		event.ctrl_pressed = ctrl
 		event.pressed = down
 		root.push_input(event)
 	await process_frame
+
+
+# Types letters, one key after the other, at whatever has the focus.
+func type(text: String) -> void:
+	for letter in text:
+		var event := InputEventKey.new()
+		event.unicode = letter.unicode_at(0)
+		event.keycode = OS.find_keycode_from_string(letter.to_upper())
+		event.pressed = true
+		root.push_input(event)
+	await process_frame
+	await process_frame
+
+
+func focused() -> Control:
+	return root.gui_get_focus_owner()
+
+
+# From the menu into a game, through it and back, without a mouse.
+func keys_only() -> void:
+	await fit(WINDOW)
+	var menu: Control = main.screen
+	check(focused() == menu._first and menu._first != null, "the menu starts with something chosen")
+	check(main._keys.is_visible_in_tree() and main._keys.text.contains("Enter open"), "the keys are shown")
+	await press(KEY_DOWN)
+	check(focused() != menu._first, "arrows move on")
+	await type("tower")
+	check(menu._find.has_focus() and menu._find.text == "tower", "typing looks for a scenario (%s)" % menu._find.text)
+	var left: Array = menu._cards.filter(func(card: Array) -> bool: return card[0].visible)
+	check(left.size() == 1 and not menu._new.visible, "only what fits is left")
+	await press(KEY_ESCAPE)
+	check(menu._find.text.is_empty() and focused() == menu._first, "Esc shows all again")
+	await type("xyzzy")
+	check(menu._new.visible and menu._new.find_child("Idea", true, false).text == "Make this: xyzzy", "nothing like it: a new one")
+	await press(KEY_ESCAPE)
+
+	await press(KEY_L, false, true)
+	check(main.overlaid() and focused().text == "Done", "Ctrl+L opens the look")
+	for i in 12:
+		await press(KEY_TAB)
+		if not main._overlays[0].content.is_ancestor_of(focused()):
+			check(false, "the focus stays in what is open")
+			break
+	await press(KEY_ESCAPE)
+	await process_frame
+	check(not main.overlaid() and focused() == menu._first, "Esc closes it, and the focus is back")
+
+	await type("lamp")
+	await press(KEY_ENTER)
+	await until(func() -> bool: return main.screen.get_script() == main.GameScreen and main.screen._title != "", "Enter opens it")
+	for i in 3:
+		await process_frame
+	var game: Control = main.screen
+	check(focused() == game._entry, "the line is ready to type in")
+	await press(KEY_TAB)
+	check(focused().text == "→ The hall", "Tab goes to the actions")
+	await press(KEY_RIGHT)
+	var second := focused()
+	await press(KEY_LEFT)
+	check(second != focused() and focused().text == "→ The hall", "arrows go along them")
+	await type("/ta")
+	check(focused() == game._entry and game._entry.text == "/ta", "typing goes back to the line (%s)" % game._entry.text)
+	await until(func() -> bool: return game._suggest.visible and game._suggested_for == "/ta", "suggestions")
+	var rows: Array = game._suggestions()
+	await press(KEY_UP)
+	check(game._chosen == rows.size() - 1 and rows[-1].theme_type_variation == "Chosen", "arrows choose a suggestion")
+	await press(KEY_DOWN)
+	await press(KEY_ENTER)
+	check(game._entry.text == "/take " and not game._busy, "Enter fills in what needs more")
+	await until(func() -> bool: return game._suggest.visible and game._suggested_for == "/take ", "things to take")
+	await press(KEY_ENTER)
+	await until(func() -> bool: return not game._busy and story().contains("Taken:"), "Enter runs what is complete")
+	await type("wait")
+	await press(KEY_UP)
+	check(game._entry.text.begins_with("/take "), "up: the line before")
+	await press(KEY_DOWN)
+	check(game._entry.text == "wait", "down: back to what was being typed")
+	await press(KEY_ESCAPE)
+	check(game._entry.text.is_empty() and main.screen == game, "Esc clears the line first")
+
+	await press(KEY_K, false, true)
+	check(main.overlaid(), "Ctrl+K opens the palette")
+	check_layout("the palette")
+	await type("hall")
+	await press(KEY_ENTER)
+	await until(func() -> bool: return not game._busy and story().contains("The hall"), "it does what was found")
+	check(not main.overlaid(), "and closes")
+	await process_frame
+	check(focused() == game._entry, "the line is ready again")
+	await press(KEY_ESCAPE)
+	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen and main.menu.last != null, "Esc leaves")
+	for i in 3:
+		await process_frame
+	check(focused() == main.screen._first and main.screen._first.accessibility_name.begins_with("Go on"), "and Enter would go on")
+	main.open_narrator()
+	await until(func() -> bool: return not main.screen._options.is_empty(), "the narrators")
+	for i in 3:
+		await process_frame
+	check(main.screen.is_ancestor_of(focused()), "choosing the narrator starts with one chosen")
+	await press(KEY_ESCAPE)
+	check(main.screen.get_script() == main.MenuScreen, "Esc goes back to the menu")
 
 
 func say(line: String) -> void:
@@ -114,6 +216,9 @@ func _initialize() -> void:
 		await fit(size[1])
 		check(main.compact == (size[0] == "phone"), "menu on a %s: the right layout" % size[0])
 		check_layout("menu on a " + size[0])
+
+	await keys_only()
+	await fit(PHONE)
 
 	# A game, on a phone, by tapping.
 	main.ask({"do": "new", "name": "lamp-and-key"})

@@ -430,6 +430,19 @@ Enter will do on the left, the model on the right.
 - **Tap instead of typing:** a row above the input shows what can be done here and now, from what
   each command `takes`: `→ The hall`, `Take brass lamp`, `Examine…` (which opens its items).
   Choices are buttons.
+- **On a computer, everything works with the keyboard alone.** Every screen opens with something
+  chosen or the line ready to type in, the view follows the choice, and the bottom line says which
+  keys work now. What opens over a screen keeps the focus until it closes, then gives it back.
+  - *Menu:* arrows choose, `Enter` opens, typing looks for a scenario (with none like it, `Enter`
+    makes a new one from what was typed), `Ctrl+N` is a new scenario. `Esc` clears the search; it
+    doesn't quit (`Ctrl+Q` does).
+  - *Game:* `↑`/`↓` pick a suggestion while there are some, and else walk through earlier lines.
+    `Tab` completes; without suggestions it goes to the choices and actions, where arrows move and
+    `Enter` does it. Typing goes back to the line from there. `Alt+1`–`9` pick a choice.
+  - *`Esc`* goes back one step: the suggestions or the actions, what is typed, the turn being
+    told, then the game (it is saved).
+  - *`Ctrl+K`* lists everything that can be done now, with its keys; type to find it. `Ctrl+L` is
+    the look.
 - **The chip** beside the input (Act, Direct, Ask, Narrate) puts the prefix before the line. A line
   that brings its own prefix keeps it.
 - **More** has go on, what happened so far, retry, other version, undo, hint, draw, all commands and the look.
@@ -492,7 +505,9 @@ There are **no single-letter shortcuts**, so typing is never hijacked.
 | `↑` / `↓` | Input history (in menus: move the selection) |
 | `Shift+Tab` | Move focus: input → transcript → panels (for scrolling and selecting) |
 | `PgUp` / `PgDn` | Scroll the transcript |
-| `Ctrl+K` | Command palette |
+| `Ctrl+K` | Command palette (Godot) |
+| `Ctrl+L`, `Ctrl+N`, `Ctrl+Q` | Godot: the look, a new scenario (in the menu), quit |
+| `Alt+1`–`Alt+9` | Godot: pick a choice |
 | `Ctrl+R` | `/retry` |
 | `Alt+←` / `Alt+→` | `/alt` previous / next |
 | `Ctrl+Enter` on an empty line | `/continue` |
