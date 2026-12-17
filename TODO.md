@@ -158,6 +158,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [ ] feat: scenario mode locks (`[modes] allowed = [...]`)
 - [x] feat: + New scenario: made in the game screen by saying what it should be, any kind of game (replaces Improvise)
 - [x] feat: `/illustrate` draws from the context: the last n messages, or the scene
+- [x] feat: after `!claude` and `!reload` the game shows what changed (`!changes`: line by line)
 - [x] feat: `!claude` and `talecraft claude`: work on a scenario in Claude Code
 - [x] feat: scripts can have a screen with keys and a clock (`tc.screen`), in the terminal and Godot
 - [x] feat: a scenario made in a game is saved whole: world, notes, scripts, title (`save_scenario`, `!keep`)
