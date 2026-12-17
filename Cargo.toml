@@ -13,6 +13,7 @@ authors = ["Talecraft contributors"]
 talecraft-core = { path = "crates/talecraft-core", version = "0.0.1" }
 talecraft-protocol = { path = "crates/talecraft-protocol", version = "0.0.1" }
 talecraft-ai = { path = "crates/talecraft-ai", version = "0.0.1" }
+talecraft-session = { path = "crates/talecraft-session", version = "0.0.1" }
 talecraft-script = { path = "crates/talecraft-script", version = "0.0.1" }
 talecraft-mcp = { path = "crates/talecraft-mcp", version = "0.0.1" }
 talecraft-tui = { path = "crates/talecraft-tui", version = "0.0.1" }

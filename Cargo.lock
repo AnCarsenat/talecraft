@@ -3829,6 +3829,7 @@ dependencies = [
  "talecraft-core",
  "talecraft-mcp",
  "talecraft-script",
+ "talecraft-session",
  "talecraft-tui",
  "tempfile",
  "tokio",
@@ -3880,6 +3881,18 @@ dependencies = [
  "mlua",
  "serde_json",
  "talecraft-core",
+]
+
+[[package]]
+name = "talecraft-session"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "talecraft-ai",
+ "talecraft-core",
+ "talecraft-mcp",
+ "talecraft-script",
+ "tokio",
 ]
 
 [[package]]

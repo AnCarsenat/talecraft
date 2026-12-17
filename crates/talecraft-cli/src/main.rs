@@ -10,20 +10,22 @@ use clap::{Parser, Subcommand};
 
 mod setup;
 use serde_json::Value;
-use talecraft_ai::agent::{Narrator, RetryError};
-use talecraft_ai::by_hand;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::detect::{detect, local_candidates};
-use talecraft_ai::provider::{Provider, ProviderError};
-use talecraft_core::game::{Game, Reply};
+use talecraft_core::game::Game;
 use talecraft_core::library::{Library, Source, data_dir, short_name};
-use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile, SaveInfo, saves_root};
+use talecraft_core::save::{self, SaveInfo, saves_root};
 use talecraft_core::scenario::Scenario;
 use talecraft_core::state::State;
 use talecraft_core::walk::{PLAYER, Walkthrough, run_game};
 use talecraft_core::world::start_player;
 use talecraft_mcp::Hub;
-use talecraft_script::{LuaHost, Scripts, rules};
+use talecraft_script::rules;
+use talecraft_session::{
+    PlayOptions, Prepared, Session, add_rules, ago, attach_images, attach_mcp, choice_list, chosen,
+    has_key, improvise, improviser, latest_playable, load, open_library, open_library_in, prepare,
+    prepare_from_save, profile_label, resolve, runtime, scenario_exists, script_files, scripts_for,
+};
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
@@ -350,7 +352,7 @@ fn main() -> ExitCode {
                 config,
                 show_tools,
             };
-            let built = runtime().and_then(|rt| improvise(&premise.join(" "), &options, &rt));
+            let built = runtime().and_then(|rt| improvise_aloud(&premise.join(" "), &options, &rt));
             match built {
                 Ok(path) => play(Some(path), options, plain),
                 Err(e) => {
@@ -690,25 +692,6 @@ fn key(action: KeyAction) -> ExitCode {
     }
 }
 
-/// Turns a command-line scenario argument into a folder: an existing path as given,
-/// otherwise a name looked up in the library (so it works from any folder).
-fn resolve(arg: &Path) -> Result<PathBuf, String> {
-    // Anything that looks like a path is one: names never contain a separator.
-    let text = arg.to_string_lossy();
-    if arg.exists()
-        || text.contains(std::path::MAIN_SEPARATOR)
-        || text.contains('/')
-        || text.starts_with('.')
-    {
-        return Ok(arg.to_path_buf());
-    }
-    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    let mut library = open_library_in(&data)?;
-    library
-        .playable(&arg.to_string_lossy())
-        .map(|entry| entry.path)
-}
-
 /// What `talecraft rules` can do besides listing.
 #[derive(Subcommand, Debug)]
 enum RulesAction {
@@ -748,58 +731,6 @@ fn rules_command(action: Option<RulesAction>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Copies rules into a scenario: the named ones, or else those its world has a use for and
-/// no script covers. Never overwrites a file.
-fn add_rules(folder: &Path, names: &[String]) -> Result<Vec<PathBuf>, String> {
-    let chosen = if names.is_empty() {
-        let (scenario, state) = load(folder).map_err(|errors| errors.join("; "))?;
-        let world = state.get("/world").cloned().unwrap_or_default();
-        rules::missing(&world, &script_files(&scenario))
-    } else {
-        let find = |name: &String| {
-            rules::find(name).ok_or_else(|| {
-                let known: Vec<&str> = rules::ALL.iter().map(|rule| rule.name).collect();
-                format!("there is no rule `{name}`: {}", known.join(", "))
-            })
-        };
-        names.iter().map(find).collect::<Result<_, _>>()?
-    };
-    let mut added = Vec::new();
-    for rule in chosen {
-        let path = folder.join(rule.path());
-        if path.exists() {
-            return Err(format!("{} is already there", path.display()));
-        }
-        let write = || -> io::Result<()> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&path, rule.source)
-        };
-        write().map_err(|e| format!("{}: {e}", path.display()))?;
-        added.push(path);
-    }
-    Ok(added)
-}
-
-/// Opens the library. Scenarios from before commands were scripts get, once, the rules
-/// they were played with; from then on nothing is ever added to a scenario by itself.
-fn open_library_in(data: &Path) -> Result<Library, String> {
-    let library = Library::open(data)?;
-    let marker = data.join(".rules-are-scripts");
-    if !marker.exists() {
-        for entry in library.entries() {
-            // One that can't be loaded stays as it is: `talecraft check` says why.
-            if entry.source == Source::Mine {
-                let _ = add_rules(&entry.path, &[]);
-            }
-        }
-        let note = "Your scenarios were given their rules as scripts. Leave this file here.\n";
-        fs::write(&marker, note).map_err(|e| format!("{}: {e}", marker.display()))?;
-    }
-    Ok(library)
 }
 
 /// `talecraft docs`: prints a guide, as it was when this build was made.
@@ -857,138 +788,14 @@ fn list() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The scenario's scripts, loaded into a sandbox. Problems are in `errors()`.
-fn scripts_for(scenario: &Scenario) -> Scripts {
-    Scripts::load(script_files(scenario))
-}
-
-/// The scenario's script files: path and source.
-fn script_files(scenario: &Scenario) -> Vec<(String, String)> {
-    scenario
-        .scripts
-        .iter()
-        .map(|path| {
-            let source = fs::read_to_string(scenario.root.join(path)).unwrap_or_else(|e| {
-                // An unreadable file loads as a script that reports why.
-                format!("error({:?})", format!("could not read the file: {e}"))
-            });
-            (path.clone(), source)
-        })
-        .collect()
-}
-
-/// Loads a scenario and its starting state, or explains why it can't be played.
-fn load(path: &Path) -> Result<(Scenario, State), Vec<String>> {
-    let path = resolve(path).map_err(|e| vec![e])?;
-    let scenario = Scenario::discover(&path).map_err(|e| vec![e.to_string()])?;
-    if !scenario.errors.is_empty() {
-        return Err(scenario.errors.clone());
-    }
-    let state = State::seed(&scenario.docs)
-        .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-    Ok((scenario, state))
-}
-
-/// The narrator for `play`, or why there is none (printed once, then commands only).
-fn narrator_for(
-    scenario: &Scenario,
-    profile: Option<&str>,
-    config: Option<PathBuf>,
-) -> Result<Narrator, String> {
-    let path = config
-        .or_else(Config::default_path)
-        .ok_or("no config location (HOME is not set)")?;
-    let config = Config::load(&path)?.with_key_fallback(has_key);
-    if config.text.is_empty() && profile.is_none() {
-        return Err(format!(
-            "no narrator configured: run `talecraft setup` to choose one (a provider, its \
-             key and a model), or add a [text.<name>] profile to {} (see the README)",
-            path.display()
-        ));
-    }
-    let provider = Provider::from_config(&config, profile, talecraft_ai::keys::lookup)?;
-    Ok(Narrator::new(provider, &scenario.title(), &scenario.docs))
-}
-
-/// The image generator from the config's `[image]` section, if images are on.
-fn images_from(
-    config_path: Option<PathBuf>,
-) -> Option<Result<talecraft_ai::images::Images, String>> {
-    let config = config_path
-        .or_else(Config::default_path)
-        .and_then(|path| Config::load(&path).ok())?;
-    let spec = config.image?;
-    let cache = data_dir()?.join("images");
-    Some(talecraft_ai::images::Images::new(&spec, &cache))
-}
-
-/// Whether the config puts images into the story.
-fn inline_images(options: &PlayOptions) -> bool {
-    let path = options.config.clone().or_else(Config::default_path);
-    path.and_then(|path| Config::load(&path).ok())
-        .and_then(|config| config.image)
-        .is_some_and(|spec| spec.inline())
-}
-
-/// Turns on the narrator's images when the config has `[image]`. Returns a note when
-/// the settings are wrong.
-fn attach_images(prepared: &mut Prepared, options: &PlayOptions) -> Option<String> {
-    let narrator = prepared.narrator.as_mut()?;
-    match images_from(options.config.clone())? {
-        Ok(images) => {
-            narrator.set_images(Some(images));
-            None
-        }
-        Err(e) => Some(format!("(Images are off: {e})")),
-    }
-}
-
-/// Starts the MCP servers from the config and gives their tools to the narrator.
-/// Returns a note for the player when some could not start.
-fn attach_mcp(
-    prepared: &mut Prepared,
-    runtime: &tokio::runtime::Runtime,
-    options: &PlayOptions,
-) -> Option<String> {
-    let narrator = prepared.narrator.take()?;
-    let config = options
-        .config
-        .clone()
-        .or_else(Config::default_path)
-        .and_then(|path| Config::load(&path).ok())
-        .unwrap_or_default();
-    if config.mcp.is_empty() {
-        prepared.narrator = Some(narrator);
-        return None;
-    }
-    let (hub, errors) = runtime.block_on(Hub::connect(config.mcp.into_iter().collect()));
-    prepared.narrator = Some(narrator.with_mcp(hub));
-    (!errors.is_empty()).then(|| format!("(Some MCP servers are off: {})", errors.join("; ")))
-}
-
 /// Builds a scenario with the narrator's model (Improvise) and returns its folder.
 /// Prints progress, so it runs outside the full-screen UI.
-fn improvise(
+fn improvise_aloud(
     premise: &str,
     options: &PlayOptions,
     runtime: &tokio::runtime::Runtime,
 ) -> Result<PathBuf, String> {
-    let path = options
-        .config
-        .clone()
-        .or_else(Config::default_path)
-        .ok_or("no config location (HOME is not set)")?;
-    let config = Config::load(&path)?.with_key_fallback(has_key);
-    if config.text.is_empty() && options.profile.is_none() {
-        return Err("Improvise needs a narrator: run `talecraft setup` first.".to_owned());
-    }
-    let provider = Provider::from_config(
-        &config,
-        options.profile.as_deref(),
-        talecraft_ai::keys::lookup,
-    )?;
-    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    open_library_in(&data)?;
+    let provider = improviser(options)?;
     println!(
         "{} with {}. This can take a minute...",
         if premise.trim().is_empty() {
@@ -998,138 +805,9 @@ fn improvise(
         },
         provider.label()
     );
-    let built = runtime.block_on(talecraft_ai::builder::build_scenario(
-        &provider,
-        premise,
-        &data.join("scenarios"),
-        || Box::new(LuaHost),
-    ))?;
+    let built = improvise(premise, &provider, runtime)?;
     println!("Built \"{}\" in {}.", built.title, built.path.display());
     Ok(built.path)
-}
-
-/// Settings shared by every way of starting a game.
-#[derive(Debug, Clone)]
-struct PlayOptions {
-    profile: Option<String>,
-    config: Option<PathBuf>,
-    show_tools: bool,
-}
-
-/// A loaded game, ready to play.
-/// Where a game's saves go.
-#[derive(Debug, Clone)]
-struct SaveTarget {
-    /// `<data>/saves/<scenario>`.
-    dir: PathBuf,
-    /// The scenario's library name.
-    scenario: String,
-    /// The scenario folder.
-    path: PathBuf,
-    /// The scenario's title.
-    title: String,
-}
-
-struct Prepared {
-    title: String,
-    saves: Option<SaveTarget>,
-    game: Game,
-    narrator: Option<Narrator>,
-    /// The narrator's label, or why there is none.
-    narrator_note: String,
-    intro: String,
-    /// The story so far, when the game comes from a save.
-    story: Vec<(EntryKind, String)>,
-    /// The choices on offer when it was saved.
-    choices: Vec<String>,
-    /// Whether the autosave on disk is another playthrough's (see `Session::keep_last`).
-    keep_last: bool,
-}
-
-fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<String>> {
-    let (scenario, state) = load(path)?;
-    let (narrator, narrator_note) = match narrator_for(
-        &scenario,
-        options.profile.as_deref(),
-        options.config.clone(),
-    ) {
-        Ok(narrator) => {
-            let label = narrator.label();
-            (Some(narrator), label)
-        }
-        Err(why) => (None, why),
-    };
-    let mut state = state;
-    if state.get("/world/seed").is_none() {
-        // A fresh seed per new game; a scenario can fix its own in data.
-        let _ = state.set(
-            "/world/seed",
-            serde_json::json!(save::now() ^ u64::from(std::process::id())),
-        );
-    }
-    let mut game = Game::with_scripts(state, Box::new(LuaHost), script_files(&scenario));
-    let script_errors = game.script_errors().to_vec();
-    game.set_puzzles(talecraft_core::hints::parse(&scenario.docs));
-    let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
-    let commands = game.commands();
-    let unusual = commands
-        .iter()
-        .filter(|name| rules::with_command(name).is_none());
-    let unusual: Vec<&str> = unusual.map(String::as_str).collect();
-    if !unusual.is_empty() {
-        intro.push_str(&format!(
-            "\n\n(Special commands here: /{}. /actions says what you can do.)",
-            unusual.join(", /")
-        ));
-    }
-    let world = game.state().get("/world").cloned().unwrap_or_default();
-    let missing = rules::missing(&world, &script_files(&scenario)).into_iter();
-    let missing: Vec<String> = missing
-        .flat_map(|rule| rule.commands)
-        .map(|c| format!("/{c}"))
-        .collect();
-    if !missing.is_empty() {
-        intro.push_str(&format!(
-            "\n\n(No script of this scenario defines {}. To add them: talecraft rules add {})",
-            missing.join(", "),
-            path.display()
-        ));
-    }
-    if !script_errors.is_empty() {
-        intro.push_str(&format!(
-            "\n\n(Some scripts could not load and are off: {})",
-            script_errors.join("; ")
-        ));
-    }
-    let folder = scenario
-        .root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let saves = data_dir().map(|data| {
-        let name = short_name(&folder).to_owned();
-        SaveTarget {
-            dir: saves_root(&data).join(&name),
-            scenario: name,
-            path: scenario.root.clone(),
-            title: scenario.title(),
-        }
-    });
-    Ok(Prepared {
-        title: scenario.title(),
-        saves,
-        game,
-        narrator,
-        narrator_note,
-        intro,
-        story: Vec::new(),
-        choices: Vec::new(),
-        keep_last: true,
-    })
-}
-
-pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, String> {
-    tokio::runtime::Runtime::new().map_err(|e| format!("could not start the async runtime: {e}"))
 }
 
 fn is_terminal() -> bool {
@@ -1143,55 +821,21 @@ fn play_in_tui(
     runtime: &tokio::runtime::Runtime,
     options: &PlayOptions,
 ) -> io::Result<GameExit> {
-    let show_tools = options.show_tools;
-    let mcp_note = attach_mcp(prepared, runtime, options);
-    let image_note = attach_images(prepared, options);
+    let notes = [
+        attach_mcp(prepared, runtime, options),
+        attach_images(prepared, options),
+    ];
     let label = match &prepared.narrator {
         Some(narrator) => narrator.label(),
         None => "no narrator: /commands only".to_owned(),
     };
     let mut app = App::new(&prepared.title, &label);
-    for (kind, text) in &prepared.story {
-        app.push(*kind, text);
+    for (kind, text) in prepared.opening(notes.into_iter().flatten()) {
+        app.push(kind, &text);
     }
-    if !prepared.intro.is_empty() {
-        app.push(EntryKind::System, &prepared.intro);
-    }
-    if !prepared.choices.is_empty() {
-        app.push(EntryKind::System, &choice_list(&prepared.choices));
-    }
-    if prepared.narrator.is_none() {
-        app.push(
-            EntryKind::System,
-            &format!(
-                "({}. Until then, /commands work; /help lists them.)",
-                prepared.narrator_note
-            ),
-        );
-    }
-    for note in [mcp_note, image_note].into_iter().flatten() {
-        app.push(EntryKind::System, &note);
-    }
-    app.set_panels(prepared.game.panels(PLAYER));
-    app.set_inline_pictures(inline_images(options));
-    let mut session = Session {
-        game: &mut prepared.game,
-        narrator: prepared.narrator.as_mut(),
-        runtime,
-        show_tools,
-        saves: prepared.saves.as_ref(),
-        recap_turns: usize::MAX,
-        keep_last: prepared.keep_last,
-        loaded: false,
-        config: options.config.clone(),
-        switched_to: None,
-        start_profile: options.profile.clone(),
-        choices: std::mem::take(&mut prepared.choices),
-        choices_set: false,
-        dev: DevLog::default(),
-        pictures: std::collections::VecDeque::new(),
-        inline_images: inline_images(options),
-    };
+    let mut session = OnScreen(prepared.session(runtime, options, usize::MAX));
+    app.set_panels(session.0.panels());
+    app.set_inline_pictures(session.0.inline_pictures());
     tui.game(&mut app, &mut session)
 }
 
@@ -1231,7 +875,7 @@ fn improvise_in_tui(
             let _ = io::stdin().read_line(&mut line);
             line.trim().to_owned()
         });
-        improvise(&premise, options, runtime)
+        improvise_aloud(&premise, options, runtime)
     })
 }
 
@@ -1259,11 +903,6 @@ fn library_items(library: &Library) -> Vec<LibraryItem> {
             }
         })
         .collect()
-}
-
-fn open_library() -> Result<Library, String> {
-    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    open_library_in(&data)
 }
 
 fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
@@ -1396,24 +1035,7 @@ fn play_prepared(
     if !prepared.choices.is_empty() {
         println!("{}\n", choice_list(&prepared.choices));
     }
-    let mut session = Session {
-        game: &mut prepared.game,
-        narrator: prepared.narrator.as_mut(),
-        runtime,
-        show_tools: options.show_tools,
-        saves: prepared.saves.as_ref(),
-        recap_turns: PLAIN_RECAP_TURNS,
-        keep_last: prepared.keep_last,
-        loaded: false,
-        config: options.config.clone(),
-        switched_to: None,
-        start_profile: options.profile.clone(),
-        choices: std::mem::take(&mut prepared.choices),
-        choices_set: false,
-        dev: DevLog::default(),
-        pictures: std::collections::VecDeque::new(),
-        inline_images: inline_images(options),
-    };
+    let mut session = prepared.session(runtime, options, PLAIN_RECAP_TURNS);
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
     loop {
@@ -1426,14 +1048,14 @@ fn play_prepared(
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        if let Some(choice) = chosen(&session.choices, &line) {
+        if let Some(choice) = chosen(session.choices(), &line) {
             println!("> {choice}");
         }
         let Some(entries) = session.handle(&line, None) else {
             break;
         };
         for (kind, text) in entries {
-            match session.pictures.pop_front_if(|_| kind == EntryKind::Image) {
+            match session.picture(kind) {
                 Some(file) => println!("{}\n", image_line(&file, &text)),
                 None => println!("{}\n", plain_entry(kind, &text)),
             }
@@ -1446,127 +1068,12 @@ fn play_prepared(
 /// shows them all: it scrolls).
 const PLAIN_RECAP_TURNS: usize = 3;
 
-/// The last `limit` turns of the current branch, as the screen showed them.
-fn story_so_far(game: &Game, limit: usize) -> Vec<(EntryKind, String)> {
-    let turns = game.log().current_branch();
-    let skip = turns.len().saturating_sub(limit);
-    let mut entries = Vec::new();
-    for turn in turns.into_iter().skip(skip) {
-        let command = turn.input.starts_with(['/', '!']);
-        entries.push((EntryKind::Player, turn.input.clone()));
-        entries.push((
-            if command {
-                EntryKind::System
-            } else {
-                EntryKind::Narration
-            },
-            turn.output.clone(),
-        ));
-    }
-    entries
-}
-
 /// An entry in line mode: the player's own lines get their `>` back.
 fn plain_entry(kind: EntryKind, text: &str) -> String {
     match kind {
         EntryKind::Player => format!("> {text}"),
         _ => text.to_owned(),
     }
-}
-
-/// The narrator's choices as a numbered list.
-fn choice_list(choices: &[String]) -> String {
-    let list: Vec<String> = choices
-        .iter()
-        .enumerate()
-        .map(|(i, c)| format!("  {}. {c}", i + 1))
-        .collect();
-    format!("{}\n(type a number, or anything else)", list.join("\n"))
-}
-
-/// "just now", "14 min ago", "3 h ago", "2 days ago".
-fn ago(saved_at: u64) -> String {
-    let seconds = save::now().saturating_sub(saved_at);
-    match seconds {
-        0..60 => "just now".to_owned(),
-        60..3600 => format!("{} min ago", seconds / 60),
-        3600..86400 => format!("{} h ago", seconds / 3600),
-        _ => format!("{} days ago", seconds / 86400),
-    }
-}
-
-/// Whether a key is available (environment or keyring), for the built-in profile.
-fn has_key(name: &str) -> bool {
-    talecraft_ai::keys::lookup(name).is_some()
-}
-
-/// The label for the menu's status: the default profile's model, or why there is none.
-fn profile_label(options: &PlayOptions) -> String {
-    let config = options
-        .config
-        .clone()
-        .or_else(Config::default_path)
-        .map(|path| Config::load(&path))
-        .and_then(Result::ok)
-        .unwrap_or_default()
-        .with_key_fallback(has_key);
-    if config.text.is_empty() && options.profile.is_none() {
-        return "no narrator configured".to_owned();
-    }
-    Provider::from_config(
-        &config,
-        options.profile.as_deref(),
-        talecraft_ai::keys::lookup,
-    )
-    .map(|p| p.label())
-    .unwrap_or_else(|_| "narrator not ready (see /help)".to_owned())
-}
-
-/// Prepares a game from a save: its scenario (by library name, or the saved folder),
-/// then the saved state and log, with the narrator's memory rebuilt.
-fn prepare_from_save(
-    library: &mut Library,
-    path: &Path,
-    options: &PlayOptions,
-) -> Result<Prepared, Vec<String>> {
-    let saved = save::read(path).map_err(|e| vec![e])?;
-    let scenario_path = match library.playable(&saved.scenario) {
-        Ok(entry) => entry.path,
-        Err(_) if saved.scenario_path.is_dir() => saved.scenario_path.clone(),
-        Err(_) => {
-            return Err(vec![format!(
-                "the scenario `{}` of this save is no longer in the library",
-                saved.scenario
-            )]);
-        }
-    };
-    let mut prepared = prepare(&scenario_path, options)?;
-    saved.restore_into(&mut prepared.game);
-    prepared.game.join(PLAYER).map_err(|e| vec![e])?;
-    if let Some(narrator) = prepared.narrator.as_mut() {
-        narrator.restore_history(&prepared.game, PLAYER);
-    }
-    prepared.story = story_so_far(&prepared.game, usize::MAX);
-    prepared.intro = if saved.turns == 0 {
-        prepared.intro // nothing happened yet: start with the opening
-    } else {
-        format!("(Loaded: turn {}.)", saved.turns)
-    };
-    prepared.choices = saved.choices;
-    prepared.keep_last = path.file_stem().is_none_or(|name| name != AUTOSAVE);
-    Ok(prepared)
-}
-
-/// Whether a save's scenario is still there to play.
-fn scenario_exists(info: &SaveInfo, library: &Library) -> bool {
-    library.find(&info.scenario).is_ok()
-        || save::read(&info.path).is_ok_and(|save| save.scenario_path.is_dir())
-}
-
-/// The save to continue: the newest one that can still be played. `saves` is newest
-/// first.
-fn latest_playable<'a>(saves: &'a [SaveInfo], library: &Library) -> Option<&'a SaveInfo> {
-    saves.iter().find(|info| scenario_exists(info, library))
 }
 
 /// Saves as the list screen shows them. The item name is the file, to load it by.
@@ -1919,874 +1426,48 @@ fn main_menu(options: PlayOptions) -> ExitCode {
     }
 }
 
-impl talecraft_tui::Driver for Session<'_> {
+/// A session on the full-screen terminal.
+struct OnScreen<'a>(Session<'a>);
+
+impl talecraft_tui::Driver for OnScreen<'_> {
     fn submit(
         &mut self,
         app: &mut App,
         line: String,
         screen: &mut dyn talecraft_tui::Screen,
     ) -> bool {
-        let line = chosen(&self.choices, &line).map_or(line, str::to_owned);
+        let session = &mut self.0;
+        let line = chosen(session.choices(), &line).map_or(line, str::to_owned);
         app.push(EntryKind::Player, &line);
         let mut follow = |text: &str| {
             app.set_live(text);
             screen.tick(app)
         };
-        let entries = self.handle(&line, Some(&mut follow));
+        let entries = session.handle(&line, Some(&mut follow));
         app.set_live("");
         let Some(entries) = entries else {
             return false;
         };
-        if std::mem::take(&mut self.loaded) {
+        if session.was_loaded() {
             app.clear();
         }
         for (kind, text) in entries {
-            match (
-                kind,
-                self.pictures.pop_front_if(|_| kind == EntryKind::Image),
-            ) {
-                (EntryKind::Image, Some(file)) => app.push_image(file, &text),
-                _ => app.push(kind, &text),
+            match session.picture(kind) {
+                Some(file) => app.push_image(file, &text),
+                None => app.push(kind, &text),
             }
         }
-        app.set_panels(self.game.panels(PLAYER));
-        app.set_inline_pictures(self.inline_images);
-        if let Some(narrator) = self.narrator.as_deref() {
-            app.set_status(&narrator.label());
+        app.set_panels(session.panels());
+        app.set_inline_pictures(session.inline_pictures());
+        if let Some(label) = session.narrator_label() {
+            app.set_status(&label);
         }
         true
     }
 
     fn complete(&mut self, input: &str) -> Vec<talecraft_core::game::Completion> {
-        if let Some(typed) = input.trim_start().strip_prefix("/load ")
-            && let Some(target) = self.saves
-        {
-            return save::list(&target.dir)
-                .into_iter()
-                .filter(|info| info.name.starts_with(typed.trim()))
-                .map(|info| talecraft_core::game::Completion {
-                    text: format!("/load {}", info.name),
-                    detail: format!("turn {} · {}", info.turns, ago(info.saved_at)),
-                    label: info.name,
-                })
-                .collect();
-        }
-        self.game.complete(PLAYER, input)
+        self.0.complete(input)
     }
-}
-
-/// One player's game, narrator and settings, shared by the TUI and line mode.
-struct Session<'a> {
-    game: &'a mut Game,
-    narrator: Option<&'a mut Narrator>,
-    runtime: &'a tokio::runtime::Runtime,
-    show_tools: bool,
-    saves: Option<&'a SaveTarget>,
-    /// How many turns of the story `/load` shows again.
-    recap_turns: usize,
-    /// The autosave on disk is from another point (another playthrough, or before a
-    /// `/load`): keep it as `previous` before writing over it.
-    keep_last: bool,
-    /// Set when `/load` replaced the game: the transcript starts over.
-    loaded: bool,
-    /// The config file (`--config`), for `/model`.
-    config: Option<PathBuf>,
-    /// The profile in use: `Some(Some(name))` after `/model <profile>`,
-    /// `Some(None)` after `/model <provider> <model>`, `None` while it's the one the
-    /// game started with (`--profile`, else the config's default).
-    switched_to: Option<Option<String>>,
-    /// `--profile`, if given.
-    start_profile: Option<String>,
-    /// The narrator's numbered choices for the next move; a typed number picks one.
-    choices: Vec<String>,
-    /// This line offered its own choices (or loaded them), so they stay.
-    choices_set: bool,
-    /// Developer info for `!usage` and `!logs`.
-    dev: DevLog,
-    /// The files of the [`EntryKind::Image`] entries not shown yet, in order.
-    pictures: std::collections::VecDeque<PathBuf>,
-    /// Images go into the story (`/images inline`) instead of the box above it.
-    inline_images: bool,
-}
-
-/// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
-#[derive(Debug, Default)]
-struct DevLog {
-    /// Model label to (turns, input tokens, output tokens).
-    usage: std::collections::BTreeMap<String, (u32, u64, u64)>,
-    /// The last narrator turns, newest last.
-    turns: std::collections::VecDeque<String>,
-}
-
-impl DevLog {
-    const KEEP: usize = 200;
-
-    fn record(&mut self, line: String) {
-        if self.turns.len() == Self::KEEP {
-            self.turns.pop_front();
-        }
-        self.turns.push_back(line);
-    }
-}
-
-impl Session<'_> {
-    /// `/illustrate [prompt]`: draws the scene (from the room's description) or the prompt.
-    fn illustrate(&mut self, prompt: Option<String>) -> (EntryKind, String) {
-        let Some(images) = self.narrator.as_deref().and_then(Narrator::images) else {
-            return (EntryKind::System, IMAGES_OFF.to_owned());
-        };
-        let prompt = prompt.unwrap_or_else(|| {
-            let scene: String = self.game.situation(PLAYER).chars().take(600).collect();
-            format!("Atmospheric digital painting of a scene from a text adventure. {scene}")
-        });
-        match self.runtime.block_on(images.generate(&prompt)) {
-            Ok(file) => {
-                self.pictures.push_back(file);
-                (EntryKind::Image, prompt)
-            }
-            Err(e) => (EntryKind::System, format!("Could not draw it: {e}")),
-        }
-    }
-
-    /// `/images [provider | off]`: shows or changes the image provider, in the config
-    /// and for this game.
-    fn set_images(&mut self, choice: Option<String>) -> String {
-        let Some(path) = self.config.clone().or_else(Config::default_path) else {
-            return "No config location (HOME is not set).".to_owned();
-        };
-        let Some(choice) = choice else {
-            return match self.narrator.as_deref().and_then(Narrator::images) {
-                Some(images) => format!(
-                    "Images: {}, {}. `/images off` turns them off; `/images inline` and \
-                     `/images box` say where they go. Esc closes a picture, F3 brings it back.",
-                    images.label(),
-                    if self.inline_images {
-                        "in the story"
-                    } else {
-                        "in a box above it"
-                    }
-                ),
-                None => IMAGES_OFF.to_owned(),
-            };
-        };
-        let saved = Config::load(&path).ok().and_then(|config| config.image);
-        if choice == "inline" || choice == "box" {
-            let Some(mut spec) = saved else {
-                return IMAGES_OFF.to_owned();
-            };
-            self.inline_images = choice == "inline";
-            spec.show = Some(choice);
-            return match Config::write_image(&path, Some(&spec)) {
-                Ok(()) if self.inline_images => "Images now appear in the story.".to_owned(),
-                Ok(()) => "Images now appear in a box above the story.".to_owned(),
-                Err(e) => format!("Could not save it: {e}"),
-            };
-        }
-        if choice == "off" {
-            if let Some(narrator) = self.narrator.as_deref_mut() {
-                narrator.set_images(None);
-            }
-            return match Config::write_image(&path, None) {
-                Ok(()) => "Images are off.".to_owned(),
-                Err(e) => format!("Could not save it: {e}"),
-            };
-        }
-        let mut spec = talecraft_ai::images::ImageSpec::new(&choice);
-        spec.show = saved.and_then(|spec| spec.show);
-        let Some(cache) = data_dir().map(|d| d.join("images")) else {
-            return "No data folder (HOME is not set).".to_owned();
-        };
-        let images = match talecraft_ai::images::Images::new(&spec, &cache) {
-            Ok(images) => images,
-            Err(e) => return format!("Could not turn images on: {e}"),
-        };
-        if let Err(e) = Config::write_image(&path, Some(&spec)) {
-            return format!("Could not save it: {e}");
-        }
-        let label = images.label();
-        let Some(narrator) = self.narrator.as_deref_mut() else {
-            return format!(
-                "Images ({label}) are saved in the config; they need a narrator to draw."
-            );
-        };
-        narrator.set_images(Some(images));
-        if label == "pollinations" {
-            "Images on: pollinations.ai, free and keyless. The descriptions of scenes are sent \
-             to their server to be drawn. /illustrate draws the scene now; the narrator also \
-             draws new places. `/images off` turns it off."
-                .to_owned()
-        } else {
-            format!(
-                "Images on: {label}. /illustrate draws the scene now; `/images off` turns it off."
-            )
-        }
-    }
-
-    /// The folders `!open` and `!paths` know, by name.
-    fn folders(&self) -> Vec<(&'static str, Option<PathBuf>)> {
-        let config = self.config.clone().or_else(Config::default_path);
-        vec![
-            ("scenario", self.saves.map(|s| s.path.clone())),
-            ("saves", self.saves.map(|s| s.dir.clone())),
-            (
-                "config",
-                config.and_then(|p| p.parent().map(Path::to_path_buf)),
-            ),
-            ("data", data_dir()),
-        ]
-    }
-
-    /// `!edit [file]`: lists the scenario's files, or opens one in your editor
-    /// (creating it if new).
-    fn edit(&self, file: &str) -> String {
-        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
-            return "This game has no scenario folder.".to_owned();
-        };
-        if file.is_empty() {
-            let mut files = Vec::new();
-            collect_files(&dir, &dir, &mut files);
-            files.sort();
-            return format!(
-                "{} files in {}:\n  {}\n`!edit <file>` opens one (a new name creates it); then `!reload`.",
-                files.len(),
-                dir.display(),
-                files.join("\n  ")
-            );
-        }
-        let relative = Path::new(file);
-        if relative.is_absolute()
-            || relative
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-        {
-            return "Give a path inside the scenario, e.g. `!edit story.md`.".to_owned();
-        }
-        let path = dir.join(relative);
-        if !path.exists() {
-            let stem = relative
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let starter = if file.ends_with(".lua") {
-                String::new()
-            } else {
-                format!("# {stem}\n")
-            };
-            if let Err(e) = path
-                .parent()
-                .map_or(Ok(()), fs::create_dir_all)
-                .and_then(|()| fs::write(&path, starter))
-            {
-                return format!("Could not create {}: {e}", path.display());
-            }
-        }
-        match open_folder(&path) {
-            Ok(program) => format!(
-                "Opening {} (with {program}). Save it, then type !reload to use it in this game.",
-                path.display()
-            ),
-            Err(e) => format!("Could not open {}: {e}", path.display()),
-        }
-    }
-
-    /// `!tool`: every tool the narrator has, with its arguments.
-    fn list_tools(&self) -> String {
-        let mut lines = vec!["The narrator's tools, to run yourself:".to_owned()];
-        for tool in by_hand::tools(self.game, self.narrator.as_deref()) {
-            let about = tool.description.split(". ").next().unwrap_or_default();
-            lines.push(format!("  !{}", by_hand::usage(&tool)));
-            let short: String = about.trim_end_matches('.').chars().take(90).collect();
-            let more = if about.chars().count() > 91 {
-                "…"
-            } else {
-                ""
-            };
-            lines.push(format!("      {short}{more}"));
-        }
-        lines.push(
-            "Arguments: name=value pairs (quote values with spaces), a JSON object, or just the \
-             value when a tool needs one."
-                .to_owned(),
-        );
-        lines.join("\n")
-    }
-
-    /// `!tool <name> [args]`: runs one of them.
-    fn run_tool(&mut self, name: &str, args: &str) -> String {
-        let narrator = self.narrator.as_deref_mut();
-        let run = by_hand::run(self.game, narrator, PLAYER, name, args);
-        match self.runtime.block_on(run) {
-            Ok(text) => format!("⚙ {name} → {text}"),
-            Err(e) => format!("⚙ {name} ✗ {e}"),
-        }
-    }
-
-    /// `!keep`: writes the mechanics added in this game into the scenario's scripts.
-    fn keep(&mut self) -> String {
-        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
-            return "This game has no scenario folder.".to_owned();
-        };
-        let files = self.game.live_files();
-        if files.is_empty() {
-            return "This game has no mechanics of its own to keep.".to_owned();
-        }
-        let mut kept = Vec::new();
-        for (path, source) in files {
-            let file = dir.join(&path);
-            let done = if source.is_empty() {
-                kept.push(format!("{path} (removed: it was turned off)"));
-                match fs::remove_file(&file) {
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                    _ => Ok(()),
-                }
-            } else {
-                kept.push(path);
-                file.parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::write(&file, source))
-            };
-            if let Err(e) = done {
-                return format!(
-                    "Could not write {}: {e}. Nothing is lost: the mechanics stay in this game.",
-                    file.display()
-                );
-            }
-        }
-        self.game.adopt_live(PLAYER);
-        self.autosave();
-        format!(
-            "Kept in {}:\n  {}\nNew games of this scenario have them too.",
-            dir.display(),
-            kept.join("\n  ")
-        )
-    }
-
-    /// `!reload`: reads the scenario again and brings the changes into this game.
-    fn reload(&mut self) -> String {
-        let Some(dir) = self.saves.map(|s| s.path.clone()) else {
-            return "This game has no scenario folder.".to_owned();
-        };
-        let scenario = match Scenario::discover(&dir) {
-            Ok(scenario) if scenario.errors.is_empty() => scenario,
-            Ok(scenario) => {
-                return format!(
-                    "Not reloaded, fix these first:\n  {}",
-                    scenario.errors.join("\n  ")
-                );
-            }
-            Err(e) => return format!("Not reloaded: {e}"),
-        };
-        let seed = match State::seed(&scenario.docs) {
-            Ok(seed) => seed,
-            Err(errors) => {
-                let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
-                return format!("Not reloaded, fix these first:\n  {}", errors.join("\n  "));
-            }
-        };
-        self.game.set_script_files(script_files(&scenario));
-        let script_errors = self.game.script_errors().to_vec();
-        self.game
-            .set_puzzles(talecraft_core::hints::parse(&scenario.docs));
-        let world = seed.get("/world").cloned().unwrap_or_default();
-        let summary = self.game.reload_world(PLAYER, &world);
-        if let Some(narrator) = self.narrator.as_deref_mut() {
-            narrator.reload(&scenario.title(), &scenario.docs);
-        }
-        let mut text = format!(
-            "Reloaded {}: {} docs, {summary}.",
-            scenario.title(),
-            scenario.docs.len()
-        );
-        if !script_errors.is_empty() {
-            text.push_str(&format!(
-                "\nSome scripts are off: {}",
-                script_errors.join("; ")
-            ));
-        }
-        text
-    }
-
-    /// `!` commands the frontend answers (the core answers `!state` and `!history`).
-    fn dev_command(&mut self, name: &str, args: &str) -> String {
-        match name {
-            "" | "help" => talecraft_core::game::DEV_COMMANDS
-                .iter()
-                .map(|(_, usage, help)| format!("{usage:<38} {help}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            "usage" => {
-                if self.dev.usage.is_empty() {
-                    return "No narrator turns yet this session.".to_owned();
-                }
-                let mut lines = vec!["Tokens this session (reported by the provider):".to_owned()];
-                let (mut turns, mut input, mut output) = (0, 0, 0);
-                for (label, (t, i, o)) in &self.dev.usage {
-                    lines.push(format!("  {label}: {t} turns, {i} in, {o} out"));
-                    turns += t;
-                    input += i;
-                    output += o;
-                }
-                if self.dev.usage.len() > 1 {
-                    lines.push(format!("  total: {turns} turns, {input} in, {output} out"));
-                }
-                lines.join("\n")
-            }
-            "logs" | "log" => {
-                let n = args.trim().parse().unwrap_or(10).max(1);
-                if self.dev.turns.is_empty() {
-                    return "No narrator turns yet this session.".to_owned();
-                }
-                let skip = self.dev.turns.len().saturating_sub(n);
-                self.dev
-                    .turns
-                    .iter()
-                    .skip(skip)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-            "paths" => self
-                .folders()
-                .into_iter()
-                .map(|(name, path)| {
-                    format!(
-                        "{name:<9} {}",
-                        path.map_or("(none)".to_owned(), |p| p.display().to_string())
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            "open" => {
-                let which = if args.trim().is_empty() {
-                    "scenario"
-                } else {
-                    args.trim()
-                };
-                let Some((_, path)) = self.folders().into_iter().find(|(n, _)| *n == which) else {
-                    return format!("No folder `{which}`: try scenario, saves, config or data.");
-                };
-                let Some(path) = path else {
-                    return format!("This game has no {which} folder.");
-                };
-                if let Err(e) = fs::create_dir_all(&path) {
-                    return format!("{}: {e}", path.display());
-                }
-                match open_folder(&path) {
-                    Ok(program) => format!("Opening {} (with {program}).", path.display()),
-                    Err(e) => format!("Could not open {}: {e}", path.display()),
-                }
-            }
-            "edit" => self.edit(args.trim()),
-            "reload" => self.reload(),
-            "keep" => self.keep(),
-            "tool" | "tools" => {
-                let args = args.trim();
-                match args.split_once(char::is_whitespace) {
-                    Some((name, args)) => self.run_tool(name, args),
-                    None if !args.is_empty() => self.run_tool(args, ""),
-                    None => self.list_tools(),
-                }
-            }
-            // `!raise_alarm` is short for `!tool raise_alarm`.
-            other
-                if by_hand::tools(self.game, self.narrator.as_deref())
-                    .iter()
-                    .any(|t| t.name == other) =>
-            {
-                self.run_tool(other, args)
-            }
-            other => format!("Unknown developer command `!{other}`. Type !help for the list."),
-        }
-    }
-
-    /// `/model`: lists the profiles (`*` marks the one in use), or switches to a
-    /// profile, or to `<provider> <model>` without one.
-    fn switch_model(&mut self, choice: Option<String>) -> String {
-        let config = self
-            .config
-            .clone()
-            .or_else(Config::default_path)
-            .map(|path| Config::load(&path))
-            .transpose()
-            .map(|c| c.unwrap_or_default().with_key_fallback(has_key));
-        let config = match config {
-            Ok(config) => config,
-            Err(e) => return format!("Could not read the config: {e}"),
-        };
-        let current = match &self.switched_to {
-            Some(name) => name.clone(),
-            None => self
-                .start_profile
-                .clone()
-                .or_else(|| config.profile(None).ok().map(|p| p.name)),
-        };
-        let Some(choice) = choice else {
-            let mut lines = vec!["Narrator profiles (`/model <name>` to switch):".to_owned()];
-            for (name, spec) in &config.text {
-                let label = Provider::from_config(&config, Some(name), talecraft_ai::keys::lookup)
-                    .map(|p| p.label())
-                    .unwrap_or_else(|_| format!("{} · {}", spec.provider.as_str(), spec.model));
-                let mark = if current.as_deref() == Some(name.as_str()) {
-                    "*"
-                } else {
-                    " "
-                };
-                lines.push(format!("{mark} {name:<14} {label}"));
-            }
-            if config.text.is_empty() {
-                lines.push("  (none: run `talecraft setup`)".to_owned());
-            }
-            lines.push(
-                "Or `/model <provider> <model>`, e.g. `/model claude_code sonnet`.".to_owned(),
-            );
-            return lines.join("\n");
-        };
-        let Some(narrator) = self.narrator.as_deref_mut() else {
-            return "No narrator in this game yet: set one up from the menu's Settings (or \
-                    `talecraft setup`), then start the game again."
-                .to_owned();
-        };
-        let mut words = choice.split_whitespace();
-        let first = words.next().unwrap_or_default();
-        let (provider, what, name) = if config.text.contains_key(first) {
-            (
-                Provider::from_config(&config, Some(first), talecraft_ai::keys::lookup),
-                format!("profile `{first}`"),
-                Some(first.to_owned()),
-            )
-        } else if let (Some(kind), Some(model)) = (Kind::parse(first), words.next()) {
-            let spec = ProfileSpec::new(kind, model);
-            let profile = talecraft_ai::config::Profile {
-                name: first.to_owned(),
-                spec,
-            };
-            (
-                Provider::from_profile(&profile, talecraft_ai::keys::lookup),
-                format!("{} · {model}", kind.label()),
-                None,
-            )
-        } else {
-            return format!(
-                "There's no profile or provider `{first}`. Type /model to list the profiles."
-            );
-        };
-        match provider {
-            Ok(provider) => {
-                let label = provider.label();
-                narrator.set_provider(provider);
-                self.switched_to = Some(name);
-                format!("Now narrating with {what} ({label}). The story so far is kept.")
-            }
-            Err(e) => format!("Could not switch: {e}"),
-        }
-    }
-
-    /// Handles one typed line. `None` means quit; otherwise the entries to show.
-    /// Turns that change the game are autosaved.
-    fn handle(
-        &mut self,
-        line: &str,
-        follow: Option<Follow<'_>>,
-    ) -> Option<Vec<(EntryKind, String)>> {
-        let picked = chosen(&self.choices, line).map(str::to_owned);
-        let line = picked.as_deref().unwrap_or(line);
-        // Where the story stands: a new turn, an undo and a load all move it.
-        let place = |game: &Game| (game.log().len(), game.log().head().map(|t| t.id));
-        let before = place(self.game);
-        self.choices_set = false;
-        self.loaded = false;
-        let entries = self.reply(line, follow)?;
-        if place(self.game) != before && !self.choices_set {
-            self.choices.clear(); // they were for a moment that has passed
-        }
-        // Loading writes nothing: the autosave only follows once you play on.
-        if place(self.game) != before && !self.loaded {
-            self.autosave();
-        }
-        Some(entries)
-    }
-
-    fn capture(&self) -> Option<(SaveFile, &SaveTarget)> {
-        let target = self.saves?;
-        let recap = self.game.log().head().map(|t| t.output.clone());
-        let mut save = SaveFile::capture(
-            self.game,
-            &target.scenario,
-            &target.path,
-            &target.title,
-            PLAYER,
-            recap.as_deref().unwrap_or_default(),
-        );
-        save.choices = self.choices.clone();
-        Some((save, target))
-    }
-
-    fn autosave(&mut self) {
-        if std::mem::take(&mut self.keep_last)
-            && let Some(target) = self.saves
-        {
-            // There may be none: nothing to keep then.
-            let file = |name: &str| target.dir.join(format!("{name}.json"));
-            let _ = fs::rename(file(AUTOSAVE), file(PREVIOUS));
-        }
-        if let Some((save, target)) = self.capture() {
-            // A failed autosave must not interrupt the game; /save reports errors.
-            let _ = save::write(&target.dir, AUTOSAVE, &save);
-        }
-    }
-
-    fn save(&self, name: Option<String>) -> String {
-        let name = name.unwrap_or_else(|| "quicksave".to_owned());
-        match self.capture() {
-            None => "Saving is not available (no data folder: HOME is not set).".to_owned(),
-            Some((save, target)) => match save::write(&target.dir, &name, &save) {
-                Ok(_) => format!("Saved: {name}. Load it later with /load {name}."),
-                Err(e) => format!("Could not save: {e}"),
-            },
-        }
-    }
-
-    fn load(&mut self, name: Option<String>) -> Vec<(EntryKind, String)> {
-        match self.load_named(name) {
-            Ok(entries) => entries,
-            Err(message) => vec![(EntryKind::System, message)],
-        }
-    }
-
-    /// The loaded story, or what to say instead (the list of saves, or a problem).
-    fn load_named(&mut self, name: Option<String>) -> Result<Vec<(EntryKind, String)>, String> {
-        let Some(target) = self.saves else {
-            return Err("Loading is not available (no data folder: HOME is not set).".to_owned());
-        };
-        let Some(name) = name else {
-            let saves = save::list(&target.dir);
-            if saves.is_empty() {
-                return Err("No saves for this scenario yet. /save <name> makes one.".to_owned());
-            }
-            let mut lines = vec!["Saves (newest first):".to_owned()];
-            for info in saves {
-                lines.push(format!(
-                    "  {:<20} turn {:<4} {}",
-                    info.name,
-                    info.turns,
-                    ago(info.saved_at)
-                ));
-            }
-            lines.push("Load one with /load <name>.".to_owned());
-            return Err(lines.join("\n"));
-        };
-        let path = target.dir.join(format!("{name}.json"));
-        let loaded = match save::read(&path) {
-            Ok(loaded) => loaded,
-            Err(_) if !path.exists() => {
-                return Err(format!("There is no save called {name}. /load lists them."));
-            }
-            Err(e) => return Err(format!("Could not load: {e}")),
-        };
-        loaded.restore_into(self.game);
-        if let Err(e) = self.game.join(PLAYER) {
-            return Err(format!("Could not load: {e}"));
-        }
-        if let Some(narrator) = self.narrator.as_deref_mut() {
-            narrator.restore_history(self.game, PLAYER);
-        }
-        let mut entries = story_so_far(self.game, self.recap_turns);
-        entries.push((
-            EntryKind::System,
-            format!("(Loaded: {name}, turn {}.)", loaded.turns),
-        ));
-        self.choices = loaded.choices;
-        self.choices_set = true;
-        if !self.choices.is_empty() {
-            entries.push((EntryKind::System, choice_list(&self.choices)));
-        }
-        self.loaded = true;
-        self.keep_last = name != AUTOSAVE;
-        Ok(entries)
-    }
-
-    fn reply(
-        &mut self,
-        line: &str,
-        follow: Option<Follow<'_>>,
-    ) -> Option<Vec<(EntryKind, String)>> {
-        Some(match self.game.submit(PLAYER, line) {
-            Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
-            Reply::Load(name) => self.load(name),
-            Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
-            Reply::Illustrate(prompt) => vec![self.illustrate(prompt)],
-            Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
-            Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
-            Reply::Context => vec![(
-                EntryKind::System,
-                match self.narrator.as_deref() {
-                    Some(narrator) => narrator.preview(self.game, PLAYER),
-                    None => "No narrator configured, so nothing is sent to a model.".to_owned(),
-                },
-            )],
-            Reply::Empty => Vec::new(),
-            Reply::Quit => return None,
-            Reply::Text(text) | Reply::Ask(text) => vec![(EntryKind::System, text)],
-            Reply::Chat(text) => vec![(EntryKind::System, format!("(table chat) {text}"))],
-            Reply::NeedsAgent(input) => self.narrate(&Play::Turn(input), follow),
-            Reply::Retry { note } => self.narrate(&Play::Again(note), follow),
-            Reply::Version { text, number, of } => {
-                if let Some(narrator) = self.narrator.as_deref_mut() {
-                    narrator.restore_history(self.game, PLAYER);
-                }
-                let label = format!("(Version {number} of {of}. /alt shows the next.)");
-                vec![(EntryKind::System, label), (EntryKind::Narration, text)]
-            }
-        })
-    }
-
-    /// Has the narrator play a turn, and returns what to show.
-    fn narrate(&mut self, play: &Play, follow: Option<Follow<'_>>) -> Vec<(EntryKind, String)> {
-        let Some(narrator) = self.narrator.as_deref_mut() else {
-            return vec![(
-                EntryKind::System,
-                "(No narrator configured: only /commands work. /help lists them.)".to_owned(),
-            )];
-        };
-        let turn = match logged_turn(
-            narrator,
-            self.game,
-            self.runtime,
-            &mut self.dev,
-            play,
-            follow,
-        ) {
-            Ok(turn) => turn,
-            Err(RetryError::Provider(ProviderError::Stopped)) => {
-                let text = match play {
-                    Play::Turn(_) => "(Stopped: nothing happened.)",
-                    Play::Again(_) => "(Stopped: the turn is as it was.)",
-                };
-                return vec![(EntryKind::System, text.to_owned())];
-            }
-            Err(e) => return vec![(EntryKind::System, format!("(narrator error: {e})"))],
-        };
-        let mut entries = Vec::new();
-        if self.show_tools {
-            entries.extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
-        }
-        for (file, alt) in turn.images {
-            entries.push((EntryKind::Image, alt));
-            self.pictures.push_back(file);
-        }
-        for line in turn.checks {
-            entries.push((EntryKind::System, line));
-        }
-        for (name, text) in turn.voices {
-            let mut chars = name.chars();
-            let name: String = chars
-                .next()
-                .map(|c| c.to_uppercase().chain(chars).collect())
-                .unwrap_or_default();
-            entries.push((EntryKind::Narration, format!("{name}: {text}")));
-        }
-        entries.push((EntryKind::Narration, turn.narration));
-        for event in turn.events {
-            entries.push((EntryKind::System, event));
-        }
-        if !turn.choices.is_empty() {
-            entries.push((EntryKind::System, choice_list(&turn.choices)));
-        }
-        if turn.kind != talecraft_ai::agent::TurnKind::Answer {
-            self.choices = turn.choices;
-            self.choices_set = true;
-        }
-        entries
-    }
-}
-
-/// The scenario's files, relative to `root`, skipping hidden ones.
-fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
-    let Ok(children) = fs::read_dir(dir) else {
-        return;
-    };
-    for child in children.flatten() {
-        let path = child.path();
-        if child.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        if path.is_dir() {
-            collect_files(root, &path, out);
-        } else if let Ok(relative) = path.strip_prefix(root) {
-            out.push(relative.display().to_string());
-        }
-    }
-}
-
-/// Follows a turn while it is played: gets the narration so far, many times a second, and
-/// returns whether to stop.
-type Follow<'a> = &'a mut dyn FnMut(&str) -> bool;
-
-/// What the narrator is asked to play.
-enum Play {
-    /// A new turn.
-    Turn(talecraft_core::input::Input),
-    /// The last one again, with what should be different.
-    Again(String),
-}
-
-/// One narrator turn, recorded for `!usage` and `!logs` (time, tokens, tools, errors).
-fn logged_turn(
-    narrator: &mut Narrator,
-    game: &mut Game,
-    runtime: &tokio::runtime::Runtime,
-    dev: &mut DevLog,
-    play: &Play,
-    follow: Option<Follow<'_>>,
-) -> Result<talecraft_ai::agent::TurnResult, RetryError> {
-    let started = std::time::Instant::now();
-    let label = narrator.label();
-    let live = follow.is_some().then(|| narrator.live());
-    let turn = async {
-        match play {
-            Play::Turn(input) => {
-                let turn = narrator.turn(game, PLAYER, input).await;
-                turn.map_err(RetryError::Provider)
-            }
-            Play::Again(note) => narrator.retry(game, note).await,
-        }
-    };
-    let result = runtime.block_on(async {
-        let (Some(follow), Some(live)) = (follow, live) else {
-            return turn.await;
-        };
-        let mut turn = std::pin::pin!(turn);
-        loop {
-            tokio::select! {
-                biased;
-                result = &mut turn => return result,
-                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
-                    if follow(&live.text()) {
-                        live.stop();
-                    }
-                }
-            }
-        }
-    });
-    let seconds = started.elapsed().as_secs_f32();
-    match &result {
-        Ok(turn) => {
-            let entry = dev.usage.entry(label.clone()).or_default();
-            entry.0 += 1;
-            entry.1 += turn.usage.input;
-            entry.2 += turn.usage.output;
-            let mut line = format!(
-                "{label} · {seconds:.1} s · {} in / {} out tokens · {:?}",
-                turn.usage.input, turn.usage.output, turn.kind
-            );
-            for tool in &turn.tool_lines {
-                line.push_str(&format!("\n    {tool}"));
-            }
-            dev.record(line);
-        }
-        Err(e) => dev.record(format!("{label} · {seconds:.1} s · error: {e}")),
-    }
-    result
 }
 
 /// The start menu entry's icon (the same art as the Godot client's).
@@ -2895,41 +1576,9 @@ fn menu_entry(remove: bool) -> ExitCode {
     }
 }
 
-/// Opens a folder in the system's file manager (`TALECRAFT_OPEN` overrides the
-/// program). Returns the program used.
-fn open_folder(path: &Path) -> io::Result<String> {
-    let program = std::env::var("TALECRAFT_OPEN").unwrap_or_else(|_| {
-        if cfg!(target_os = "macos") {
-            "open".to_owned()
-        } else if cfg!(windows) {
-            "explorer".to_owned()
-        } else {
-            "xdg-open".to_owned()
-        }
-    });
-    std::process::Command::new(&program)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    Ok(program)
-}
-
-/// What `/illustrate` and `/images` say while images are off.
-const IMAGES_OFF: &str = "Images are off. `/images pollinations` turns on free images from \
-pollinations.ai (scene descriptions are sent there to be drawn), or `/images automatic1111` \
-uses a local AUTOMATIC1111/Forge server.";
-
 /// The transcript line for an image: its alt text and where the file is.
 fn image_line(file: &Path, alt: &str) -> String {
     format!("🖼 {alt}\n   {}", file.display())
-}
-
-/// The choice a typed number picks (`2` is the second), if it is one.
-fn chosen<'a>(choices: &'a [String], line: &str) -> Option<&'a str> {
-    let n: usize = line.trim().parse().ok()?;
-    choices.get(n.checked_sub(1)?).map(String::as_str)
 }
 
 /// A folder is a scenario when it directly holds a doc or a manifest.
