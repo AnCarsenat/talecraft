@@ -49,6 +49,8 @@ pub enum Reply {
     Context,
     /// `/recap`: the frontend has the narrator tell the story so far.
     Recap,
+    /// `/transcript [md|html]`: the frontend writes the story into a file.
+    Transcript(String),
     /// `/illustrate`: the frontend draws an image of this.
     Illustrate(Subject),
     /// `/images [provider | off]`: the frontend shows or changes the image provider.
@@ -191,7 +193,12 @@ pub const DEV_COMMANDS: [(&str, &str, &str); 14] = [
 ];
 
 /// Engine commands offered by autocompletion: (name, usage, help).
-const GAME_COMPLETIONS: [(&str, &str, &str); 22] = [
+const GAME_COMPLETIONS: [(&str, &str, &str); 23] = [
+    (
+        "transcript",
+        "transcript [md|html]",
+        "Write the story so far into a file, as text or a web page.",
+    ),
     (
         "continue",
         "continue [how]",
@@ -301,7 +308,8 @@ pub struct Possible {
 pub const PLAYED: &str = "!keys";
 
 /// Commands of the game itself, with their aliases: a scenario can't take their names.
-const ENGINE_COMMANDS: [&str; 29] = [
+const ENGINE_COMMANDS: [&str; 30] = [
+    "transcript",
     "continue",
     "steer",
     "quit",
@@ -350,7 +358,11 @@ struct PlayerSession {
 }
 
 /// Commands the engine handles itself, before the mechanics.
-const GAME_COMMANDS: [(&str, &str); 22] = [
+const GAME_COMMANDS: [(&str, &str); 23] = [
+    (
+        "/transcript [md|html]",
+        "Write the story so far into a file, as text or a web page.",
+    ),
     (
         "/continue [how]",
         "The story goes on without you doing anything.",
@@ -546,6 +558,7 @@ impl Game {
             "quit" | "menu" => Reply::Quit,
             "context" => Reply::Context,
             "recap" => Reply::Recap,
+            "transcript" => Reply::Transcript(args.trim().to_owned()),
             "continue" => Reply::NeedsAgent(Input::Continue {
                 text: args.trim().to_owned(),
             }),

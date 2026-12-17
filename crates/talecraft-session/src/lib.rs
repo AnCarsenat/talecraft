@@ -21,6 +21,7 @@ use talecraft_script::{LuaHost, Scripts, rules};
 pub mod claude;
 mod made;
 mod session;
+pub mod transcript;
 pub mod worker;
 
 pub use session::{Follow, Session};

@@ -731,7 +731,7 @@ The player is always in control of the AI's output:
 | `/branches` | `F4` | Every retry, rewind or edit fork is kept as a branch you can switch to |
 | `/steer <text>` | — | A short note (like an *author's note*) placed near the end of the narrator's prompt, e.g. "build tension, the guards are close". It persists until changed. `@` is the one-off version. |
 | `/recap` | — | What happened so far, in short |
-| `/transcript [md\|html]` | — | Export the current branch |
+| `/transcript [md\|html]` | — | Write the current branch to a new file in `<data>/transcripts/`: Markdown, or one web page. Without `!` lines and settings like `/steer` |
 
 In multiplayer, only the host (or GM) can retry, edit or rewind in a shared view. In a
 private view, each player can retry their own last narration if the host allows it.

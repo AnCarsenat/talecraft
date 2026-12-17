@@ -100,7 +100,8 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] feat: `/continue`
 - [ ] feat: story control: edit, branch switch
 - [x] feat: `/recap`
-- [ ] feat: recap on load; transcript export (`/transcript md|html`)
+- [x] feat: transcript export (`/transcript md|html`)
+- [ ] feat: recap on load
 - [x] feat: input routing (meta, then command, then narrator)
 - [ ] feat: main agent context layers (SPEC §14); sub-agent context (agent doc, `sees`, memory, task)
 

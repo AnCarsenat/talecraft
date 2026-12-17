@@ -104,6 +104,7 @@ Commands of the game itself are always there:
 | `/continue`, `/continue until morning` | The story goes on without you doing anything. `Ctrl+Enter` on an empty line does it too. |
 | `/steer slower, more weather` | The narrator keeps it in mind from now on. `/steer off` ends it. |
 | `/recap` | What happened so far, in short. |
+| `/transcript`, `/transcript html` | Write the story into a file to read or share, as text or a web page. |
 | `/illustrate`, `/illustrate last 12`, `/illustrate scene`, `/illustrate a red door` | Draw what just happened, the last 12 messages, where you are, or what you say. |
 | `/roll 2d6`, `/hint`, `/help` | Dice, hints, every command. |
 

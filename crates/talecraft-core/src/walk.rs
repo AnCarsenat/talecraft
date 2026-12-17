@@ -193,6 +193,7 @@ pub fn run_game(walk: &Walkthrough, game: Game) -> Report {
                     | Reply::Load(_)
                     | Reply::Context
                     | Reply::Recap
+                    | Reply::Transcript(_)
                     | Reply::Model(_)
                     | Reply::Dev { .. }
                     | Reply::Illustrate(_)
