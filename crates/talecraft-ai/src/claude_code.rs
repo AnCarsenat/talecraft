@@ -62,6 +62,8 @@ struct Session {
     output: Lines<BufReader<ChildStdout>>,
     /// The last thing it wrote to stderr: why it stopped, usually.
     complaint: Arc<std::sync::Mutex<String>>,
+    /// Reads stderr until it closes.
+    listener: tokio::task::JoinHandle<()>,
     /// The scenario's part of the system prompt. It can't change while it runs.
     system: String,
     /// Tools it knows how to use.
@@ -208,7 +210,7 @@ impl ClaudeCodeClient {
         };
         let complaint = Arc::new(std::sync::Mutex::new(String::new()));
         let last = Arc::clone(&complaint);
-        tokio::spawn(async move {
+        let listener = tokio::spawn(async move {
             let mut lines = BufReader::new(errors).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if let (false, Ok(mut last)) = (line.trim().is_empty(), last.lock()) {
@@ -226,6 +228,7 @@ impl ClaudeCodeClient {
             input,
             output: BufReader::new(output).lines(),
             complaint,
+            listener,
             system,
             known_tools: request.tools.clone(),
             offered: request.tools.iter().map(|t| t.name.clone()).collect(),
@@ -247,21 +250,11 @@ impl ClaudeCodeClient {
             "type": "user",
             "message": { "role": "user", "content": prompt },
         });
-        let gone = |session: &Session| {
-            let why = session.complaint.lock().map(|c| c.clone());
-            let why = why.unwrap_or_default();
-            Trouble::Gone(if why.is_empty() {
-                "it stopped".to_owned()
-            } else {
-                format!("it stopped: {why}")
-            })
-        };
         let line = format!("{message}\n");
         if session.input.write_all(line.as_bytes()).await.is_err()
             || session.input.flush().await.is_err()
         {
-            let _ = session.child.wait().await;
-            return Err(gone(session));
+            return Err(session.last_words().await);
         }
         let reply = async {
             loop {
@@ -286,11 +279,7 @@ impl ClaudeCodeClient {
                 "no answer within {} s",
                 self.timeout.as_secs()
             ))),
-            Ok(None) => {
-                // Wait for it, so that its last words have arrived.
-                let _ = session.child.wait().await;
-                Err(gone(session))
-            }
+            Ok(None) => Err(session.last_words().await),
             Ok(Some(event)) => read_result(&event).map_err(Trouble::Refused),
         }
     }
@@ -372,6 +361,22 @@ enum Trouble {
 }
 
 impl Session {
+    /// Why it stopped, once it has: what it last wrote to stderr.
+    async fn last_words(&mut self) -> Trouble {
+        let _ = self.child.wait().await;
+        // The process can be gone before its last line was read. Something it started may
+        // still hold stderr open, so don't wait for ever.
+        let heard = tokio::time::timeout(Duration::from_secs(2), &mut self.listener);
+        let _ = heard.await;
+        let why = self.complaint.lock().map(|c| c.clone());
+        let why = why.unwrap_or_default();
+        Trouble::Gone(if why.is_empty() {
+            "it stopped".to_owned()
+        } else {
+            format!("it stopped: {why}")
+        })
+    }
+
     /// The prompt for the next request: only what the session has not seen. Updates
     /// what it has.
     fn news(&mut self, request: &ChatRequest, conversation: &Conversation) -> String {

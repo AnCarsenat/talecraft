@@ -1,0 +1,5 @@
+# The same bytes on every system: scripts and docs are built into the program, and tests
+# compare them.
+* text=auto eol=lf
+*.png binary
+*.ttf binary
