@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Starts the client's AppImage on a screen that isn't there (Xvfb), plays a little by
-# clicking, and keeps screenshots in dist/screens. Fails if it shows nothing.
+# Starts the client's AppImage on a screen that isn't there (Xvfb), plays a little with
+# the keyboard alone, and keeps screenshots in dist/screens. Fails if it shows nothing, or
+# if the keys don't get a lamp taken.
 #
 #   scripts/test-appimage.sh dist/Talecraft-0.0.1-x86_64.AppImage
 #
@@ -27,6 +28,29 @@ shot() {
 }
 sleep 15
 shot menu
-xdotool mousemove 640 600 click 5 click 5 click 5
+# Nothing manages windows here, so nothing gives them the keyboard.
+xdotool search --onlyvisible --name Talecraft windowfocus --sync
+keys() { xdotool key --delay 150 "$@"; sleep 1; }
+keys Down Down
+shot chosen
+xdotool type --delay 80 "lamp"
 sleep 1
-shot stories
+shot found
+keys Return
+sleep 3
+keys Tab Right
+shot actions
+xdotool type --delay 80 "/ta"
+sleep 1
+shot suggestions
+keys Escape Escape
+xdotool type --delay 80 "/take lamp"
+sleep 1
+keys Return
+keys ctrl+k
+shot palette
+keys Escape
+shot game
+save="$home/talecraft/saves/lamp-and-key/autosave.json"
+grep -q "Taken: brass lamp" "$save" || { echo "error: the keys didn't take the lamp" >&2; exit 1; }
+echo "played with the keyboard alone"

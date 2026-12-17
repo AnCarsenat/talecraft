@@ -7,6 +7,7 @@ const Style = preload("res://ui/style.gd")
 const MenuScreen = preload("res://screens/menu.gd")
 const GameScreen = preload("res://screens/game.gd")
 const NarratorScreen = preload("res://screens/narrator.gd")
+const Palette = preload("res://ui/palette.gd")
 const Backdrop = preload("res://ui/backdrop.gdshader")
 # Narrower than this (in points, not pixels), the layout is a phone's.
 const COMPACT_BELOW := 760.0
@@ -16,11 +17,16 @@ var look := "dusk"
 var text_size := 18
 var motion := true
 var compact := false
+# On a computer everything is done with the keys, and the bottom line says which.
+var keyboard := not OS.has_feature("mobile")
 var menu := {}
 # Whether the player was about to make a scenario when they had to choose a narrator.
 var make_after_setup := false
 var screen: Control
 var _safe := MarginContainer.new()
+var _keys: Label
+# What lies over the screen: each with what had the focus before.
+var _overlays: Array[Dictionary] = []
 var _backdrop := ColorRect.new()
 var _toast: PanelContainer
 var _look_file := "user://look.cfg"
@@ -33,8 +39,24 @@ func _ready() -> void:
 	_backdrop.material = ShaderMaterial.new()
 	_backdrop.material.shader = Backdrop
 	add_child(_backdrop)
-	_safe.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_safe)
+	var frame := VBoxContainer.new()
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.add_theme_constant_override("separation", 0)
+	add_child(frame)
+	_safe.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(_safe)
+	var bottom := MarginContainer.new()
+	for side: String in ["margin_left", "margin_right"]:
+		bottom.add_theme_constant_override(side, 16)
+	bottom.add_theme_constant_override("margin_bottom", 6)
+	bottom.visible = keyboard
+	bottom.z_index = 1 # also over what lies over the screen: it has its keys too
+	frame.add_child(bottom)
+	_keys = Label.new()
+	_keys.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bottom.add_child(_keys)
+	get_viewport().gui_focus_changed.connect(func(_control: Control) -> void: show_keys())
 
 	var folder := _folder()
 	if not folder.is_empty():
@@ -116,6 +138,7 @@ func open(next: Control) -> void:
 	screen = next
 	screen.main = self
 	_safe.add_child(screen)
+	show_keys()
 	if motion:
 		screen.modulate.a = 0.0
 		create_tween().tween_property(screen, "modulate:a", 1.0, 0.15)
@@ -133,6 +156,8 @@ func apply_look() -> void:
 	theme = Style.theme(look, text_size)
 	var c := colours()
 	RenderingServer.set_default_clear_color(c.ground)
+	_keys.add_theme_color_override("font_color", c.soft)
+	_keys.add_theme_font_size_override("font_size", int(text_size * 0.8))
 	_backdrop.material.set_shader_parameter("ground", c.ground)
 	_backdrop.material.set_shader_parameter("deep", c.deep)
 	_backdrop.material.set_shader_parameter("glow", c.accent)
@@ -201,59 +226,143 @@ func toast(text: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and screen != null:
-		screen.go_back()
+		if overlaid():
+			close_overlay()
+		else:
+			screen.go_back()
+
+
+# --- The keyboard ----------------------------------------------------------------------
+
+func show_keys() -> void:
+	if not keyboard or _keys == null or screen == null:
+		return
+	var top: Control = _overlays[-1].content if overlaid() else screen
+	_keys.text = top.keys() if top.has_method("keys") else "↑ ↓ choose  ·  Enter do it  ·  Esc close"
+
+
+# Gives a control the focus once the layout is done, if it is still there and nothing
+# lies over it. Phones have no use for that: their keyboard would pop up.
+func focus(control: Control) -> void:
+	if keyboard and control != null:
+		_focus_now.call_deferred(control.get_instance_id())
+
+
+func _focus_now(id: int) -> void:
+	var control := instance_from_id(id) as Control
+	if control != null and control.is_inside_tree() and not overlaid():
+		control.grab_focus()
+
+
+func overlaid() -> bool:
+	return not _overlays.is_empty()
+
+
+# Puts something over the screen. Until it is closed, the focus can't leave it.
+func overlay(content: Control, widest: float) -> void:
+	var before := get_viewport().gui_get_focus_owner()
+	_safe.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	var shade := ColorRect.new()
+	shade.color = Color(colours().deep, 0.7)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed:
+			close_overlay())
+	add_child(shade)
+	var centre := CenterContainer.new()
+	centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.add_child(centre)
+	content.custom_minimum_size.x = minf(size.x - 48.0, widest)
+	centre.add_child(content)
+	_overlays.append({"shade": shade, "content": content, "before": before})
+	show_keys()
+
+
+func close_overlay() -> void:
+	if not overlaid():
+		return
+	var top: Dictionary = _overlays.pop_back()
+	remove_child(top.shade)
+	top.shade.queue_free()
+	if overlaid():
+		return
+	_safe.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if is_instance_valid(top.before) and top.before.is_inside_tree():
+		focus(top.before)
+	else:
+		screen.focus_first()
+	show_keys()
+
+
+# Ctrl+K: all that can be done now, from the screen that is open.
+func open_palette() -> void:
+	var items: Array = screen.everything()
+	items.append(["Look: text size, colours, motion", "Ctrl+L", open_look])
+	items.append(["Quit Talecraft", "Ctrl+Q", get_tree().quit])
+	var palette := Palette.new()
+	overlay(palette, 560.0)
+	palette.setup(self, items)
+	palette.focus_first()
+
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed) or screen == null:
+		return
+	var ctrl: bool = event.is_command_or_control_pressed() and not event.alt_pressed
+	if overlaid():
+		if event.keycode != KEY_ESCAPE and not (ctrl and event.keycode in [KEY_K, KEY_L]):
+			return
+		close_overlay()
+	elif ctrl and event.keycode == KEY_K:
+		open_palette()
+	elif ctrl and event.keycode == KEY_L:
+		open_look()
+	elif ctrl and event.keycode == KEY_Q:
+		get_tree().quit()
+	else:
+		return
+	get_viewport().set_input_as_handled()
 
 
 # The look settings, over whatever is open.
 func open_look() -> void:
-	var c := colours()
-	var shade := ColorRect.new()
-	shade.color = Color(c.deep, 0.7)
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(shade)
-	var centre := CenterContainer.new()
-	centre.set_anchors_preset(Control.PRESET_FULL_RECT)
-	shade.add_child(centre)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = minf(size.x - 48.0, 420.0)
-	centre.add_child(panel)
+	overlay(panel, 420.0)
+	_fill_look(panel, 4)
+
+
+# Its buttons, with the focus on one of them.
+func _fill_look(panel: PanelContainer, at: int) -> void:
+	for child in panel.get_children():
+		panel.remove_child(child)
+		child.queue_free()
 	var column := VBoxContainer.new()
 	panel.add_child(column)
-	column.add_child(Style.label("Look", "heading", c, text_size))
-
+	column.add_child(Style.label("Look", "heading", colours(), text_size))
 	var row := HBoxContainer.new()
 	column.add_child(row)
-	for step in [["A−", -2], ["A+", 2]]:
+	var other := "parchment" if look == "dusk" else "dusk"
+	var buttons: Array[Button] = []
+	for choice: Array in [
+		["A−", func() -> void: set_look(look, text_size - 2, motion)],
+		["A+", func() -> void: set_look(look, text_size + 2, motion)],
+		["Light: parchment" if look == "dusk" else "Dark: dusk", func() -> void: set_look(other, text_size, motion)],
+		["Turn motion off" if motion else "Turn motion on", func() -> void: set_look(look, text_size, not motion)],
+		["Done", close_overlay],
+	]:
 		var button := Button.new()
-		button.text = step[0]
-		button.accessibility_name = "Smaller text" if step[1] < 0 else "Larger text"
+		var which := buttons.size()
+		button.text = choice[0]
 		button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.pressed.connect(func() -> void:
-			set_look(look, text_size + step[1], motion)
-			shade.queue_free()
-			open_look())
-		row.add_child(button)
-	var colours_button := Button.new()
-	colours_button.text = "Light: parchment" if look == "dusk" else "Dark: dusk"
-	colours_button.custom_minimum_size.y = Style.TOUCH
-	colours_button.pressed.connect(func() -> void:
-		set_look("parchment" if look == "dusk" else "dusk", text_size, motion)
-		shade.queue_free()
-		open_look())
-	column.add_child(colours_button)
-	var motion_button := Button.new()
-	motion_button.text = "Turn motion off" if motion else "Turn motion on"
-	motion_button.custom_minimum_size.y = Style.TOUCH
-	motion_button.pressed.connect(func() -> void:
-		set_look(look, text_size, not motion)
-		shade.queue_free()
-		open_look())
-	column.add_child(motion_button)
-	var done := Button.new()
-	done.text = "Done"
-	done.theme_type_variation = "Primary"
-	done.custom_minimum_size.y = Style.TOUCH
-	done.pressed.connect(shade.queue_free)
-	column.add_child(done)
-	done.grab_focus.call_deferred()
+			choice[1].call()
+			if choice[0] != "Done":
+				_fill_look(panel, which))
+		(row if which < 2 else column).add_child(button)
+		buttons.append(button)
+	buttons[0].accessibility_name = "Smaller text"
+	buttons[1].accessibility_name = "Larger text"
+	buttons[4].theme_type_variation = "Primary"
+	buttons[at].grab_focus()

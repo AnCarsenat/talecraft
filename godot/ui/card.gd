@@ -7,6 +7,7 @@ signal pressed
 const SLIP := 12.0
 
 var disabled := false
+var _marked := false
 var _normal: StyleBox
 var _lit: StyleBox
 var _down := Vector2.INF
@@ -14,7 +15,9 @@ var _down := Vector2.INF
 
 func setup(normal: StyleBox, lit: StyleBox, what: String) -> void:
 	_normal = normal
-	_lit = lit
+	# A thick edge: a thin one in the same colour only says that a card matters.
+	_lit = lit.duplicate()
+	_lit.set_border_width_all(3)
 	add_theme_stylebox_override("panel", _normal)
 	focus_mode = Control.FOCUS_ALL
 	mouse_filter = Control.MOUSE_FILTER_PASS
@@ -27,8 +30,14 @@ func setup(normal: StyleBox, lit: StyleBox, what: String) -> void:
 	focus_exited.connect(_light.bind(false))
 
 
+# Shows that Enter would take this one, though something else has the focus.
+func mark(on: bool) -> void:
+	_marked = on
+	_light(on)
+
+
 func _light(on: bool) -> void:
-	add_theme_stylebox_override("panel", _lit if on and not disabled else _normal)
+	add_theme_stylebox_override("panel", _lit if (on or _marked) and not disabled else _normal)
 
 
 func _gui_input(event: InputEvent) -> void:

@@ -1472,9 +1472,11 @@ fn transcript_writes_the_story_into_the_data_folder() {
     );
     assert!(out.contains("Nothing has happened yet."), "{out}");
     assert!(out.contains("Usage: /transcript"), "{out}");
-    let file = home
-        .path()
-        .join(".local/share/talecraft/transcripts/lamp-and-key.html");
+    // Piece by piece: Windows shows the path with its own separators.
+    let file = [".local", "share", "talecraft", "transcripts"]
+        .iter()
+        .fold(home.path().to_owned(), |path, part| path.join(part))
+        .join("lamp-and-key.html");
     assert!(out.contains(&file.display().to_string()), "{out}");
     let text = fs::read_to_string(file).unwrap();
     assert!(text.contains("<h1>The Lamp and the Key</h1>") && text.contains("Taken: brass lamp."));

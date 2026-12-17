@@ -86,6 +86,11 @@ static func theme(look: String, text_size: int) -> Theme:
 	theme.set_stylebox("pressed", "Quiet", box(c.lifted, 12, Color.TRANSPARENT, Vector2(12, 8)))
 	theme.set_color("font_color", "Quiet", c.soft)
 
+	# The line of a list that Enter would take.
+	theme.set_type_variation("Chosen", "Button")
+	for state: String in ["normal", "hover", "pressed"]:
+		theme.set_stylebox(state, "Chosen", box(c.lifted, 12, c.accent, Vector2(12, 8)))
+
 	# Things to tap instead of typing.
 	theme.set_type_variation("Chip", "Button")
 	for state: String in ["normal", "hover", "pressed"]:
