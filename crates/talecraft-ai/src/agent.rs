@@ -15,7 +15,7 @@
 
 use serde_json::{Value, json};
 use talecraft_core::doc::{Audience, Doc, DocKind, Load};
-use talecraft_core::game::Game;
+use talecraft_core::game::{Game, Subject};
 use talecraft_core::input::{Input, SayDo, classify};
 use talecraft_core::state::Change;
 
@@ -143,6 +143,8 @@ pub struct Narrator {
     turns: u64,
     max_calls: usize,
     live: Live,
+    /// What the last picture asked for showed, so that the next one matches.
+    last_picture: Option<String>,
 }
 
 impl Narrator {
@@ -161,6 +163,7 @@ impl Narrator {
             turns: 0,
             max_calls: DEFAULT_MAX_CALLS,
             live: Live::default(),
+            last_picture: None,
         }
     }
 
@@ -169,6 +172,69 @@ impl Narrator {
     pub fn live(&self) -> Live {
         self.live.follow();
         self.live.clone()
+    }
+
+    /// Describes what to draw, for an image model: where the player is, or what happened in
+    /// the last messages. The model writes it from the context; without one, the context
+    /// itself has to do.
+    pub async fn describe_picture(
+        &mut self,
+        game: &Game,
+        player: &str,
+        subject: &Subject,
+    ) -> (String, Usage) {
+        let situation = game.situation(player);
+        let messages = match subject {
+            Subject::Prompt(prompt) => return (prompt.clone(), Usage::default()),
+            Subject::Last(n) => game.last_messages(*n),
+            Subject::Scene => Vec::new(),
+        };
+        let (what, context) = if messages.is_empty() {
+            ("the place and moment described under [Now]", String::new())
+        } else {
+            (
+                "the most telling moment of what is under [Happened], weighing the end most",
+                format!("[Happened]\n{}\n\n", messages.join("\n\n")),
+            )
+        };
+        let looks = match &self.last_picture {
+            Some(last) => format!(
+                "\n\n[The picture before]\n{last}\nKeep its style, and how people and places in both look."
+            ),
+            None => String::new(),
+        };
+        let request = ChatRequest {
+            messages: vec![
+                Message::system(
+                    "You write prompts for an image model. Reply with the prompt only: one to \
+                     three sentences saying what is seen: who or what, doing what, where, the \
+                     light, the mood, the framing and the style. Say how people and things look \
+                     instead of naming them: the image model knows nothing of the game. Take the \
+                     style from what the game is. Leave out ways on, commands, numbers, and \
+                     anything not seen. No text in the picture.",
+                ),
+                Message::user(format!(
+                    "Draw {what}. It is from \"{}\".\n\n{context}[Now]\n{situation}{looks}",
+                    game.title().unwrap_or(&self.title),
+                )),
+            ],
+            ..Default::default()
+        };
+        self.live.begin();
+        let written = self.ask(&request, &Live::default()).await;
+        let (prompt, usage) = match written {
+            Ok(reply) => (reply.text.trim().to_owned(), reply.usage),
+            Err(_) => (String::new(), Usage::default()),
+        };
+        let prompt = if prompt.is_empty() {
+            let last = messages.last().cloned().unwrap_or(situation);
+            let last: String = last.chars().take(600).collect();
+            format!("Digital painting of a scene. {last}")
+        } else {
+            prompt
+        };
+        self.last_picture = Some(prompt.clone());
+        (prompt, usage)
     }
 
     /// One request to the model, unless the player stops it. Its text goes to `live`.
@@ -492,6 +558,7 @@ impl Narrator {
                     let message = match generator.generate(&prompt).await {
                         Ok(file) => {
                             tool_lines.push(format!("🖼 {prompt}"));
+                            self.last_picture = Some(prompt.clone());
                             images.push((file, prompt));
                             Message::tool_result(
                                 call.id.clone(),

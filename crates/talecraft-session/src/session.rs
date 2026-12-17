@@ -9,7 +9,7 @@ use talecraft_ai::by_hand;
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
 use talecraft_ai::provider::{Provider, ProviderError};
 use talecraft_core::canvas::Canvas;
-use talecraft_core::game::{Completion, EntryKind, Game, Panel, Possible, Reply};
+use talecraft_core::game::{Completion, EntryKind, Game, Panel, Possible, Reply, Subject};
 use talecraft_core::library::data_dir;
 use talecraft_core::save::{self, AUTOSAVE, PREVIOUS, SaveFile};
 use talecraft_core::scenario::Scenario;
@@ -100,6 +100,13 @@ struct DevLog {
 
 impl DevLog {
     const KEEP: usize = 200;
+
+    /// Adds tokens used beside a turn.
+    fn count(&mut self, label: &str, usage: &talecraft_ai::chat::Usage) {
+        let entry = self.usage.entry(label.to_owned()).or_default();
+        entry.1 += usage.input;
+        entry.2 += usage.output;
+    }
 
     fn record(&mut self, line: String) {
         if self.turns.len() == Self::KEEP {
@@ -227,15 +234,21 @@ impl Session<'_> {
         self.inline_images
     }
 
-    /// `/illustrate [prompt]`: draws the scene (from the room's description) or the prompt.
-    fn illustrate(&mut self, prompt: Option<String>) -> (EntryKind, String) {
-        let Some(images) = self.narrator.as_deref().and_then(Narrator::images) else {
+    /// `/illustrate`: draws what just happened, where the player is, or what they say.
+    fn illustrate(&mut self, subject: &Subject) -> (EntryKind, String) {
+        let Some(narrator) = self.narrator.as_deref_mut() else {
             return (EntryKind::System, IMAGES_OFF.to_owned());
         };
-        let prompt = prompt.unwrap_or_else(|| {
-            let scene: String = self.game.situation(PLAYER).chars().take(600).collect();
-            format!("Atmospheric digital painting of a scene from a game. {scene}")
-        });
+        if narrator.images().is_none() {
+            return (EntryKind::System, IMAGES_OFF.to_owned());
+        }
+        let described = narrator.describe_picture(self.game, PLAYER, subject);
+        let (prompt, usage) = self.runtime.block_on(described);
+        self.dev.count(&narrator.label(), &usage);
+        self.dev.record(format!("picture: {prompt}"));
+        let Some(images) = narrator.images() else {
+            return (EntryKind::System, IMAGES_OFF.to_owned());
+        };
         match self.runtime.block_on(images.generate(&prompt)) {
             Ok(file) => {
                 self.pictures.push_back(file);
@@ -309,12 +322,12 @@ impl Session<'_> {
         narrator.set_images(Some(images));
         if label == "pollinations" {
             "Images on: pollinations.ai, free and keyless. The descriptions of scenes are sent \
-             to their server to be drawn. /illustrate draws the scene now; the narrator also \
+             to their server to be drawn. /illustrate draws what just happened; the narrator also \
              draws new places. `/images off` turns it off."
                 .to_owned()
         } else {
             format!(
-                "Images on: {label}. /illustrate draws the scene now; `/images off` turns it off."
+                "Images on: {label}. /illustrate draws what just happened; `/images off` turns it off."
             )
         }
     }
@@ -843,7 +856,7 @@ impl Session<'_> {
             Reply::Save(name) => vec![(EntryKind::System, self.save(name))],
             Reply::Load(name) => self.load(name),
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
-            Reply::Illustrate(prompt) => vec![self.illustrate(prompt)],
+            Reply::Illustrate(subject) => vec![self.illustrate(&subject)],
             Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
             Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
             Reply::Context => vec![(

@@ -101,6 +101,7 @@ Commands of the game itself are always there:
 | `/save before-the-hall`, `/load` | Save and load. |
 | `/choices on` | The narrator ends each turn with numbered choices. |
 | `/model` | Switch to another AI model; the story goes on. |
+| `/illustrate`, `/illustrate last 12`, `/illustrate scene`, `/illustrate a red door` | Draw what just happened, the last 12 messages, where you are, or what you say. |
 | `/roll 2d6`, `/hint`, `/help` | Dice, hints, every command. |
 
 ## Being the director
@@ -291,5 +292,6 @@ Don't want to write one? [Say what it should be](#starting). Or open it in Claud
 
 - **The story and the scenario's notes** go to whoever runs your narrator. With a model on your
   own computer, nothing leaves it.
-- **Descriptions of scenes** go to pollinations.ai if you turn on `/images pollinations`.
+- **Descriptions of pictures** go to pollinations.ai if you turn on `/images pollinations`. They are
+  written from your story.
 - Nothing else: there is no account and no tracking.

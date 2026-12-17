@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use talecraft_core::doc::Doc;
-use talecraft_core::game::{Game, Reply};
+use talecraft_core::game::{Game, Reply, Subject};
 use talecraft_core::input::Input;
 use talecraft_core::state::State;
 use talecraft_core::world::Mechanics;
@@ -449,11 +449,27 @@ fn reloading_the_world_adds_new_places_and_updates_descriptions_but_keeps_play()
 #[test]
 fn illustrate_and_images_go_to_the_frontend() {
     let mut g = game();
-    assert_eq!(g.submit("ana", "/illustrate"), Reply::Illustrate(None));
-    assert_eq!(
-        g.submit("ana", "/illustrate a red door"),
-        Reply::Illustrate(Some("a red door".into()))
-    );
+    for (typed, subject) in [
+        ("/illustrate", Subject::Last(6)),
+        ("/illustrate last 12", Subject::Last(12)),
+        ("/draw 3", Subject::Last(3)),
+        ("/illustrate 0", Subject::Last(1)),
+        ("/illustrate Scene", Subject::Scene),
+        (
+            "/illustrate a red door",
+            Subject::Prompt("a red door".into()),
+        ),
+        (
+            "/illustrate last orders at the bar",
+            Subject::Prompt("last orders at the bar".into()),
+        ),
+    ] {
+        assert_eq!(
+            g.submit("ana", typed),
+            Reply::Illustrate(subject),
+            "{typed}"
+        );
+    }
     assert_eq!(
         g.submit("ana", "/images pollinations"),
         Reply::Images(Some("pollinations".into()))
@@ -522,4 +538,17 @@ fn alt_switches_between_the_versions_of_a_turn() {
         g.state().get("/players/ana/inventory"),
         Some(&json!(["lamp"]))
     );
+}
+
+#[test]
+fn the_last_messages_are_what_was_said_on_this_branch() {
+    let mut g = game();
+    say(&mut g, "/take lamp");
+    g.record_turn("ana", "I hum", "It echoes.", Vec::new());
+    say(&mut g, "/undo");
+    g.record_turn("ana", "I sing", "A bat leaves.", Vec::new());
+    g.record_turn("ana", "!keys", "", Vec::new());
+    assert_eq!(g.last_messages(2), ["ana: I sing", "A bat leaves."]);
+    assert_eq!(g.last_messages(3)[0], "Taken: brass lamp.");
+    assert_eq!(g.last_messages(50).len(), 4);
 }
