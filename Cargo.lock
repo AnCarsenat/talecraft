@@ -3898,6 +3898,7 @@ dependencies = [
  "talecraft-script",
  "tempfile",
  "tokio",
+ "toml",
  "wiremock",
 ]
 

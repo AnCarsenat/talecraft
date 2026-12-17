@@ -1191,6 +1191,19 @@ impl Game {
             .unwrap_or(false)
     }
 
+    /// Whether this game is open: nothing is given, the player makes it up with the
+    /// narrator as they go (`/world/open`, so any scenario can be).
+    pub fn open(&self) -> bool {
+        let open = self.state.get("/world/open");
+        open.and_then(serde_json::Value::as_bool).unwrap_or(false)
+    }
+
+    /// What the game is called, if it was named while playing (`/world/title`).
+    pub fn title(&self) -> Option<&str> {
+        let title = self.state.get("/world/title")?.as_str()?.trim();
+        (!title.is_empty()).then_some(title)
+    }
+
     fn choices(&mut self, player: &str, typed: &str, args: &str) -> Reply {
         let on = match args.trim() {
             "" => {

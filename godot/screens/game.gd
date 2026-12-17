@@ -40,6 +40,7 @@ var _status: Label
 var _drawer: Control
 var _side: VBoxContainer
 var _more: PopupMenu
+var _heading: Label
 
 
 func _ready() -> void:
@@ -51,7 +52,6 @@ func _ready() -> void:
 func on_event(event: Dictionary) -> void:
 	match event.event:
 		"opened":
-			_title = event.title
 			_entries = event.screen.entries
 			_take(event.screen)
 			redraw()
@@ -80,6 +80,9 @@ func on_event(event: Dictionary) -> void:
 
 func _take(screen: Dictionary) -> void:
 	_screen = screen
+	_title = screen.get("title", _title)
+	if _heading != null:
+		_heading.text = _title
 	_picked = ""
 
 
@@ -167,6 +170,7 @@ func _bar(c: Dictionary) -> Control:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bar.add_child(title)
+	_heading = title
 	if main.compact:
 		bar.add_child(_quiet("You", _open_drawer))
 	var more := MenuButton.new()

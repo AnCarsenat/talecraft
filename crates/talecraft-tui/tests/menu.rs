@@ -217,17 +217,21 @@ fn main_menu_with_continue_80x24() {
 }
 
 #[test]
-fn improvise_with_a_premise_from_the_menu_line() {
-    // Improvise itself is the first entry of the New game list; the main menu keeps
-    // only the typed command.
-    let mut m = menu();
-    for c in "/improvise a haunted lighthouse".chars() {
-        m.handle_key(key(KeyCode::Char(c)));
+fn anything_typed_into_the_menu_starts_a_game() {
+    let typed = |text: &str| {
+        let mut menu = MainMenu::new("0.0.1", "mock", Vec::new());
+        for c in text.chars() {
+            menu.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        menu.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    };
+    for line in ["a dating sim in Lisbon", "hi", "let's fight"] {
+        assert_eq!(typed(line), Some(MenuChoice::Chat(Some(line.to_owned()))));
     }
     assert_eq!(
-        m.handle_key(key(KeyCode::Enter)),
-        Some(MenuChoice::Improvise(Some(
-            "a haunted lighthouse".to_owned()
-        )))
+        typed("/quit"),
+        Some(MenuChoice::Quit),
+        "commands stay commands"
     );
+    assert_eq!(typed("/nope"), None);
 }

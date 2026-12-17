@@ -47,7 +47,7 @@ fn help_mentions_the_project() {
     let out = talecraft().arg("--help").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("text adventure"), "help was: {stdout}");
+    assert!(stdout.contains("games made of words"), "help was: {stdout}");
 }
 
 #[test]
@@ -852,46 +852,64 @@ fn menu_adds_a_valid_start_menu_entry_and_removes_it() {
 }
 
 #[test]
-fn improvise_needs_a_narrator_and_reports_a_failed_build() {
+fn a_chat_becomes_a_game_of_its_own() {
     let dir = tempfile::tempdir().unwrap();
-    let run = |config: &std::path::Path| {
-        let out = talecraft()
-            .args([
-                "improvise",
-                "a",
-                "haunted",
-                "lighthouse",
-                "--plain",
-                "--config",
-            ])
-            .arg(config)
-            .env("XDG_DATA_HOME", dir.path().join("data"))
-            .output()
-            .unwrap();
-        (
-            out.status.success(),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ),
-        )
-    };
-    let (ok, text) = run(&dir.path().join("missing.toml"));
-    assert!(!ok && text.contains("talecraft setup"), "{text}");
-
     let config = dir.path().join("config.toml");
-    std::fs::write(
+    let run = |args: &[&str], lines: &str| {
+        use std::io::Write as _;
+        let mut child = talecraft()
+            .args(args)
+            .args(["--plain", "--config"])
+            .arg(&config)
+            .env("XDG_DATA_HOME", dir.path())
+            .env("TALECRAFT_KEYRING", "off")
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN")
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("OPENROUTER_API_KEY")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(lines.as_bytes());
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+    };
+    let text = run(&["chat", "chess"], "");
+    assert!(text.contains("needs a narrator"), "{text}");
+
+    fs::write(
         &config,
-        "[text.demo]\nprovider = \"mock\"\nmodel = \"stand-in\"\n",
+        "[text.demo]\nprovider = \"mock\"\nmodel = \"none\"\n",
     )
     .unwrap();
-    let (ok, text) = run(&config);
-    assert!(!ok, "{text}");
+    let state = r#"!edit_state {"ops":[{"op":"set","path":"/world/title","value":"Rude Chess"}]}"#;
+    let text = run(
+        &["chat", "chess,", "but", "rude"],
+        &format!("/look\n{state}\n/quit\n"),
+    );
     assert!(
-        text.contains("Building \"a haunted lighthouse\"") && text.contains("didn't build"),
+        text.contains("> chess, but rude\n(mock narrator)"),
         "{text}"
     );
+    assert!(
+        text.contains("There is no /look"),
+        "nothing is given: {text}"
+    );
+    let folder = dir.path().join("talecraft/scenarios/chess-but-rude");
+    assert!(folder.join("story.md").is_file());
+
+    // It goes on like any game, under the name it got.
+    let text = run(&["continue"], "/quit\n");
+    assert!(text.contains("> chess, but rude"), "{text}");
+    let save = fs::read_to_string(
+        dir.path()
+            .join("talecraft/saves/chess-but-rude/autosave.json"),
+    );
+    assert!(save.unwrap().contains("Rude Chess"));
 }
 
 #[test]

@@ -4,8 +4,8 @@
 
 ### The story is free. The rules are real.
 
-**Text adventures where an AI narrates anything you type, while a real game engine
-keeps track of what's true.** Write a world in markdown, add rules when you want them,
+**Say what you want to play. An AI narrates it, while a real game engine keeps track of
+what's true.** A romance, a role-playing game, a fight, an adventure. Write a world in markdown, add rules when you want them,
 and play it in your terminal or in Godot, alone or with friends.
 
 [Why](#why-talecraft) · [Features](#features) · [Install](#install) ·
@@ -233,12 +233,11 @@ back any time.
 ## Play
 
 ```sh
-talecraft                                   # the main menu: New game → pick a scenario → play
+talecraft                                   # the main menu: type what you want to play, or pick a scenario
 talecraft list                              # the scenarios you have: bundled examples and your own
 talecraft play lamp-and-key                 # by name, from any folder; full-screen terminal UI
 talecraft play ./my-world                   # or by folder
-talecraft improvise a haunted lighthouse    # no scenario: the narrator builds one, then you play it
-talecraft improvise                         # ... or invents the premise too
+talecraft chat a dating sim set in Lisbon   # the same from here: it takes shape while you play
 talecraft play                              # no name: pick one in the library
 talecraft continue                          # go on with your last game
 talecraft play --plain lamp-and-key         # plain line mode (automatic when piped)

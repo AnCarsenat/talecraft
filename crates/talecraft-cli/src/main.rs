@@ -22,15 +22,16 @@ use talecraft_core::world::start_player;
 use talecraft_mcp::Hub;
 use talecraft_script::rules;
 use talecraft_session::{
-    NO_NARRATOR, PlayOptions, Prepared, Session, add_rules, ago, attach_images, attach_mcp,
-    choice_list, chosen, has_key, improvise, improviser, latest_playable, load, open_library,
+    NO_NARRATOR, OPEN_TAG, PlayOptions, Prepared, Session, add_rules, ago, attach_images,
+    attach_mcp, choice_list, chosen, has_key, latest_playable, load, open_game, open_library,
     open_library_in, prepare, prepare_from_save, profile_label, resolve, runtime, scenario_exists,
     script_files, scripts_for,
 };
 use talecraft_tui::menu::{LibraryItem, LibraryScreen, MainMenu, MenuChoice};
 use talecraft_tui::{App, EntryKind, GameExit, Tui};
 
-/// Talecraft: AI-narrated text adventures where the story is free and the rules are real.
+/// Talecraft: games made of words, narrated by an AI. The story is free and the rules are
+/// real.
 #[derive(Debug, Parser)]
 #[command(name = "talecraft", version)]
 struct Cli {
@@ -241,11 +242,11 @@ enum Command {
         #[arg(long)]
         plain: bool,
     },
-    /// Play without a scenario: the narrator builds one from your premise (or invents
-    /// one), saves it with your scenarios, and the game starts.
-    Improvise {
-        /// What the story is about, e.g. `a haunted lighthouse in 1920s Maine`. Left
-        /// out: the narrator surprises you.
+    /// Play anything, without a scenario: say what you want, and it takes shape while
+    /// you play. The same as typing into the main menu.
+    #[command(alias = "improvise")]
+    Chat {
+        /// Your first line, e.g. `a dating sim set in Lisbon`. Left out: type it there.
         premise: Vec<String>,
         /// The text profile to use (default: the config's default profile).
         #[arg(long)]
@@ -341,7 +342,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Check { path }) => check(path),
-        Some(Command::Improvise {
+        Some(Command::Chat {
             premise,
             profile,
             config,
@@ -353,11 +354,17 @@ fn main() -> ExitCode {
                 config,
                 show_tools,
             };
-            let built = runtime().and_then(|rt| improvise_aloud(&premise.join(" "), &options, &rt));
-            match built {
-                Ok(path) => play(Some(path), options, plain),
-                Err(e) => {
-                    eprintln!("error: {e}");
+            let line = premise.join(" ");
+            let game = runtime()
+                .map_err(|e| vec![e])
+                .and_then(|runtime| open_game(&line, &options).map(|prepared| (prepared, runtime)));
+            match game {
+                Ok((prepared, runtime)) => {
+                    let first = (!line.trim().is_empty()).then_some(line);
+                    play_prepared(prepared, first, &options, &runtime, plain)
+                }
+                Err(errors) => {
+                    eprintln!("error: {}", errors.join("; "));
                     ExitCode::FAILURE
                 }
             }
@@ -789,28 +796,6 @@ fn list() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Builds a scenario with the narrator's model (Improvise) and returns its folder.
-/// Prints progress, so it runs outside the full-screen UI.
-fn improvise_aloud(
-    premise: &str,
-    options: &PlayOptions,
-    runtime: &tokio::runtime::Runtime,
-) -> Result<PathBuf, String> {
-    let provider = improviser(options)?;
-    println!(
-        "{} with {}. This can take a minute...",
-        if premise.trim().is_empty() {
-            "Inventing a story".to_owned()
-        } else {
-            format!("Building \"{}\"", premise.trim())
-        },
-        provider.label()
-    );
-    let built = improvise(premise, &provider, runtime)?;
-    println!("Built \"{}\" in {}.", built.title, built.path.display());
-    Ok(built.path)
-}
-
 fn is_terminal() -> bool {
     io::stdin().is_terminal() && io::stdout().is_terminal()
 }
@@ -819,6 +804,7 @@ fn is_terminal() -> bool {
 fn play_in_tui(
     tui: &mut Tui,
     prepared: &mut Prepared,
+    first: Option<&str>,
     runtime: &tokio::runtime::Runtime,
     options: &PlayOptions,
 ) -> io::Result<GameExit> {
@@ -837,47 +823,10 @@ fn play_in_tui(
     let mut session = OnScreen(prepared.session(runtime, options, usize::MAX));
     app.set_panels(session.0.panels());
     app.set_inline_pictures(session.0.inline_pictures());
+    if let Some(line) = first {
+        app.say_first(line);
+    }
     tui.game(&mut app, &mut session)
-}
-
-/// The New game list's entry that builds a scenario instead of picking one.
-const IMPROVISE: &str = "+improvise";
-
-/// The New game list: Improvise first, then the library.
-fn new_game_items(library: &Library) -> Vec<LibraryItem> {
-    let mut items = vec![LibraryItem {
-        name: IMPROVISE.to_owned(),
-        title: "✨ Improvise a new story".to_owned(),
-        summary: Some(
-            "No scenario needed: tell the narrator what the story is about (or let it \
-             surprise you), and it builds a world to play, saved with your scenarios."
-                .to_owned(),
-        ),
-        facts: "built by the narrator · about a minute".to_owned(),
-        problem: None,
-    }];
-    items.extend(library_items(library));
-    items
-}
-
-/// Improvise from the TUI: steps out of the full screen to ask for the premise (unless
-/// given) and show progress, then returns the new scenario's folder.
-fn improvise_in_tui(
-    tui: &mut Tui,
-    premise: Option<String>,
-    options: &PlayOptions,
-    runtime: &tokio::runtime::Runtime,
-) -> Result<PathBuf, String> {
-    tui.suspend(|| {
-        let premise = premise.unwrap_or_else(|| {
-            print!("What is the story about? (Enter: surprise me) ");
-            let _ = io::stdout().flush();
-            let mut line = String::new();
-            let _ = io::stdin().read_line(&mut line);
-            line.trim().to_owned()
-        });
-        improvise_aloud(&premise, options, runtime)
-    })
 }
 
 /// The library as the TUI shows it.
@@ -885,6 +834,8 @@ fn library_items(library: &Library) -> Vec<LibraryItem> {
     library
         .entries()
         .into_iter()
+        // Open games are found under Load game, unless they were kept.
+        .filter(|entry| !entry.tags.iter().any(|tag| tag == OPEN_TAG))
         .map(|entry| {
             let mut facts = entry.tags.clone();
             facts.extend(entry.length.clone());
@@ -928,20 +879,14 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
             }
         };
         let mut tui = Tui::start();
-        let mut screen = LibraryScreen::new(new_game_items(&library));
+        let mut screen = LibraryScreen::new(library_items(&library));
         let Ok(Some(name)) = tui.library(&mut screen) else {
             return ExitCode::SUCCESS;
         };
-        let prepared = if name == IMPROVISE {
-            improvise_in_tui(&mut tui, None, &options, &runtime)
-                .map_err(|e| vec![e])
-                .and_then(|path| prepare(&path, &options))
-        } else {
-            library
-                .playable(&name)
-                .map_err(|e| vec![e])
-                .and_then(|entry| prepare(&entry.path, &options))
-        };
+        let prepared = library
+            .playable(&name)
+            .map_err(|e| vec![e])
+            .and_then(|entry| prepare(&entry.path, &options));
         let mut prepared = match prepared {
             Ok(prepared) => prepared,
             Err(errors) => {
@@ -952,7 +897,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let result = play_in_tui(&mut tui, &mut prepared, &runtime, &options);
+        let result = play_in_tui(&mut tui, &mut prepared, None, &runtime, &options);
         drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
@@ -962,7 +907,7 @@ fn play(path: Option<PathBuf>, options: PlayOptions, plain: bool) -> ExitCode {
     };
 
     match prepare(&path, &options) {
-        Ok(prepared) => play_prepared(prepared, &options, &runtime, plain),
+        Ok(prepared) => play_prepared(prepared, None, &options, &runtime, plain),
         Err(errors) => {
             for e in errors {
                 eprintln!("error: {e}");
@@ -986,7 +931,7 @@ fn continue_last(options: PlayOptions, plain: bool) -> ExitCode {
             .map_err(|errors| errors.join("; "))
     });
     match prepared {
-        Ok((prepared, runtime)) => play_prepared(prepared, &options, &runtime, plain),
+        Ok((prepared, runtime)) => play_prepared(prepared, None, &options, &runtime, plain),
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
@@ -997,13 +942,14 @@ fn continue_last(options: PlayOptions, plain: bool) -> ExitCode {
 /// Plays a prepared game: full screen on a terminal, else line by line.
 fn play_prepared(
     mut prepared: Prepared,
+    mut first: Option<String>,
     options: &PlayOptions,
     runtime: &tokio::runtime::Runtime,
     plain: bool,
 ) -> ExitCode {
     if !plain && is_terminal() {
         let mut tui = Tui::start();
-        let result = play_in_tui(&mut tui, &mut prepared, runtime, options);
+        let result = play_in_tui(&mut tui, &mut prepared, first.as_deref(), runtime, options);
         drop(tui);
         if let Err(e) = result {
             eprintln!("error: the terminal UI failed: {e}");
@@ -1040,14 +986,19 @@ fn play_prepared(
     let interactive = io::stdin().is_terminal();
     let mut line = String::new();
     loop {
-        if interactive {
+        if interactive && first.is_none() {
             print!("> ");
             let _ = io::stdout().flush();
         }
         line.clear();
-        match io::stdin().read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        if let Some(typed) = first.take() {
+            println!("> {typed}");
+            line = typed;
+        } else {
+            match io::stdin().read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
         }
         if let Some(choice) = chosen(session.choices(), &line) {
             println!("> {choice}");
@@ -1324,6 +1275,7 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let mut first = None;
         let prepared = match choice {
             MenuChoice::Quit => return ExitCode::SUCCESS,
             MenuChoice::Settings => {
@@ -1337,14 +1289,10 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 }
                 continue;
             }
-            MenuChoice::Improvise(premise) => {
-                match improvise_in_tui(&mut tui, premise, &options, &runtime) {
-                    Ok(path) => prepare(&path, &options),
-                    Err(e) => {
-                        message = Some(e);
-                        continue;
-                    }
-                }
+            MenuChoice::Chat(line) => {
+                let game = open_game(line.as_deref().unwrap_or_default(), &options);
+                first = line;
+                game
             }
             MenuChoice::Continue => match &latest {
                 Some(latest) => prepare_from_save(&mut library, &latest.path, &options),
@@ -1375,17 +1323,8 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 let query = match query {
                     Some(query) => query,
                     None => {
-                        let mut screen = LibraryScreen::new(new_game_items(&library));
+                        let mut screen = LibraryScreen::new(library_items(&library));
                         match tui.library(&mut screen) {
-                            Ok(Some(name)) if name == IMPROVISE => {
-                                match improvise_in_tui(&mut tui, None, &options, &runtime) {
-                                    Ok(path) => path.display().to_string(),
-                                    Err(e) => {
-                                        message = Some(e);
-                                        continue;
-                                    }
-                                }
-                            }
                             Ok(Some(name)) => name,
                             Ok(None) => continue,
                             Err(e) => {
@@ -1396,16 +1335,10 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                         }
                     }
                 };
-                // An improvised scenario comes back as its folder; names go through
-                // the library (which copies examples to your folder).
-                if Path::new(&query).is_dir() {
-                    prepare(Path::new(&query), &options)
-                } else {
-                    library
-                        .playable(&query)
-                        .map_err(|e| vec![e])
-                        .and_then(|entry| prepare(&entry.path, &options))
-                }
+                library
+                    .playable(&query)
+                    .map_err(|e| vec![e])
+                    .and_then(|entry| prepare(&entry.path, &options))
             }
         };
         let mut prepared = match prepared {
@@ -1415,7 +1348,13 @@ fn main_menu(options: PlayOptions) -> ExitCode {
                 continue;
             }
         };
-        match play_in_tui(&mut tui, &mut prepared, &runtime, &options) {
+        match play_in_tui(
+            &mut tui,
+            &mut prepared,
+            first.as_deref(),
+            &runtime,
+            &options,
+        ) {
             Ok(GameExit::Left) => continue,
             Ok(GameExit::Quit) => return ExitCode::SUCCESS,
             Err(e) => {
@@ -1458,6 +1397,7 @@ impl talecraft_tui::Driver for OnScreen<'_> {
                 None => app.push(kind, &text),
             }
         }
+        app.set_title(&session.title());
         app.set_panels(session.panels());
         app.set_inline_pictures(session.inline_pictures());
         if let Some(label) = session.narrator_label() {
@@ -1545,8 +1485,8 @@ fn menu_entry(remove: bool) -> ExitCode {
             "[Desktop Entry]\n\
              Type=Application\n\
              Name=Talecraft (terminal)\n\
-             GenericName=Text adventure\n\
-             Comment=AI-narrated text adventures where the story is free and the rules are real\n\
+             GenericName=Games made of words\n\
+             Comment=Play anything you can describe: the story is free and the rules are real\n\
              Exec={}\n\
              Icon=talecraft-terminal\n\
              Terminal=true\n\

@@ -111,6 +111,8 @@ pub struct App {
     transcript: Vec<Entry>,
     /// Narration that is being written: shown after the transcript.
     live: String,
+    /// A line to play before any is typed.
+    first: Option<String>,
     panels: Vec<Panel>,
     line: InputLine,
     scroll_back: usize,
@@ -128,6 +130,7 @@ impl App {
             busy: None,
             transcript: Vec::new(),
             live: String::new(),
+            first: None,
             panels: Vec::new(),
             line: InputLine::new(true),
             scroll_back: 0,
@@ -196,6 +199,16 @@ impl App {
     /// Shows narration that is still being written (empty: none).
     pub fn set_live(&mut self, text: &str) {
         text.clone_into(&mut self.live);
+    }
+
+    /// Plays this line first, as if it was typed.
+    pub fn say_first(&mut self, line: &str) {
+        self.first = Some(line.to_owned());
+    }
+
+    /// Changes the title in the header.
+    pub fn set_title(&mut self, title: &str) {
+        title.clone_into(&mut self.title);
     }
 
     /// Changes the footer status, e.g. after switching the narrator's model.
@@ -777,15 +790,18 @@ impl Tui {
         app.set_completions(suggestions);
         loop {
             self.draw_game(app)?;
-            let key = match self.next_event()? {
-                Happened::Key(key) => key,
-                Happened::Scroll(lines) => {
-                    app.scroll(lines, self.terminal.size()?.into());
-                    continue;
-                }
-                Happened::Redraw => continue,
+            let action = match app.first.take() {
+                Some(line) => Action::Submit(line),
+                None => match self.next_event()? {
+                    Happened::Key(key) => app.handle_key(key),
+                    Happened::Scroll(lines) => {
+                        app.scroll(lines, self.terminal.size()?.into());
+                        continue;
+                    }
+                    Happened::Redraw => continue,
+                },
             };
-            match app.handle_key(key) {
+            match action {
                 // PageUp past the start must not need as many PageDowns to come back.
                 Action::None => app.scroll(0, self.terminal.size()?.into()),
                 Action::Quit => return Ok(GameExit::Quit),

@@ -7,7 +7,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use talecraft_ai::agent::Narrator;
-use talecraft_ai::builder::Built;
 use talecraft_ai::config::Config;
 use talecraft_ai::provider::Provider;
 use talecraft_core::game::{EntryKind, Game};
@@ -27,38 +26,86 @@ pub use session::{Follow, Session};
 /// What [`profile_label`] says before any narrator was set up.
 pub const NO_NARRATOR: &str = "no narrator configured";
 
-/// The model Improvise builds scenarios with: the player's narrator.
-pub fn improviser(options: &PlayOptions) -> Result<Provider, String> {
-    let path = options
-        .config
-        .clone()
-        .or_else(Config::default_path)
-        .ok_or("no config location (HOME is not set)")?;
-    let config = Config::load(&path)?.with_key_fallback(has_key);
-    if config.text.is_empty() && options.profile.is_none() {
-        return Err("Improvise needs a narrator: run `talecraft setup` first.".to_owned());
+/// The tag of an open game's scenario. It is a place for the game to live in, not yet
+/// something to pick from the library; `!keep` makes it that.
+pub const OPEN_TAG: &str = "open";
+
+/// Starts an open game: no scenario, only what the player types, starting with `line` (or
+/// nothing). It gets a folder like any scenario, to save, edit and keep it in.
+pub fn open_game(line: &str, options: &PlayOptions) -> Result<Prepared, Vec<String>> {
+    let fail = |e: String| vec![e];
+    if profile_label(options) == NO_NARRATOR {
+        return Err(fail(
+            "This needs a narrator: choose one first, in Settings or with `talecraft setup`."
+                .to_owned(),
+        ));
     }
-    Provider::from_config(
-        &config,
-        options.profile.as_deref(),
-        talecraft_ai::keys::lookup,
-    )
+    let data = data_dir().ok_or_else(|| fail("no data folder (HOME is not set)".to_owned()))?;
+    open_library_in(&data).map_err(fail)?;
+    let words: Vec<&str> = line.split_whitespace().take(6).collect();
+    let title = match words.join(" ") {
+        title if title.is_empty() => "Untitled".to_owned(),
+        title => title.chars().take(48).collect(),
+    };
+    let write = || -> io::Result<PathBuf> {
+        let folder = new_folder(&data.join("scenarios"), &title)?;
+        let mut scenario = toml::Table::new();
+        scenario.insert("title".to_owned(), title.clone().into());
+        scenario.insert("tags".to_owned(), vec![OPEN_TAG].into());
+        let mut manifest = toml::Table::new();
+        manifest.insert("scenario".to_owned(), scenario.into());
+        fs::write(folder.join("scenario.toml"), manifest.to_string())?;
+        fs::write(folder.join("story.md"), OPEN_STORY)?;
+        Ok(folder)
+    };
+    let folder = write().map_err(|e| fail(format!("could not make a folder for it: {e}")))?;
+    prepare(&folder, options)
 }
 
-/// Builds a scenario into the player's folder. An empty premise: the model invents one.
-pub fn improvise(
-    premise: &str,
-    provider: &Provider,
-    runtime: &tokio::runtime::Runtime,
-) -> Result<Built, String> {
-    let data = data_dir().ok_or("no data folder (HOME is not set)")?;
-    open_library_in(&data)?;
-    runtime.block_on(talecraft_ai::builder::build_scenario(
-        provider,
-        premise,
-        &data.join("scenarios"),
-        || Box::new(LuaHost),
-    ))
+/// The doc an open game starts with.
+const OPEN_STORY: &str = "---
+data: { open: true }
+---
+# Notes
+
+(This game is made up while it is played. Write here what the narrator should always know.)
+";
+
+/// A new folder named after a title: `A date in Lisbon` becomes `a-date-in-lisbon`.
+fn new_folder(scenarios: &Path, title: &str) -> io::Result<PathBuf> {
+    let mut name = String::new();
+    for c in title.to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let name = match name.trim_end_matches('-') {
+        "" => "untitled",
+        name => name,
+    };
+    let mut folder = scenarios.join(name);
+    let mut n = 2;
+    while folder.exists() {
+        folder = scenarios.join(format!("{name}-{n}"));
+        n += 1;
+    }
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+/// Makes an open game's scenario one of the library's, under this title.
+pub(crate) fn adopt_open(folder: &Path, title: &str) -> Result<(), String> {
+    let path = folder.join("scenario.toml");
+    let failed = |e: String| format!("{}: {e}", path.display());
+    let text = fs::read_to_string(&path).map_err(|e| failed(e.to_string()))?;
+    let mut manifest: toml::Table = text.parse().map_err(|e| failed(format!("{e}")))?;
+    if let Some(toml::Value::Table(scenario)) = manifest.get_mut("scenario") {
+        scenario.insert("title".to_owned(), title.into());
+        scenario.remove("tags");
+    }
+    fs::write(&path, manifest.to_string()).map_err(|e| failed(e.to_string()))
 }
 
 impl Prepared {
