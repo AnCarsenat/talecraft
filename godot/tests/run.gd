@@ -338,18 +338,37 @@ tc.screen { draw = function(ctx) return { "{red}#{/}[b]" .. n(ctx, "x"), "time "
 	for i in 3:
 		await process_frame
 	check(main.screen._canvas_text.get_parsed_text().begins_with("#[b]0"), "the screen is drawn as it is")
-	check(main.screen._canvas_keys.get_child(0).text == "Strike", "its keys are buttons, in order")
+	check(main.screen._canvas_keys.get_child(0).text == "A  Strike", "its keys are buttons, in order")
+	await fit(WINDOW)
+	check(main.screen._canvas_text.get_theme_font_size("normal_font_size") >= main.text_size, "the screen is large enough to read at once")
+	main.screen._canvas_cells = Vector2i(60, 24) # as if it were a big one
+	main.screen._fit_canvas()
+	var letters: int = main.screen._canvas_text.get_theme_font_size("normal_font_size")
+	await fit(WINDOW * 2)
+	var larger: int = main.screen._canvas_text.get_theme_font_size("normal_font_size")
+	check(larger > letters, "and grows with the window (%d, %d)" % [letters, larger])
+	await fit(PHONE)
 	check_layout("a script's screen on a phone")
 	main.screen._canvas_keys.get_child(0).pressed.emit()
 	await until(func() -> bool: return main.screen._canvas_text.get_parsed_text().begins_with("#[b]1"), "a tapped key")
-	var press := InputEventKey.new()
-	press.keycode = KEY_A
-	press.unicode = 97
-	press.pressed = true
-	main.screen._input(press)
+	var strike := InputEventKey.new()
+	strike.keycode = KEY_A
+	strike.unicode = 97
+	strike.pressed = true
+	check(focused() == main.screen._canvas_panel, "the screen is ready to play")
+	main.screen._input(strike)
 	await until(func() -> bool: return main.screen._canvas_text.get_parsed_text().begins_with("#[b]2"), "a pressed key")
 	await until(func() -> bool: return not main.screen._canvas_text.get_parsed_text().ends_with("time 0"), "time")
 	check(main.screen._entries.all(func(l: Dictionary) -> bool: return l.kind != "player"), "keys leave no lines in the story")
+	await press(KEY_TAB)
+	await type("at last")
+	check(main.screen._entry.text == "at last", "in the line, its keys are letters (%s)" % main.screen._entry.text)
+	await press(KEY_ENTER)
+	await until(func() -> bool: return not main.screen._busy and story().contains("at last"), "an answer beside the screen")
+	await process_frame
+	check(focused() == main.screen._entry, "the talk goes on in the line")
+	await press(KEY_ESCAPE)
+	check(focused() == main.screen._canvas_panel, "Esc goes back to playing")
 	main.screen.go_back()
 	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen, "the menu after it")
 

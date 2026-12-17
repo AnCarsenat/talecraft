@@ -12,6 +12,8 @@ const KEY_NAMES := {
 }
 # How tall the input box grows before it scrolls.
 const ENTRY_LINES := 5
+# How they are shown on buttons.
+const KEY_SIGNS := {"left": "←", "right": "→", "up": "↑", "down": "↓", "space": "Space", "enter": "Enter"}
 # What can be asked for at any time: what it says, the line it says, its keys.
 const COMMANDS := [
 	["Go on", "/continue", "Ctrl+Enter"],
@@ -67,6 +69,11 @@ var _more: PopupMenu
 var _heading: Label
 # A script's screen: its text, its keys to tap, and its clock.
 var _canvas: VBoxContainer
+var _canvas_panel: PanelContainer
+# Its size in characters.
+var _canvas_cells := Vector2i.ONE
+# Whether the line was used last, and not a script's screen: it gets the focus back.
+var _writing := false
 var _canvas_text: RichTextLabel
 var _canvas_keys: HFlowContainer
 var _clock := Timer.new()
@@ -77,6 +84,7 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_clock.timeout.connect(_tick)
+	resized.connect(_fit_canvas)
 	add_child(_clock)
 	redraw()
 
@@ -112,6 +120,8 @@ func on_event(event: Dictionary) -> void:
 			_show_canvas()
 			_show_tray()
 			_fill_panels(_side)
+			if get_viewport().gui_get_focus_owner() == null:
+				focus_first()
 		"completions":
 			if event.text == _entry.text:
 				_show_suggestions(event.items)
@@ -253,6 +263,7 @@ func _input_row(c: Dictionary) -> Control:
 	_entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_entry.accessibility_name = "What you say or do"
 	_entry.text_changed.connect(func() -> void: _on_typed(_entry.text))
+	_entry.focus_entered.connect(func() -> void: _writing = true)
 	for changed: Signal in [_entry.text_changed, _entry.text_set, _entry.resized]:
 		changed.connect(_fit_entry)
 	row.add_child(_entry)
@@ -296,12 +307,16 @@ func keys() -> String:
 		return "← → choose  ·  Enter do it  ·  Esc or type: back to the line"
 	if _busy:
 		return "Esc stop" if _can_stop else ""
+	if _canvas.visible and _canvas_panel.has_focus():
+		return "the keys above play  ·  Tab write a line  ·  PgUp scroll  ·  Ctrl+K everything  ·  Esc leave"
+	if _canvas.visible:
+		return "Enter send  ·  Esc or Tab: back to the game's keys  ·  ↑ earlier lines  ·  / commands  ·  Ctrl+K everything"
 	var actions := "" if _targets().is_empty() else "Tab actions  ·  "
 	return "Enter send  ·  %s↑ earlier lines  ·  PgUp scroll  ·  / commands  ·  Ctrl+K everything  ·  Esc leave" % actions
 
 
 func focus_first() -> void:
-	main.focus(_entry)
+	main.focus(_canvas_panel if _canvas.visible and not _writing else _entry)
 
 
 # What the palette lists: what can be done here, then what always can.
@@ -310,6 +325,11 @@ func everything() -> Array:
 	var choices: Array = _screen.get("choices", [])
 	for i in choices.size():
 		items.append([choices[i], "Alt+%d" % (i + 1), _say.bind(str(i + 1), choices[i])])
+	var canvas = _screen.get("canvas")
+	if canvas != null:
+		for key: Array in canvas.keys:
+			if key[1]:
+				items.append([key[1], KEY_SIGNS.get(key[0], key[0].to_upper()), _press.bind(key[0])])
 	for action: Dictionary in _screen.get("actions", []):
 		for what: Array in action.what:
 			var line := "/%s %s" % [action.command, what[0]]
@@ -406,8 +426,16 @@ func _show_around() -> void:
 func _canvas_box() -> Control:
 	_canvas = VBoxContainer.new()
 	_canvas.add_theme_constant_override("separation", 8)
-	var panel := PanelContainer.new()
-	_canvas.add_child(panel)
+	_canvas_panel = PanelContainer.new()
+	_canvas_panel.accessibility_name = "The game's screen"
+	# With the keys, it is played while it has the focus: its keys may be letters, which
+	# must not get in the way of writing.
+	if main.keyboard:
+		_canvas_panel.focus_mode = Control.FOCUS_ALL
+		_canvas_panel.focus_entered.connect(_light_canvas.bind(true))
+		_canvas_panel.focus_exited.connect(_light_canvas.bind(false))
+	_light_canvas(false)
+	_canvas.add_child(_canvas_panel)
 	_canvas_text = RichTextLabel.new()
 	_canvas_text.bbcode_enabled = true
 	_canvas_text.fit_content = true
@@ -416,7 +444,8 @@ func _canvas_box() -> Control:
 	_canvas_text.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	for kind: String in ["normal", "bold"]:
 		_canvas_text.add_theme_font_override(kind + "_font", Style.font(Style.MONO))
-	panel.add_child(_canvas_text)
+	_canvas_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas_panel.add_child(_canvas_text)
 	_canvas_keys = HFlowContainer.new()
 	_canvas_keys.alignment = FlowContainer.ALIGNMENT_CENTER
 	_canvas.add_child(_canvas_keys)
@@ -424,7 +453,35 @@ func _canvas_box() -> Control:
 	return _canvas
 
 
-# A script's screen, as it is now: as large as fits, and its keys as buttons.
+func _light_canvas(on: bool) -> void:
+	var c: Dictionary = main.colours()
+	_canvas_panel.add_theme_stylebox_override("panel", Style.box(c.raised, 16, c.accent if on else c.edge))
+	if on:
+		_writing = false
+
+
+# As large as fits: the whole width if need be, and of the height what leaves room for
+# the story. A tall one gets more, so that it can still be read.
+func _fit_canvas() -> void:
+	if _canvas == null or not _canvas.visible or size.x < 1.0:
+		return
+	var room: float = size.x - (72.0 if main.compact else 112.0 + PANEL_WIDTH)
+	var font := _canvas_text.get_theme_font("normal_font")
+	var tall := font.get_height(100) / 100.0 * _canvas_cells.y
+	var points := int(size.y * 0.34 / tall)
+	if points < main.text_size:
+		points = mini(main.text_size, int(size.y * 0.55 / tall))
+	points = clampi(points, 6, main.text_size * 2)
+	var line := "M".repeat(_canvas_cells.x)
+	while points > 6 and font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x > room:
+		points -= 1
+	for kind: String in ["normal", "bold"]:
+		_canvas_text.add_theme_font_size_override(kind + "_font_size", points)
+	var width := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+	_canvas_text.custom_minimum_size.x = minf(room, ceilf(width) + 4.0)
+
+
+# A script's screen, as it is now, and its keys as buttons.
 func _show_canvas() -> void:
 	var canvas = _screen.get("canvas")
 	_canvas.visible = canvas != null
@@ -443,13 +500,8 @@ func _show_canvas() -> void:
 		widest = maxi(widest, length)
 		text.append(shown)
 	_canvas_text.text = "\n".join(text)
-	var room: float = size.x - (72.0 if main.compact else 112.0 + PANEL_WIDTH)
-	var font := _canvas_text.get_theme_font("normal_font")
-	var em := font.get_string_size("M", HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x / 100.0
-	var fits := mini(int(room / (widest * em)), int(size.y * 0.5 / (canvas.lines.size() * 1.3)))
-	var points := clampi(fits, 6, int(main.text_size * 1.3))
-	_canvas_text.add_theme_font_size_override("normal_font_size", points)
-	_canvas_text.custom_minimum_size.x = minf(room, widest * em * points + 4.0)
+	_canvas_cells = Vector2i(widest, maxi(1, canvas.lines.size()))
+	_fit_canvas()
 	var keys: Array = canvas.keys
 	if keys != _canvas_keys.get_meta("keys", []):
 		_canvas_keys.set_meta("keys", keys)
@@ -459,6 +511,8 @@ func _show_canvas() -> void:
 		for key: Array in keys:
 			var button := Button.new()
 			button.text = key[1] if key[1] else key[0]
+			if main.keyboard and key[1]:
+				button.text = "%s  %s" % [KEY_SIGNS.get(key[0], key[0].to_upper()), key[1]]
 			button.tooltip_text = key[0]
 			button.theme_type_variation = "Chip"
 			button.focus_mode = Control.FOCUS_NONE
@@ -479,7 +533,8 @@ func _press(key: String) -> void:
 
 # One tick at a time, and none while something is being typed or told.
 func _tick() -> void:
-	if not _ticking and not _busy and _entry.text.is_empty():
+	var writing: bool = main.keyboard and _entry.has_focus()
+	if not _ticking and not _busy and not writing and not main.overlaid() and _entry.text.is_empty():
 		_ticking = true
 		main.ask({"do": "tick"})
 
@@ -749,9 +804,10 @@ func _input(event: InputEvent) -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	var targets := _targets()
 	var handled := true
-	# With a script's screen there, its keys are its keys while nothing is typed.
+	# A script's screen takes its keys while it has the focus.
 	var canvas = _screen.get("canvas")
-	if canvas != null and _entry.text.is_empty() and not focused in targets and not ctrl and not alt:
+	var playing: bool = canvas != null and (focused == _canvas_panel or focused == null)
+	if playing and not ctrl and not alt:
 		var key: String = KEY_NAMES.get(event.keycode, String.chr(event.unicode).to_lower() if event.unicode else "")
 		if canvas.keys.any(func(k: Array) -> bool: return k[0] == key):
 			_press(key)
@@ -780,7 +836,9 @@ func _input(event: InputEvent) -> void:
 		handled = _entry_key(event, ctrl, targets)
 	elif focused in targets:
 		handled = _target_key(event, focused, targets)
-	elif focused == null and event.unicode >= 32 and not ctrl:
+	elif playing and event.keycode in [KEY_TAB, KEY_ENTER, KEY_KP_ENTER]:
+		_entry.grab_focus()
+	elif (playing or focused == null) and event.unicode > 32 and not ctrl:
 		_entry.grab_focus()
 		handled = false # and now it gets the letter
 	else:
@@ -801,6 +859,8 @@ func _entry_key(event: InputEventKey, ctrl: bool, targets: Array) -> bool:
 				_take_suggestion(rows[_chosen].get_meta("text"))
 			elif not targets.is_empty():
 				targets[-1 if event.shift_pressed else 0].grab_focus()
+			elif _canvas.visible:
+				_canvas_panel.grab_focus()
 		KEY_ENTER, KEY_KP_ENTER:
 			# On a phone, Enter is a new line and the button sends. So pasted lines stay
 			# together there: they come in as keys.
@@ -863,5 +923,7 @@ func _escape(from_targets: bool) -> void:
 		_entry.grab_focus()
 	elif _drawer == null and not _busy and not _entry.text.is_empty():
 		_entry.clear()
+	elif _canvas.visible and _entry.has_focus() and not _busy and _drawer == null:
+		_canvas_panel.grab_focus()
 	else:
 		go_back()
