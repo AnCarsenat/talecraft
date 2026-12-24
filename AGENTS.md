@@ -55,8 +55,10 @@ main ──●────────────●─────────
 Large features: split them into stacked PRs, or land them behind a config flag. Never
 let a branch live longer than a few days.
 
-**Nightly:** `main` is built and tested every night on Linux, macOS and Windows
-(`.github/workflows/nightly.yml`) and published as the rolling `nightly` pre-release. A
+**Nightly:** `main` is built and tested every night on Linux and Windows
+(`.github/workflows/nightly.yml`), and on macOS an hour later in a workflow of its own
+(`macos.yml`), so that pull requests never wait for one of GitHub's scarce macOS machines.
+All is published as the rolling `nightly` pre-release. A
 red nightly is a bug with top priority: it usually means something only breaks on
 another OS. Fix it before starting new work.
 

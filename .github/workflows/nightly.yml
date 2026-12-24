@@ -1,12 +1,15 @@
 name: nightly
 
-# Builds main every night on Linux, macOS and Windows, runs the tests on each, builds
+# Builds main every night on Linux and Windows, runs the tests on each, builds
 # the Godot client as an AppImage and an Android app, and publishes everything as a rolling `nightly`
 # pre-release:
 #   https://github.com/AnCarsenat/talecraft/releases/tag/nightly
 #
 # Pull requests that change this file or the packaging run the builds too (without
 # publishing), so they are tested before they land on main.
+#
+# macOS has a workflow of its own (macos.yml): its machines are often all taken, and
+# nothing here should wait for one. It adds its archive to this release an hour later.
 
 on:
   schedule:
@@ -56,7 +59,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest,  target: x86_64-unknown-linux-gnu, archive: tar.gz }
-          - { os: macos-latest,   target: aarch64-apple-darwin,     archive: tar.gz }
           - { os: windows-latest, target: x86_64-pc-windows-msvc,   archive: zip }
     runs-on: ${{ matrix.os }}
     steps:
@@ -286,7 +288,7 @@ jobs:
           **Pre-alpha:** expect breakage. Check downloads against \`SHA256SUMS.txt\`.
           - \`Talecraft-nightly-x86_64.AppImage\`: the Godot client for Linux. Make it executable and run it; it adds itself to your start menu (\`--remove-desktop-integration\` undoes that).
           - \`Talecraft-nightly-android-arm64.apk\`: the same client for Android phones. Open it on the phone and allow installing from there. To install a newer nightly, remove the old one first; that deletes its games.
-          - \`talecraft-nightly-<target>\` archives: the \`talecraft\` command-line tool for Linux x86_64, macOS (Apple Silicon) and Windows x86_64."
+          - \`talecraft-nightly-<target>\` archives: the \`talecraft\` command-line tool for Linux x86_64, macOS (Apple Silicon, added an hour later) and Windows x86_64."
           git tag -f nightly "$GITHUB_SHA"
           git push -f origin refs/tags/nightly
           if gh release view nightly > /dev/null 2>&1; then
