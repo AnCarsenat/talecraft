@@ -7,6 +7,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 - [x] chore: Cargo workspace skeleton (`crates/talecraft-{core,protocol,ai,script,tui,godot,cli}`), `rust-toolchain.toml`, `rustfmt.toml`, clippy lints in `[workspace.lints]`
 - [x] chore: `cargo-deny` config (licenses, advisories, bans, sources)
 - [x] chore: `scripts/gauntlet.sh` + CI workflow running it on every PR
+- [x] ci: macOS builds in a workflow of their own (`macos.yml`), so pull requests don't wait for a macOS machine
 - [x] chore: nightly builds (test + build on Linux, macOS, Windows; rolling `nightly` pre-release with SHA256SUMS)
 - [x] chore: one-line installer (`install.sh`: nightly binary, checksum-verified, into ~/.local/bin; cargo fallback)
 - [x] feat: `talecraft menu [--remove]`: start menu entry for the terminal version (Linux); the installer adds it

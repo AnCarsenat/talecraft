@@ -1,0 +1,90 @@
+name: macos
+
+# The command-line tool for macOS (Apple Silicon), on its own: macOS machines are often all
+# taken on GitHub, and nothing else should wait for one. It builds and tests what the `nightly`
+# release holds, an hour after `nightly` runs, and adds its archive (and checksum) to that
+# release. Run it by hand from the Actions tab to try a branch.
+#   https://github.com/AnCarsenat/talecraft/releases/tag/nightly
+
+on:
+  schedule:
+    - cron: "17 4 * * *"   # an hour after nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (macos-latest, aarch64-apple-darwin, tar.gz)
+    runs-on: macos-latest
+    env:
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Night by night: what the nightly release was built from. By hand: the branch chosen.
+      - name: Take what the nightly release holds
+        if: github.event_name == 'schedule'
+        run: git checkout --detach refs/tags/nightly
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.TARGET }}
+
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Build
+        run: cargo build --release --locked -p talecraft-cli --target "$TARGET"
+
+      - name: Package
+        run: |
+          name="talecraft-nightly-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/talecraft" README.md LICENSE "dist/$name/"
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          rm -rf "dist/$name"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TARGET }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Add it to the nightly release, and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: dist
+        run: |
+          archive=talecraft-nightly-aarch64-apple-darwin.tar.gz
+          gh release download nightly --pattern SHA256SUMS.txt
+          grep -v " $archive\$" SHA256SUMS.txt > sums || true
+          sha256sum -- "$archive" >> sums
+          mv sums SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload nightly "$archive" SHA256SUMS.txt --clobber
