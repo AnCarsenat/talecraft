@@ -3,6 +3,7 @@
 
 pub mod agent;
 mod anthropic;
+pub mod art;
 pub mod by_hand;
 pub mod chat;
 pub mod claude_code;

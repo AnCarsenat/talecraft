@@ -1099,19 +1099,31 @@ official API, so support is only an optional community adapter, off by default a
 respecting its terms of service.
 
 As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
-- `pollinations`: pollinations.ai, free and keyless. Scene descriptions are sent to
-  their server, and `/images` says so when turning it on.
+- `pollinations`: pollinations.ai. Without a key, its free service (`image.pollinations.ai`):
+  one small model (sana), one picture every 45 seconds. With a key (`POLLINATIONS_API_KEY`, from
+  the environment or the key store), its current service (`gen.pollinations.ai/image/…`, key in
+  the `Authorization` header, never in the address), 1152×768, and any of its models with
+  `/images pollinations <model>`; paid per picture from the key's balance. What is drawn is sent
+  to them, and `/images` says so when turning it on.
 - `automatic1111`: a local AUTOMATIC1111/Forge with `--api`, free and private.
 - Images are cached in `<data>/images/`, keyed by provider, model, size and prompt. The
   same prompt gets the same seed, so a scene keeps its picture.
-- With images on, the narrator gets an `illustrate(prompt)` tool for new places and
-  striking moments.
+- **Art direction, kept per game:** one style for all its pictures, and how each person, creature
+  and recurring place looks, by name. They are chosen with the first picture that needs them, by
+  the narrator's model acting as art director (one request outside the story, with the scenario's
+  text and the moment), and saved with the game (in the log, untouched by undo). A scenario can
+  set the style with `art = "..."` under `[style]`; `/illustrate style [what|auto]` shows, sets or
+  resets it. The prompt for the image model is the style, then one short concrete picture (one
+  subject, faces visible, no names or text), then the looks of at most two who are in it: the
+  way small models follow best.
+- With images on, the narrator gets an `illustrate(picture, shows)` tool for new places and
+  striking moments. It goes through the same art direction; once the style and everyone in
+  `shows` have a look, no request is needed.
 - **`/illustrate` draws from the context:** what happened in the last 6 messages; `last 12` (or
   `12`) takes the last 12, `scene` takes the place the player is in. The narrator's model turns
-  that into a prompt for the image model, outside the story: how people and things look, without
-  exits, commands or numbers, and in the style of the picture before. Anything else typed after
-  it is drawn as it is. If the model doesn't answer, the last message is the prompt.
-- Every image carries its prompt as alt text (the text fallback).
+  that into a picture through the art direction, outside the story. Anything else typed after it
+  is drawn as typed, in the game's style. If the model doesn't answer, the last message is drawn.
+- Every image carries what it shows as alt text (the text fallback), without the style.
 
 **Claude Code sessions.** The narrator keeps **one Claude Code session per game**:
 - The first turn starts `claude -p --input-format stream-json --output-format stream-json`

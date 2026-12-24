@@ -1,5 +1,7 @@
-//! Image generation (SPEC §16, M11), from free providers:
-//! - `pollinations`: pollinations.ai, free and keyless. Prompts are sent to their server.
+//! Image generation (SPEC §16, M11):
+//! - `pollinations`: pollinations.ai. Without a key it is free, slow and plain (one small
+//!   model, one picture every 45 seconds); with one ([`POLLINATIONS_KEY`]) it uses their
+//!   current service and its better models, paid per picture. Prompts are sent to them.
 //! - `automatic1111`: a local AUTOMATIC1111 / Forge server (`--api`), free and private.
 //!
 //! Images are cached on disk by provider, model, size and prompt, so a scene is drawn
@@ -73,7 +75,16 @@ pub struct Images {
     height: u32,
     cache: PathBuf,
     http: reqwest::Client,
+    /// A Pollinations key: then their current service, which needs one.
+    key: Option<String>,
+    /// Whether the size was set in the config.
+    sized: bool,
 }
+
+/// The name the Pollinations key is kept under (env var or the key store).
+pub const POLLINATIONS_KEY: &str = "POLLINATIONS_API_KEY";
+const POLLINATIONS_FREE: &str = "https://image.pollinations.ai";
+const POLLINATIONS_PAID: &str = "https://gen.pollinations.ai";
 
 /// The providers Talecraft knows, for messages.
 pub const PROVIDERS: &str = "pollinations (free, online) or automatic1111 (free, local)";
@@ -82,7 +93,7 @@ impl Images {
     /// A generator for `spec`, caching images in `cache`.
     pub fn new(spec: &ImageSpec, cache: &Path) -> Result<Self, String> {
         let (kind, default_base) = match spec.provider.trim() {
-            "pollinations" => (Kind::Pollinations, "https://image.pollinations.ai"),
+            "pollinations" => (Kind::Pollinations, POLLINATIONS_FREE),
             "automatic1111" | "a1111" | "forge" => (Kind::Automatic1111, "http://127.0.0.1:7860"),
             other => return Err(format!("unknown image provider `{other}`: use {PROVIDERS}")),
         };
@@ -103,7 +114,41 @@ impl Images {
             height: spec.height.unwrap_or(512).clamp(64, 2048),
             cache: cache.to_path_buf(),
             http,
+            key: None,
+            sized: spec.width.is_some() || spec.height.is_some(),
         })
+    }
+
+    /// Uses this key, if it is one and the provider takes keys (Pollinations).
+    pub fn with_key(mut self, key: Option<String>) -> Self {
+        let key = key.filter(|key| !key.trim().is_empty());
+        if self.kind != Kind::Pollinations || key.is_none() {
+            return self;
+        }
+        if self.base == POLLINATIONS_FREE {
+            POLLINATIONS_PAID.clone_into(&mut self.base);
+        }
+        if !self.sized {
+            (self.width, self.height) = (1152, 768);
+        }
+        self.key = key;
+        self
+    }
+
+    /// What it is, for people: `pollinations, free`, `pollinations with your key (flux)`.
+    pub fn describe(&self) -> String {
+        let model = self
+            .model
+            .as_deref()
+            .map(|m| format!(" ({m})"))
+            .unwrap_or_default();
+        match (self.kind, &self.key) {
+            (Kind::Pollinations, Some(_)) => format!("pollinations with your key{model}"),
+            (Kind::Pollinations, None) => {
+                "pollinations, free (one plain picture every 45 seconds)".to_owned()
+            }
+            _ => format!("{}{model}", self.label()),
+        }
     }
 
     /// The provider's name, e.g. `pollinations`.
@@ -121,8 +166,9 @@ impl Images {
             return Err("nothing to draw: the prompt is empty".to_owned());
         }
         let key = format!(
-            "{}|{}|{}x{}|{prompt}",
+            "{}{}|{}|{}x{}|{prompt}",
             self.label(),
+            if self.key.is_some() { "+" } else { "" },
             self.model.as_deref().unwrap_or(""),
             self.width,
             self.height
@@ -153,7 +199,12 @@ impl Images {
     }
 
     async fn pollinations(&self, prompt: &str, stem: &str) -> Result<Vec<u8>, String> {
-        let mut url = reqwest::Url::parse(&format!("{}/prompt/", self.base))
+        let path = if self.key.is_some() {
+            "image"
+        } else {
+            "prompt"
+        };
+        let mut url = reqwest::Url::parse(&format!("{}/{path}/", self.base))
             .map_err(|e| format!("bad image URL {}: {e}", self.base))?;
         url.path_segments_mut()
             .map_err(|()| format!("bad image URL {}", self.base))?
@@ -173,13 +224,28 @@ impl Images {
                 query.append_pair("model", model);
             }
         }
-        let response = self
-            .http
-            .get(url)
+        let mut request = self.http.get(url);
+        if let Some(key) = &self.key {
+            // In a header: a key in the address would end up in logs.
+            request = request.bearer_auth(key);
+        }
+        let response = request
             .send()
             .await
             .map_err(|e| format!("could not reach pollinations: {e}"))?;
-        read(response, "pollinations").await
+        let status = response.status().as_u16();
+        read(response, "pollinations")
+            .await
+            .map_err(|e| match status {
+                401 | 403 if self.key.is_some() => {
+                    format!("pollinations refused the key ({POLLINATIONS_KEY}): {e}")
+                }
+                402 => format!("the Pollinations balance is used up: {e}"),
+                429 if self.key.is_none() => "pollinations draws one picture every 45 seconds \
+                 without a key; try again in a moment"
+                    .to_owned(),
+                _ => e,
+            })
     }
 
     async fn automatic1111(&self, prompt: &str) -> Result<Vec<u8>, String> {

@@ -273,7 +273,8 @@ fn images_from(
         .and_then(|path| Config::load(&path).ok())?;
     let spec = config.image?;
     let cache = data_dir()?.join("images");
-    Some(talecraft_ai::images::Images::new(&spec, &cache))
+    let key = talecraft_ai::keys::lookup(talecraft_ai::images::POLLINATIONS_KEY);
+    Some(talecraft_ai::images::Images::new(&spec, &cache).map(|images| images.with_key(key)))
 }
 
 /// Whether the config puts images into the story.
@@ -392,6 +393,13 @@ pub fn prepare(path: &Path, options: &PlayOptions) -> Result<Prepared, Vec<Strin
     let mut game = Game::with_scripts(state, Box::new(LuaHost), script_files(&scenario));
     let script_errors = game.script_errors().to_vec();
     game.set_puzzles(talecraft_core::hints::parse(&scenario.docs));
+    let art = scenario.manifest.as_ref().and_then(|m| m.style.as_ref());
+    let art = art
+        .and_then(|style| style.get("art"))
+        .and_then(toml::Value::as_str);
+    art.map(str::trim)
+        .unwrap_or_default()
+        .clone_into(&mut game.art_mut().style);
     let mut intro = game.join(PLAYER).map_err(|e| vec![e])?;
     let commands = game.commands();
     let unusual = commands
@@ -552,7 +560,12 @@ pub fn prepare_from_save(
         }
     };
     let mut prepared = prepare(&scenario_path, options)?;
+    let style = prepared.game.art().style.clone();
     saved.restore_into(&mut prepared.game);
+    // An old save has no style of its own yet: the scenario's, if it has one.
+    if prepared.game.art().style.is_empty() {
+        prepared.game.art_mut().style = style;
+    }
     prepared.game.join(PLAYER).map_err(|e| vec![e])?;
     if let Some(narrator) = prepared.narrator.as_mut() {
         narrator.restore_history(&prepared.game, PLAYER);

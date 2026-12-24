@@ -112,3 +112,44 @@ async fn failures_are_readable_and_unknown_providers_refused() {
             .contains("pollinations")
     );
 }
+
+#[tokio::test]
+async fn with_a_key_pollinations_draws_on_its_current_service() {
+    use wiremock::matchers::header;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/image/a%20baker"))
+        .and(header("authorization", "Bearer sk_test"))
+        .and(query_param("model", "flux"))
+        .and(query_param("width", "1152"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(JPEG))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/image/a%20poor%20baker"))
+        .respond_with(
+            ResponseTemplate::new(402).set_body_json(json!({ "error": "Insufficient balance" })),
+        )
+        .mount(&server)
+        .await;
+    let cache = tempfile::tempdir().unwrap();
+    let mut spec = spec("pollinations", &server);
+    (spec.width, spec.height, spec.model) = (None, None, Some("flux".into()));
+    let images = Images::new(&spec, cache.path())
+        .unwrap()
+        .with_key(Some("sk_test".into()));
+    assert_eq!(images.describe(), "pollinations with your key (flux)");
+    images.generate("a baker").await.unwrap();
+    let broke = images.generate("a poor baker").await.unwrap_err();
+    assert!(
+        broke.contains("balance is used up") && !broke.contains("sk_test"),
+        "{broke}"
+    );
+
+    // Without one: as before, and it says why it is slow.
+    let free = Images::new(&spec, cache.path())
+        .unwrap()
+        .with_key(Some(" ".into()));
+    assert!(free.describe().contains("free"));
+}

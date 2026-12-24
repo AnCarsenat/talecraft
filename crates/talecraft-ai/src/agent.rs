@@ -15,7 +15,7 @@
 
 use serde_json::{Value, json};
 use talecraft_core::doc::{Audience, Doc, DocKind, Load};
-use talecraft_core::game::{Game, Subject};
+use talecraft_core::game::Game;
 use talecraft_core::input::{Input, SayDo, classify};
 use talecraft_core::state::Change;
 
@@ -148,8 +148,6 @@ pub struct Narrator {
     turns: u64,
     max_calls: usize,
     live: Live,
-    /// What the last picture asked for showed, so that the next one matches.
-    last_picture: Option<String>,
 }
 
 impl Narrator {
@@ -170,7 +168,6 @@ impl Narrator {
             turns: 0,
             max_calls: DEFAULT_MAX_CALLS,
             live: Live::default(),
-            last_picture: None,
         }
     }
 
@@ -181,66 +178,14 @@ impl Narrator {
         self.live.clone()
     }
 
-    /// Describes what to draw, for an image model: where the player is, or what happened in
-    /// the last messages. The model writes it from the context; without one, the context
-    /// itself has to do.
-    pub async fn describe_picture(
-        &mut self,
-        game: &Game,
-        player: &str,
-        subject: &Subject,
-    ) -> (String, Usage) {
-        let situation = game.situation(player);
-        let messages = match subject {
-            Subject::Prompt(prompt) => return (prompt.clone(), Usage::default()),
-            Subject::Last(n) => game.last_messages(*n),
-            Subject::Scene => Vec::new(),
-        };
-        let (what, context) = if messages.is_empty() {
-            ("the place and moment described under [Now]", String::new())
-        } else {
-            (
-                "the most telling moment of what is under [Happened], weighing the end most",
-                format!("[Happened]\n{}\n\n", messages.join("\n\n")),
-            )
-        };
-        let looks = match &self.last_picture {
-            Some(last) => format!(
-                "\n\n[The picture before]\n{last}\nKeep its style, and how people and places in both look."
-            ),
-            None => String::new(),
-        };
-        let request = ChatRequest {
-            messages: vec![
-                Message::system(
-                    "You write prompts for an image model. Reply with the prompt only: one to \
-                     three sentences saying what is seen: who or what, doing what, where, the \
-                     light, the mood, the framing and the style. Say how people and things look \
-                     instead of naming them: the image model knows nothing of the game. Take the \
-                     style from what the game is. Leave out ways on, commands, numbers, and \
-                     anything not seen. No text in the picture.",
-                ),
-                Message::user(format!(
-                    "Draw {what}. It is from \"{}\".\n\n{context}[Now]\n{situation}{looks}",
-                    game.title().unwrap_or(&self.title),
-                )),
-            ],
-            ..Default::default()
-        };
-        let written = self.ask_aside(&request).await;
-        let (prompt, usage) = match written {
-            Ok(reply) => (reply.text.trim().to_owned(), reply.usage),
-            Err(_) => (String::new(), Usage::default()),
-        };
-        let prompt = if prompt.is_empty() {
-            let last = messages.last().cloned().unwrap_or(situation);
-            let last: String = last.chars().take(600).collect();
-            format!("Digital painting of a scene. {last}")
-        } else {
-            prompt
-        };
-        self.last_picture = Some(prompt.clone());
-        (prompt, usage)
+    /// The scenario's text, as the narrator has it.
+    pub(crate) fn scenario_text(&self) -> &str {
+        &self.scenario
+    }
+
+    /// The scenario's title.
+    pub(crate) fn title(&self) -> &str {
+        &self.title
     }
 
     /// One request to the model, unless the player stops it. Its text goes to `live`.
@@ -474,7 +419,7 @@ impl Narrator {
             }
         }
         if self.images.is_some() && !read_only {
-            tools.push(illustrate_spec());
+            tools.push(illustrate_spec(game.art()));
         }
         // Writing a mechanic can take a few tries.
         let max_calls = if directing {
@@ -590,19 +535,27 @@ impl Narrator {
                 }
                 if call.name == "illustrate"
                     && !read_only
-                    && let Some(generator) = &self.images
+                    && let Some(generator) = self.images.clone()
                 {
                     let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
-                    let prompt = args
-                        .get("prompt")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    let message = match generator.generate(&prompt).await {
+                    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
+                    let picture = text("picture")
+                        .or_else(|| text("prompt"))
+                        .unwrap_or_default();
+                    let shows = args
+                        .get("shows")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten();
+                    let shows = shows.filter_map(Value::as_str).map(str::to_owned).collect();
+                    let wanted = crate::art::Wanted::Narrator { picture, shows };
+                    let (planned, used) = self.picture(game, player, wanted).await;
+                    usage.input += used.input;
+                    usage.output += used.output;
+                    let message = match generator.generate(&planned.prompt).await {
                         Ok(file) => {
-                            tool_lines.push(format!("🖼 {prompt}"));
-                            self.last_picture = Some(prompt.clone());
-                            images.push((file, prompt));
+                            tool_lines.push(format!("🖼 {}", planned.caption));
+                            images.push((file, planned.caption));
                             Message::tool_result(
                                 call.id.clone(),
                                 "ok: the image is shown to the player beside your narration.",
@@ -1313,18 +1266,28 @@ fn edit_state(
     format!("ok: {}", done.join(", "))
 }
 
-fn illustrate_spec() -> ToolSpec {
+fn illustrate_spec(art: &talecraft_core::log::Art) -> ToolSpec {
+    let known: Vec<&str> = art.looks.keys().map(String::as_str).collect();
+    let known = if known.is_empty() {
+        String::new()
+    } else {
+        format!(" Those with a look so far: {}.", known.join(", "))
+    };
     ToolSpec {
         name: "illustrate".to_owned(),
-        description: "Draw an image of the scene, shown beside your narration. Use it when the \
-                      player arrives somewhere new or at a striking moment, not every turn. \
-                      Write the prompt for an image model: subject, setting, light, mood and \
-                      style in one or two sentences, with no names the model can't know."
-            .to_owned(),
+        description: format!(
+            "Draw a picture, shown beside your narration. Use it when the player arrives \
+             somewhere new or at a striking moment, not every turn. Say what is seen in one \
+             sentence: one subject, what it does, where, the light. The game adds its style and \
+             how people look, so leave those out, and name in `shows` who is in it.{known}"
+        ),
         parameters: json!({
             "type": "object",
-            "properties": { "prompt": { "type": "string" } },
-            "required": ["prompt"],
+            "properties": {
+                "picture": { "type": "string" },
+                "shows": { "type": "array", "items": { "type": "string" } },
+            },
+            "required": ["picture"],
         }),
     }
 }

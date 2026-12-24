@@ -247,9 +247,12 @@ talecraft check path/to/scenario            # validate a scenario: docs, scripts
 talecraft test scenarios                    # run the walkthrough tests of every example
 ```
 
-**Images:** in a game, `/images pollinations` turns on free scene images
-(pollinations.ai, no key; scene descriptions are sent there), or `/images automatic1111`
-for a local Forge/A1111. `/illustrate` draws what just happened, `/illustrate last 12` takes
+**Images:** in a game, `/images pollinations` turns on pictures from pollinations.ai (what is drawn
+is described to them). Free without a key, but slow and plain; with a key from
+[enter.pollinations.ai](https://enter.pollinations.ai) (`talecraft key set POLLINATIONS_API_KEY`)
+better models draw, for about $0.002 to $0.005 a picture. `/images automatic1111` uses a local
+Forge/A1111. Each game keeps one style and how its people look, so its pictures belong
+together: `/illustrate style` shows or changes it. `/illustrate` draws what just happened, `/illustrate last 12` takes
 the last 12 messages, `/illustrate scene` the place you're in. The narrator draws new places on
 its own. Images are off until you turn them on. They show in a box above the story, or
 in the story itself with `/images inline`. `Esc` closes one, `F3` brings it back.

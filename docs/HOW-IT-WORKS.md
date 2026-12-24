@@ -106,6 +106,7 @@ Commands of the game itself are always there:
 | `/recap` | What happened so far, in short. |
 | `/transcript`, `/transcript html` | Write the story into a file to read or share, as text or a web page. |
 | `/illustrate`, `/illustrate last 12`, `/illustrate scene`, `/illustrate a red door` | Draw what just happened, the last 12 messages, where you are, or what you say. |
+| `/illustrate style`, `/illustrate style ink and watercolour` | How this game's pictures look; change it. |
 | `/roll 2d6`, `/hint`, `/help` | Dice, hints, every command. |
 
 ## Being the director

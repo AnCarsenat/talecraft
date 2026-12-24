@@ -158,7 +158,7 @@ fn parse_call(inner: &str) -> Option<(String, String)> {
 
 /// JSON as models write it: new lines and tabs inside strings (a whole script, often), and
 /// a bracket too many at the end, are understood.
-fn read_json(text: &str) -> Option<Value> {
+pub(crate) fn read_json(text: &str) -> Option<Value> {
     let mut clean = String::with_capacity(text.len());
     let (mut in_string, mut escaped) = (false, false);
     for c in text.chars() {

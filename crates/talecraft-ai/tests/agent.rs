@@ -1056,7 +1056,11 @@ async fn the_narrator_illustrates_scenes_when_images_are_on() {
         ChatResponse::tool_call(
             "c1",
             "illustrate",
-            json!({ "prompt": "a long low hall, lamplight" }),
+            json!({ "picture": "a long low hall, lamplight" }),
+        ),
+        ChatResponse::text(
+            json!({ "style": "woodcut, two colours", "picture": "A long low hall in lamplight." })
+                .to_string(),
         ),
         ChatResponse::text("The hall stretches away."),
         ChatResponse::text("Plain turn."),
@@ -1068,7 +1072,14 @@ async fn the_narrator_illustrates_scenes_when_images_are_on() {
         .await
         .unwrap();
     assert_eq!(turn.images.len(), 1);
-    assert_eq!(turn.images[0].1, "a long low hall, lamplight");
+    assert_eq!(turn.images[0].1, "A long low hall in lamplight");
+    assert_eq!(turn.narration, "The hall stretches away.");
+    assert_eq!(game.art().style, "woodcut, two colours");
+    let picture = mock.requests()[1].messages[1].content.clone();
+    assert!(
+        picture.contains("what the narrator wants shown: a long low hall"),
+        "{picture}"
+    );
     assert!(turn.images[0].0.is_file());
     assert!(
         mock.requests()[0]
@@ -1190,67 +1201,6 @@ async fn a_failed_retry_leaves_the_turn_as_it_was() {
     game.submit("ana", "/undo");
     let nothing = narrator.retry(&mut game, "").await.unwrap_err();
     assert!(nothing.to_string().contains("no story turn"), "{nothing}");
-}
-
-#[tokio::test]
-async fn a_picture_is_described_from_its_context() {
-    use talecraft_core::game::Subject;
-    let (mut game, mut narrator, mock) = setup(vec![
-        ChatResponse::text("A bat leaves."),
-        ChatResponse::text("  A startled bat over a singing woman, ink.  "),
-        ChatResponse::text("A cave mouth, ink."),
-        ChatResponse::text("You go on."),
-    ]);
-    let sing = story("I sing");
-    narrator.turn(&mut game, "ana", &sing).await.unwrap();
-    let (prompt, _) = narrator
-        .describe_picture(&game, "ana", &Subject::Last(6))
-        .await;
-    assert_eq!(prompt, "A startled bat over a singing woman, ink.");
-    let asked = mock.requests()[1].messages[1].content.clone();
-    assert!(asked.contains("ana: I sing") && asked.contains("A bat leaves."));
-    assert!(asked.contains("Cave mouth"), "and where it was: {asked}");
-
-    let (prompt, _) = narrator
-        .describe_picture(&game, "ana", &Subject::Scene)
-        .await;
-    assert_eq!(prompt, "A cave mouth, ink.");
-    let asked = mock.requests()[2].messages[1].content.clone();
-    assert!(!asked.contains("I sing"), "only the place: {asked}");
-    assert!(
-        asked.contains("startled bat"),
-        "in the style of the one before"
-    );
-
-    // What the player says is drawn as it is, without asking anyone.
-    let door = Subject::Prompt("a red door".into());
-    let (prompt, _) = narrator.describe_picture(&game, "ana", &door).await;
-    assert_eq!((prompt.as_str(), mock.requests().len()), ("a red door", 3));
-    // None of it is part of the story.
-    assert_eq!(game.log().len(), 1);
-    narrator.turn(&mut game, "ana", &story("on")).await.unwrap();
-    let history = &mock.requests()[3].messages;
-    assert!(!history.iter().any(|m| m.content.contains("singing woman")));
-}
-
-#[tokio::test]
-async fn without_an_answer_the_last_message_is_drawn() {
-    use talecraft_core::game::Subject;
-    let (mut game, mut narrator, _) = setup(vec![ChatResponse::text("A bat leaves.")]);
-    narrator
-        .turn(&mut game, "ana", &story("I sing"))
-        .await
-        .unwrap();
-    let mut spec =
-        talecraft_ai::config::ProfileSpec::new(talecraft_ai::config::Kind::OpenaiCompat, "m");
-    spec.base_url = Some("http://127.0.0.1:9".into());
-    let mut config = talecraft_ai::config::Config::default();
-    config.text.insert("gone".into(), spec);
-    narrator.set_provider(Provider::from_config(&config, Some("gone"), |_| None).unwrap());
-    let (prompt, _) = narrator
-        .describe_picture(&game, "ana", &Subject::Last(6))
-        .await;
-    assert!(prompt.ends_with("A bat leaves."), "{prompt}");
 }
 
 #[tokio::test]
