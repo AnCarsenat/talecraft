@@ -75,6 +75,9 @@ var _drawer: Control
 var _side: VBoxContainer
 var _more: PopupMenu
 var _heading: Label
+var _bar_row: HBoxContainer
+# Shows which part of the screen the keys are in, where it has no look of its own.
+var _ring: Panel
 # A script's screen: its text, its keys to tap, and its clock.
 var _canvas: VBoxContainer
 var _canvas_panel: PanelContainer
@@ -193,10 +196,13 @@ func redraw() -> void:
 	_scene.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_scene.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_scene.gui_input.connect(_on_picture.bind(_scene))
+	_scene.focus_mode = Control.FOCUS_ALL if main.keyboard else Control.FOCUS_NONE
 	_scene.hide()
 	top.add_child(_scene)
 	main_column.add_child(_margins(top, 0))
 	_scroll = ScrollContainer.new()
+	_scroll.focus_mode = Control.FOCUS_ALL if main.keyboard else Control.FOCUS_NONE
+	_scroll.accessibility_name = "The story"
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.get_v_scroll_bar().changed.connect(_stay_at_end)
@@ -233,11 +239,20 @@ func redraw() -> void:
 	_follow = true
 	_show_around()
 	_entry.text = typed
+	_ring = Panel.new()
+	var ring := Style.box(Color.TRANSPARENT, 10, c.accent)
+	ring.set_border_width_all(2)
+	_ring.add_theme_stylebox_override("panel", ring)
+	_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ring.top_level = true
+	_ring.hide()
+	add_child(_ring)
 	_set_busy(_busy, _can_stop, _status.text)
 
 
 func _bar(c: Dictionary) -> Control:
 	var bar := HBoxContainer.new()
+	_bar_row = bar
 	var leave := _quiet("‹ Leave", go_back)
 	bar.add_child(leave)
 	var title := Style.label(_title, "heading", c, main.text_size)
@@ -253,6 +268,8 @@ func _bar(c: Dictionary) -> Control:
 	more.text = "More"
 	more.flat = false
 	more.theme_type_variation = "Quiet"
+	# A menu button takes no focus of its own: with the keys, it must.
+	more.focus_mode = Control.FOCUS_ALL
 	more.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
 	_more = more.get_popup()
 	for command: Array in COMMANDS:
@@ -323,18 +340,164 @@ func _quiet(text: String, pressed: Callable) -> Button:
 
 
 func keys() -> String:
+	var tab := "Tab next part  ·  "
+	match _region_of(get_viewport().gui_get_focus_owner()):
+		Region.STORY:
+			return "↑ ↓ scroll  ·  Home End start, end  ·  %sEsc back" % tab
+		Region.PICTURE:
+			return "Enter show it large  ·  F3 move it  ·  %sEsc back" % tab
+		Region.PANELS:
+			return "↑ ↓ choose  ·  Enter what can be done with it  ·  %sEsc back" % tab
+		Region.BAR:
+			return "← → choose  ·  Enter do it  ·  %sEsc back" % tab
 	if _suggest.visible:
 		return "↑ ↓ choose  ·  Tab complete  ·  Enter take it  ·  Esc close"
 	if get_viewport().gui_get_focus_owner() in _targets():
-		return "← → choose  ·  Enter do it  ·  Esc or type: back to the line"
+		return "← → choose  ·  Enter do it  ·  %sEsc or type: back to the line" % tab
 	if _busy:
 		return "Esc stop" if _can_stop else ""
 	if _canvas.visible and _canvas_panel.has_focus():
-		return "the keys above play  ·  Tab write a line  ·  PgUp scroll  ·  Ctrl+K everything  ·  Esc leave"
+		return "the keys above play  ·  Enter write a line  ·  %sCtrl+K everything  ·  Esc leave" % tab
 	if _canvas.visible:
-		return "Enter send  ·  Esc or Tab: back to the game's keys  ·  ↑ earlier lines  ·  / commands  ·  Ctrl+K everything"
-	var actions := "" if _targets().is_empty() else "Tab actions  ·  "
-	return "Enter send  ·  %s↑ earlier lines  ·  PgUp scroll  ·  / commands  ·  Ctrl+K everything  ·  Esc leave" % actions
+		return "Enter send  ·  Esc back to the game's keys  ·  %s↑ earlier lines  ·  Ctrl+K everything" % tab
+	return "Enter send  ·  %s↑ earlier lines  ·  PgUp scroll  ·  / commands  ·  Ctrl+K everything  ·  Esc leave" % tab
+
+
+# --- The parts of the screen, for the keys ---------------------------------------------
+# Tab and F6 go from part to part, Shift with them back; the arrows move inside one.
+
+enum Region { NONE, LINE, ACTIONS, SCREEN, PICTURE, STORY, PANELS, BAR }
+
+const REGIONS := [Region.LINE, Region.ACTIONS, Region.SCREEN, Region.PICTURE, Region.STORY, Region.PANELS, Region.BAR]
+
+
+func _region_of(control: Control) -> Region:
+	if control == null:
+		return Region.NONE
+	if control == _entry:
+		return Region.LINE
+	if control in _targets():
+		return Region.ACTIONS
+	if control == _canvas_panel:
+		return Region.SCREEN
+	if control == _scene or (control is TextureRect and _story.is_ancestor_of(control)):
+		return Region.PICTURE
+	if control == _scroll:
+		return Region.STORY
+	if control.is_in_group("panel_lines"):
+		return Region.PANELS
+	if _bar_row != null and _bar_row.is_ancestor_of(control):
+		return Region.BAR
+	return Region.NONE
+
+
+# Where the keys go in a part, if it is there now.
+func _door(region: Region) -> Control:
+	match region:
+		Region.LINE:
+			return _entry
+		Region.ACTIONS:
+			var targets := _targets()
+			return null if targets.is_empty() else targets[0]
+		Region.SCREEN:
+			return _canvas_panel if _canvas.visible else null
+		Region.PICTURE:
+			if _scene.visible:
+				return _scene
+			return _newest if is_instance_valid(_newest) and _newest.visible else null
+		Region.STORY:
+			return _scroll
+		Region.PANELS:
+			var lines := _panel_lines()
+			return null if lines.is_empty() else lines[0]
+		Region.BAR:
+			return _bar_row.get_child(0)
+	return null
+
+
+func _panel_lines() -> Array[Node]:
+	var lines: Array[Node] = []
+	for line in get_tree().get_nodes_in_group("panel_lines"):
+		if line.is_visible_in_tree() and is_ancestor_of(line):
+			lines.append(line)
+	return lines
+
+
+func _next_region(step: int) -> void:
+	var now := _region_of(get_viewport().gui_get_focus_owner())
+	var at := maxi(0, REGIONS.find(now))
+	for i in range(1, REGIONS.size() + 1):
+		var region: Region = REGIONS[posmod(at + step * i, REGIONS.size())]
+		# On a phone-sized window the panels are in a drawer: open it to go there.
+		if region == Region.PANELS and main.compact and _drawer == null and not _screen.get("panels", []).is_empty():
+			_open_drawer()
+			await get_tree().process_frame
+		var door := _door(region)
+		if door != null:
+			door.grab_focus()
+			return
+
+
+# A key in the story, on a picture, a panel's line or the bar. Returns whether that was all.
+func _region_key(event: InputEventKey, region: Region, focused: Control) -> bool:
+	match region:
+		Region.STORY:
+			var line: float = main.text_size * 1.6
+			match event.keycode:
+				KEY_UP:
+					_scroll.scroll_vertical -= int(line * 3)
+				KEY_DOWN:
+					_scroll.scroll_vertical += int(line * 3)
+				KEY_HOME:
+					_scroll.scroll_vertical = 0
+				KEY_END:
+					_scroll.scroll_vertical = int(_scroll.get_v_scroll_bar().max_value)
+				_:
+					return false
+		Region.PICTURE:
+			if event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+				_enlarge(focused as TextureRect)
+			else:
+				return false
+		Region.PANELS:
+			var lines := _panel_lines()
+			var at := lines.find(focused)
+			match event.keycode:
+				KEY_UP:
+					lines[maxi(0, at - 1)].grab_focus()
+				KEY_DOWN:
+					lines[mini(lines.size() - 1, at + 1)].grab_focus()
+				KEY_ENTER, KEY_KP_ENTER:
+					# `north: The hall` is about the hall.
+					var said: String = focused.text
+					main.open_palette(said.get_slice(": ", 1) if said.contains(": ") else said)
+				_:
+					return false
+		Region.BAR:
+			var buttons := _bar_row.get_children().filter(func(c: Control) -> bool: return c is BaseButton)
+			var at := buttons.find(focused)
+			match event.keycode:
+				KEY_LEFT:
+					buttons[maxi(0, at - 1)].grab_focus()
+				KEY_RIGHT:
+					buttons[mini(buttons.size() - 1, at + 1)].grab_focus()
+				_:
+					return false
+		_:
+			return false
+	return true
+
+
+func _process(_delta: float) -> void:
+	if _ring == null:
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	var region := _region_of(focused)
+	_ring.visible = region in [Region.STORY, Region.PICTURE, Region.PANELS]
+	if _ring.visible:
+		var box := focused.get_global_rect().grow(4.0)
+		_ring.position = box.position
+		_ring.size = box.size
 
 
 func focus_first() -> void:
@@ -386,6 +549,7 @@ func _add(line: Dictionary, at_once := false) -> void:
 	_story.add_child(entry)
 	if entry is TextureRect:
 		entry.gui_input.connect(_on_picture.bind(entry))
+		entry.focus_mode = Control.FOCUS_ALL if main.keyboard else Control.FOCUS_NONE
 		if _newest != null:
 			_newest.show()
 		_newest = entry
@@ -756,7 +920,12 @@ func _fill_panels(into: VBoxContainer) -> void:
 		card.add_child(column)
 		column.add_child(Style.label(panel[0], "small", c, main.text_size))
 		for text: String in panel[1]:
-			column.add_child(Style.label(text, "body", c, main.text_size))
+			var line := Style.label(text, "body", c, main.text_size)
+			# With the keys, each line can be gone to: Enter lists what can be done with it.
+			if main.keyboard:
+				line.focus_mode = Control.FOCUS_ALL
+				line.add_to_group("panel_lines")
+			column.add_child(line)
 		into.add_child(card)
 	if _screen.get("narrator", "") != "":
 		into.add_child(Style.label("Narrated by " + _screen.narrator, "small", c, main.text_size))
@@ -968,7 +1137,20 @@ func _input(event: InputEvent) -> void:
 			return
 	# The same everywhere. The number row's keys are told by place: not every layout has
 	# the digits on them.
-	if event.keycode == KEY_PAGEUP:
+	var region := _region_of(focused)
+	var completing: bool = focused == _entry and _suggest.visible
+	if event.keycode in [KEY_TAB, KEY_F6] and not ctrl and not alt and not completing:
+		_next_region(-1 if event.shift_pressed else 1)
+	elif event.keycode == KEY_ESCAPE and region in [Region.STORY, Region.PICTURE, Region.PANELS, Region.BAR]:
+		if _drawer != null:
+			_close_drawer()
+		focus_first()
+	elif region in [Region.STORY, Region.PICTURE, Region.PANELS, Region.BAR] and _region_key(event, region, focused):
+		pass
+	elif region in [Region.STORY, Region.PICTURE, Region.PANELS] and event.unicode > 32 and not ctrl:
+		_entry.grab_focus()
+		handled = false # and now it gets the letter
+	elif event.keycode == KEY_PAGEUP:
 		_scroll_by(-1.0)
 	elif event.keycode == KEY_PAGEDOWN:
 		_scroll_by(1.0)
@@ -993,7 +1175,7 @@ func _input(event: InputEvent) -> void:
 		handled = _entry_key(event, ctrl, targets)
 	elif focused in targets:
 		handled = _target_key(event, focused, targets)
-	elif playing and event.keycode in [KEY_TAB, KEY_ENTER, KEY_KP_ENTER]:
+	elif playing and event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		_entry.grab_focus()
 	elif (playing or focused == null) and event.unicode > 32 and not ctrl:
 		_entry.grab_focus()
@@ -1012,12 +1194,8 @@ func _entry_key(event: InputEventKey, ctrl: bool, targets: Array) -> bool:
 	var at_bottom := line == _entry.get_line_count() - 1 and _entry.get_caret_wrap_index() == _entry.get_line_wrap_count(line)
 	match event.keycode:
 		KEY_TAB:
-			if not rows.is_empty():
-				_take_suggestion(rows[_chosen].get_meta("text"))
-			elif not targets.is_empty():
-				targets[-1 if event.shift_pressed else 0].grab_focus()
-			elif _canvas.visible:
-				_canvas_panel.grab_focus()
+			# Only with suggestions open: else Tab goes to the next part of the screen.
+			_take_suggestion(rows[_chosen].get_meta("text"))
 		KEY_ENTER, KEY_KP_ENTER:
 			# On a phone, Enter is a new line and the button sends. So pasted lines stay
 			# together there: they come in as keys.
@@ -1058,10 +1236,6 @@ func _target_key(event: InputEventKey, focused: Control, targets: Array) -> bool
 			targets[posmod(at - 1, targets.size())].grab_focus()
 		KEY_RIGHT, KEY_DOWN:
 			targets[(at + 1) % targets.size()].grab_focus()
-		KEY_TAB:
-			# Past the last one is the line again.
-			var next := at + (-1 if event.shift_pressed else 1)
-			(targets[next] if next >= 0 and next < targets.size() else _entry).grab_focus()
 		_:
 			if event.unicode > 32 and not event.is_command_or_control_pressed():
 				_entry.grab_focus()

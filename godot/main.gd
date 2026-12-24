@@ -304,13 +304,14 @@ func close_overlay() -> void:
 
 
 # Ctrl+K: all that can be done now, from the screen that is open.
-func open_palette() -> void:
+func open_palette(looking_for := "") -> void:
 	var items: Array = screen.everything()
 	items.append(["Look: text size, colours, motion", "Ctrl+L", open_look])
 	items.append(["Quit Talecraft", "Ctrl+Q", get_tree().quit])
 	var palette := Palette.new()
 	overlay(palette, 560.0)
 	palette.setup(self, items)
+	palette.look_for(looking_for)
 	palette.focus_first()
 
 

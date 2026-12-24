@@ -437,8 +437,8 @@ Enter will do on the left, the model on the right.
     makes a new one from what was typed), `Ctrl+N` is a new scenario. `Esc` clears the search; it
     doesn't quit (`Ctrl+Q` does).
   - *Game:* `↑`/`↓` pick a suggestion while there are some, and else walk through earlier lines.
-    `Tab` completes; without suggestions it goes to the choices and actions, where arrows move and
-    `Enter` does it. Typing goes back to the line from there. `Alt+1`–`9` pick a choice.
+    `Tab` completes; without suggestions it goes to the next part (below). In the choices and
+    actions arrows move and `Enter` does it. Typing goes back to the line from there. `Alt+1`–`9` pick a choice.
   - *Pictures* are never cropped and never shown twice. The newest goes beside a script's screen
     when that doesn't make the screen's text smaller, and else into the story, at most 42 % of the
     window high. Click or `F2` shows one large, `F3` moves it between the two places. The terminal
@@ -448,6 +448,14 @@ Enter will do on the left, the model on the right.
     The screen is as large as fits, and follows the size of the window; the story keeps at least a
     third of the height unless the screen's text would get smaller than three quarters of the usual
     size. With a keyboard its keys are one line of hints that can be clicked; on a phone, buttons.
+  - *The parts of the game screen:* `Tab` (or `F6`) goes from part to part, `Shift+Tab` back: the
+    line, the actions and choices, a script's screen, the picture, the story, the side panels, the
+    title bar, and round again. Parts that aren't there are skipped; on a narrow window the panels'
+    drawer opens. Arrows move inside a part: the story scrolls (`Home`/`End` too), the panels go line
+    by line and `Enter` on one lists what can be done with it (`Ctrl+K` with its name typed), `Enter`
+    on the picture shows it large, the bar goes button to button. A ring shows where the keys are,
+    the bottom line what they do there, and typing or `Esc` goes back to the line. `Tab` completes
+    instead while suggestions are open.
   - *`Esc`* goes back one step: the suggestions or the actions, what is typed, the turn being
     told, then the game (it is saved).
   - *`Ctrl+K`* lists everything that can be done now, with its keys; type to find it. `Ctrl+L` is
