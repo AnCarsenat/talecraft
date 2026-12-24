@@ -111,6 +111,9 @@ pub(crate) fn describe(tool: &ToolSpec) -> String {
 /// that can't be read become [`ToolCall::UNREADABLE`] ones: the player must not see them,
 /// and the model is asked to write them again.
 pub fn parse_reply(mut response: ChatResponse) -> ChatResponse {
+    if made_up(&response.text) {
+        response.text = without_made_up(&response.text);
+    }
     const OPEN: &str = "<tool_call>";
     const CLOSE: &str = "</tool_call>";
     let mut text = String::new();
@@ -136,6 +139,49 @@ pub fn parse_reply(mut response: ChatResponse) -> ChatResponse {
         response.tool_calls.extend(calls);
     }
     response
+}
+
+/// The tags of what only the game writes. A model that writes one made it up: it isn't
+/// what happened, and the player must not see it.
+const GAME_TAGS: [&str; 2] = ["tool_result", "tool_error"];
+
+fn made_up(text: &str) -> bool {
+    GAME_TAGS
+        .iter()
+        .any(|tag| text.contains(&format!("<{tag}")))
+}
+
+/// The text without results the model wrote itself. One without its end was the last
+/// thing written, and goes to the end.
+pub(crate) fn without_made_up(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    loop {
+        let first = GAME_TAGS
+            .iter()
+            .filter_map(|tag| rest.find(&format!("<{tag}")).map(|at| (at, *tag)))
+            .min();
+        let Some((at, tag)) = first else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let end = format!("</{tag}>");
+        match rest[at..].find(&end) {
+            Some(close) => rest = &rest[at + close + end.len()..],
+            None => break,
+        }
+    }
+    let out = out.trim();
+    // What was around it may now be blank lines in a row.
+    let mut tidy = String::new();
+    for paragraph in out.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        if !tidy.is_empty() {
+            tidy.push_str("\n\n");
+        }
+        tidy.push_str(paragraph);
+    }
+    tidy
 }
 
 fn parse_call(inner: &str) -> Option<(String, String)> {

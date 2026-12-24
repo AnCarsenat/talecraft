@@ -229,3 +229,20 @@ async fn native_mode_reports_the_error_and_text_mode_never_sends_tools() {
         "plain"
     );
 }
+
+#[test]
+fn results_the_model_makes_up_are_never_shown() {
+    let reply = "<tool_result name=\"mechanic\">\n-- Dating sim\nlocal DAYS = 14\n... (truncated)\n</tool_result>\n\n\
+                 Three new women are in town.\n\nSay hello.";
+    let parsed = parse_reply(ChatResponse::text(reply));
+    assert_eq!(parsed.text, "Three new women are in town.\n\nSay hello.");
+    assert!(parsed.tool_calls.is_empty());
+    // Without its end, it goes to the end; a real call before it still runs.
+    let reply = "Let me look.\n<tool_call>{\"name\": \"get_state\"}</tool_call>\n<tool_error name=\"x\">oops";
+    let parsed = parse_reply(ChatResponse::text(reply));
+    assert_eq!(parsed.text, "Let me look.");
+    assert_eq!(parsed.tool_calls[0].name, "get_state");
+    // A word like it in the story is a word.
+    let parsed = parse_reply(ChatResponse::text("The tool_result of the night: rain."));
+    assert_eq!(parsed.text, "The tool_result of the night: rain.");
+}

@@ -24,10 +24,7 @@ impl Live {
     /// The narration so far, ready to show: without say/do tags and tool calls.
     pub fn text(&self) -> String {
         let raw = self.raw();
-        let parts = [
-            lock(&self.0.kept).trim().to_owned(),
-            visible(&raw).to_owned(),
-        ];
+        let parts = [lock(&self.0.kept).trim().to_owned(), visible(&raw)];
         let parts: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
         parts.join("\n\n")
     }
@@ -83,8 +80,14 @@ fn lock(text: &Mutex<String>) -> std::sync::MutexGuard<'_, String> {
 
 /// The part of an unfinished reply that is narration. What may still turn out to be a
 /// tag or a tool call is held back.
-fn visible(raw: &str) -> &str {
+fn visible(raw: &str) -> String {
+    let raw = crate::text_tools::without_made_up(raw);
+    shown(&raw).to_owned()
+}
+
+fn shown(raw: &str) -> &str {
     const CALL: &str = "<tool_call>";
+    const RESULT: &str = "<tool_";
     let mut text = raw.trim_start();
     while text.starts_with('[') {
         let Some(end) = text.find(']') else {
@@ -106,9 +109,12 @@ fn visible(raw: &str) -> &str {
     if let Some(start) = text.find(CALL) {
         return text[..start].trim_end();
     }
+    // Held back while it may still turn out to be a tag (a call, or a made-up result).
     let begun = (1..CALL.len())
         .rev()
-        .find(|n| text.ends_with(&CALL[..*n]))
+        .find(|n| {
+            text.ends_with(&CALL[..*n]) || (*n <= RESULT.len() && text.ends_with(&RESULT[..*n]))
+        })
         .unwrap_or(0);
     &text[..text.len() - begun]
 }
@@ -145,6 +151,11 @@ mod tests {
             ("<tool_call>{}</tool_call>", ""),
             ("2 < 3 is true", "2 < 3 is true"),
             ("\u{201c}Halt!\u{201d}", "\u{201c}Halt!\u{201d}"),
+            ("<tool_result name=\"x\">\nlocal a", ""),
+            (
+                "<tool_result name=\"x\">a</tool_result>\n\nYou wait.",
+                "You wait.",
+            ),
             ("[\u{e9}t\u{e9}", "[\u{e9}t\u{e9}"),
         ] {
             assert_eq!(visible(raw), shown, "{raw}");
