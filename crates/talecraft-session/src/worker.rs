@@ -284,7 +284,12 @@ pub struct Worker {
     asks: Sender<Ask>,
     events: Receiver<Event>,
     stop: Arc<AtomicBool>,
+    /// Says when the thread has ended.
+    ended: Receiver<()>,
 }
+
+/// How long a closing window waits for the game to be saved and its thread to end.
+const CLOSING: Duration = Duration::from_secs(3);
 
 impl Worker {
     /// Starts the thread. It reports the menu first.
@@ -293,6 +298,7 @@ impl Worker {
         let (outbox, events) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let (end, ended) = channel();
         std::thread::Builder::new()
             .name("talecraft".to_owned())
             .spawn(move || {
@@ -305,9 +311,16 @@ impl Worker {
                 if let Err(text) = desk.run() {
                     desk.tell(Event::Error { text });
                 }
+                // The worker may be gone already: then nobody waits.
+                let _ = end.send(());
             })
             .map_err(|e| format!("could not start the game's thread: {e}"))?;
-        Ok(Worker { asks, events, stop })
+        Ok(Worker {
+            asks,
+            events,
+            stop,
+            ended,
+        })
     }
 
     /// Asks for something. The answer comes as events.
@@ -328,8 +341,14 @@ impl Worker {
 }
 
 impl Drop for Worker {
+    /// Ends the game (it is saved on the way) and waits a moment for the thread: a program
+    /// that exits while it runs can crash. A thread that takes longer is left to end on its
+    /// own.
     fn drop(&mut self) {
         self.stop();
+        // Without anyone to ask, the thread's loops end.
+        drop(std::mem::replace(&mut self.asks, channel().0));
+        let _ = self.ended.recv_timeout(CLOSING);
     }
 }
 

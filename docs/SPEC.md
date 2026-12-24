@@ -1126,6 +1126,8 @@ As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
   that into a picture through the art direction, outside the story. Anything else typed after it
   is drawn as typed, in the game's style. If the model doesn't answer, the last message is drawn.
 - Every image carries what it shows as alt text (the text fallback), without the style.
+- **Closing the window** ends the game, saved, and waits up to 3 s for its thread: a program that
+  exits while it runs can crash.
 - **Nothing waits for a picture.** Working one out (the art direction's request) can be stopped
   like a turn (`Esc`, Stop). Drawing it can take a minute, so the terminal and the Godot client
   draw in the background: `(Drawing: …)` shows at once, play goes on, and the picture appears
