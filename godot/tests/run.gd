@@ -4,6 +4,7 @@
 # measures the layout. Exits 0 when every check passes, 1 otherwise.
 extends SceneTree
 
+const Style = preload("res://ui/style.gd")
 const PHONE := Vector2i(390, 844)
 const WINDOW := Vector2i(1280, 800)
 const PATIENCE := 1500
@@ -186,7 +187,7 @@ func check_layout(where: String) -> void:
 		var box := control.get_global_rect()
 		if not scrolls and (box.position.x < -1 or box.end.x > root.size.x + 1):
 			wide.append("%s %s" % [control.get_class(), box])
-		if control is Button and (box.size.y < 47 or box.size.x < 47):
+		if control is Button and (box.size.y < Style.TOUCH - 1 or box.size.x < Style.TOUCH - 1):
 			small.append("%s %s" % [control.text, box.size])
 	check(wide.is_empty(), "%s: everything fits the width %s" % [where, wide.slice(0, 3)])
 	check(small.is_empty(), "%s: buttons are big enough to touch %s" % [where, small.slice(0, 3)])
