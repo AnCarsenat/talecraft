@@ -81,12 +81,14 @@ static func picture(line: Dictionary, c: Dictionary, base: int) -> Control:
 		return Style.label("(A picture: %s)" % line.text, "soft", c, base)
 	var view := TextureRect.new()
 	view.texture = texture
-	view.expand_mode = TextureRect.EXPAND_FIT_HEIGHT_PROPORTIONAL
-	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	# Whole, never cropped. The game screen says how large (it knows the window).
+	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	view.mouse_filter = Control.MOUSE_FILTER_PASS
+	view.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	view.accessibility_name = line.text
 	view.tooltip_text = line.text
-	view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	return view
 
 

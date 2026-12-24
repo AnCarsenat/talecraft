@@ -446,3 +446,56 @@ fn a_scripts_screen_takes_its_keys_until_you_type() {
     typed(&mut app, "a");
     assert_eq!(app.input(), "a");
 }
+
+/// A game that is played on its own screen: ten lines, nine keys.
+fn on_a_screen() -> App {
+    use talecraft_core::canvas::Canvas;
+    let line = "─".repeat(36);
+    let text = format!(
+        "{{yellow}}Day 3/14  Evening{{/}}   $30\nEnergy ████░░░░\n{line}\n   ( ^_^ )   Mara\n   \
+         night baker, 29\n♥ ████░░░░░░░░░░░░░░░░ 20\nTime left ● ●\n{line}"
+    );
+    let keys = "up:Up down:Down t:Talk d:Date g:Gift w:Work r:Rest c:Confess l:Leave";
+    let keys = keys.split(' ').filter_map(|k| k.split_once(':'));
+    let keys = keys.map(|(k, what)| (k.to_owned(), what.to_owned()));
+    let mut app = sample();
+    app.set_canvas(Some(Canvas::new(&text, keys.collect(), None)));
+    app
+}
+
+#[test]
+fn a_picture_goes_beside_a_games_own_screen() {
+    let mut app = on_a_screen();
+    app.set_scene("/tmp/mara.jpg".into(), "a baker behind her counter");
+    let screen = draw(&app, 160, 45);
+    insta::assert_snapshot!("game_on_a_screen_with_picture_160x45", screen);
+    let area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let picture = talecraft_tui::scene_area(area, &app).expect("room beside it");
+    assert!(picture.width >= 40 && picture.height >= 14, "{picture:?}");
+    // Esc closes it, and the screen has the width again.
+    app.handle_key(key(KeyCode::F(3)));
+    assert!(talecraft_tui::scene_area(area, &app).is_none());
+    assert!(!draw(&app, 160, 45).contains("a baker behind"));
+}
+
+#[test]
+fn without_room_beside_the_screen_pictures_go_into_the_story() {
+    use talecraft_tui::{inline_pictures, scene_area};
+    let file = tempfile::tempdir().unwrap();
+    let path = file.path().join("mara.png");
+    image::RgbImage::new(96, 64).save(&path).unwrap();
+    let mut app = on_a_screen();
+    app.push_image(path, "a baker behind her counter");
+    let area = ratatui::layout::Rect::new(0, 0, 80, 40);
+    assert!(scene_area(area, &app).is_none());
+    assert_eq!(inline_pictures(area, &app).len(), 1);
+    // All keys are there, in as many lines as they need, and the story keeps its part.
+    for (width, height) in [(80, 40), (80, 24), (50, 24)] {
+        let screen = draw(&app, width, height);
+        assert!(
+            screen.contains("[up] Up") && screen.contains("[l] Leave"),
+            "{screen}"
+        );
+        assert!(screen.contains("a baker behind"), "{screen}");
+    }
+}

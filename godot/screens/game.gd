@@ -54,7 +54,15 @@ var _follow := true
 var _scroll: ScrollContainer
 var _story: VBoxContainer
 var _live: RichTextLabel
+# The newest picture, beside a script's screen, and the same one in the story. Only one of
+# them shows.
 var _scene: TextureRect
+var _newest: TextureRect
+var _picture_closed := false
+# What the bar, the actions and the line take of the height, once laid out.
+var _rest := 0.0
+var _bar_height := 56.0
+var _top: HBoxContainer
 var _choices: VBoxContainer
 var _tray: HBoxContainer
 var _tray_scroll: ScrollContainer
@@ -84,7 +92,7 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_clock.timeout.connect(_tick)
-	resized.connect(_fit_canvas)
+	resized.connect(_fit_top)
 	add_child(_clock)
 	redraw()
 
@@ -106,6 +114,7 @@ func on_event(event: Dictionary) -> void:
 				_entries = []
 				for child in _story.get_children():
 					child.queue_free()
+				_newest = null
 			_take(event.screen)
 			for line: Dictionary in event.screen.entries:
 				_entries.append(line)
@@ -151,7 +160,9 @@ func redraw() -> void:
 	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 	frame.add_theme_constant_override("separation", 0)
 	add_child(frame)
-	frame.add_child(_bar(c))
+	var bar := _bar(c)
+	frame.add_child(bar)
+	_bar_height = bar.get_combined_minimum_size().y
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -169,17 +180,28 @@ func redraw() -> void:
 		edge.add_child(_side)
 		body.add_child(edge)
 
+	_newest = null
+	var top := HBoxContainer.new()
+	_top = top
+	top.add_theme_constant_override("separation", 16)
+	var screen_box := _canvas_box()
+	screen_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(screen_box)
 	_scene = TextureRect.new()
 	_scene.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_scene.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_scene.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_scene.gui_input.connect(_on_picture.bind(_scene))
 	_scene.hide()
-	main_column.add_child(_margins(_scene, 0))
-
-	main_column.add_child(_margins(_canvas_box(), 0))
+	top.add_child(_scene)
+	main_column.add_child(_margins(top, 0))
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.get_v_scroll_bar().changed.connect(_stay_at_end)
+	# The story's height is known after the layout: the screen above may have to give some.
+	_scroll.resized.connect(_fit_top_again)
 	_scroll.get_v_scroll_bar().value_changed.connect(_look_where)
 	main_column.add_child(_scroll)
 	_story = VBoxContainer.new()
@@ -338,6 +360,10 @@ func everything() -> Array:
 	for command: Array in COMMANDS:
 		items.append([command[0], command[2], _say.bind(command[1])])
 	items.append(["Write the story into a file", "", _say.bind("/transcript html")])
+	if is_instance_valid(_newest):
+		items.append(["Look at the picture", "F2", _enlarge.bind(_newest)])
+		if _canvas.visible:
+			items.append(["Show the picture beside the game" if _picture_closed else "Put the picture into the story", "F3", _toggle_picture])
 	if main.compact:
 		items.append(["Show the panels", "", _open_drawer])
 	items.append(["Leave the game", "Esc", func() -> void: main.ask({"do": "leave"})])
@@ -356,25 +382,22 @@ func go_back() -> void:
 # --- What is on screen ---------------------------------------------------------------
 
 func _add(line: Dictionary, at_once := false) -> void:
-	if line.kind == "image":
-		_show_scene(line)
 	var entry := Prose.entry(line, main.colours(), main.text_size)
 	_story.add_child(entry)
+	if entry is TextureRect:
+		entry.gui_input.connect(_on_picture.bind(entry))
+		if _newest != null:
+			_newest.show()
+		_newest = entry
+		_scene.texture = entry.texture
+		_scene.accessibility_name = line.text
+		_scene.tooltip_text = line.text
+		if not at_once:
+			_picture_closed = false
+		_fit_top()
 	if main.motion and not at_once:
 		entry.modulate.a = 0.0
 		create_tween().tween_property(entry, "modulate:a", 1.0, 0.15)
-
-
-# The newest picture stays above the story while it scrolls, where there is room for it.
-func _show_scene(line: Dictionary) -> void:
-	if main.compact:
-		return
-	var texture := Prose.load_picture(line.get("picture", ""))
-	if texture != null:
-		_scene.texture = texture
-		_scene.accessibility_name = line.text
-		_scene.custom_minimum_size.y = size.y * 0.3
-		_scene.show()
 
 
 func _show_live(text: String) -> void:
@@ -448,6 +471,8 @@ func _canvas_box() -> Control:
 	_canvas_panel.add_child(_canvas_text)
 	_canvas_keys = HFlowContainer.new()
 	_canvas_keys.alignment = FlowContainer.ALIGNMENT_CENTER
+	if main.keyboard:
+		_canvas_keys.add_theme_constant_override("h_separation", 24)
 	_canvas.add_child(_canvas_keys)
 	_canvas.hide()
 	return _canvas
@@ -460,25 +485,135 @@ func _light_canvas(on: bool) -> void:
 		_writing = false
 
 
-# As large as fits: the whole width if need be, and of the height what leaves room for
-# the story. A tall one gets more, so that it can still be read.
-func _fit_canvas() -> void:
-	if _canvas == null or not _canvas.visible or size.x < 1.0:
+# Gives a script's screen and the pictures their sizes. The newest picture goes beside
+# the screen if that stays large enough to read, and else into the story like all others.
+func _fit_top() -> void:
+	if _canvas == null or size.x < 1.0:
 		return
 	var room: float = size.x - (72.0 if main.compact else 112.0 + PANEL_WIDTH)
+	for child in _story.get_children():
+		if child is TextureRect and child.texture != null:
+			_fit_picture(child, Vector2(room, size.y * 0.42))
+	var above := _room_above()
+	var beside := false
+	if _canvas.visible and _newest != null and is_instance_valid(_newest) and not main.compact and not _picture_closed:
+		_fit_picture(_scene, Vector2(room * 0.45, minf(clampf(size.y * 0.36, 160.0, 460.0), above)))
+		var left := room - _scene.custom_minimum_size.x - 16.0
+		# Only where the screen's text stays as large as it would be without.
+		var alone := _points(room, above)
+		beside = left >= _canvas_width(main.text_size) and _points(left, above) >= mini(alone, main.text_size)
+		if beside:
+			room = left
+	_scene.visible = beside
+	if is_instance_valid(_newest):
+		_newest.visible = not beside
+	if _canvas.visible:
+		_fit_canvas(room, above)
+
+
+# When what is around the story changed height (choices, actions, a longer line), the room
+# above it changed too.
+func _fit_top_again() -> void:
+	if absf(_around() - _rest) > 1.0:
+		_fit_top.call_deferred()
+
+
+# How high the bar, the choices, the actions and the line are: their least height, which
+# doesn't depend on what is above the story.
+func _around() -> float:
+	if _top == null:
+		return 200.0
+	var column := _scroll.get_parent() as VBoxContainer
+	var gap := float(column.get_theme_constant("separation"))
+	var high := 0.0
+	for part: Control in column.get_children():
+		if part.visible and part != _scroll and part != _top.get_parent():
+			high += part.get_combined_minimum_size().y + gap
+	return high + gap + _bar_height
+
+
+# How high what goes above the story may be: the story keeps a third.
+func _room_above() -> float:
+	_rest = _around()
+	return maxf(0.0, size.y - _rest - maxf(size.y / 3.0, 120.0))
+
+
+# How high the key buttons under a script's screen are, `wide` wide.
+func _keys_height(wide: float) -> float:
+	var gap := float(_canvas_keys.get_theme_constant("h_separation"))
+	var rows := 0
+	var line := INF
+	var high := 0.0
+	for button: Control in _canvas_keys.get_children():
+		var least := button.get_combined_minimum_size()
+		high = maxf(high, least.y)
+		if line + gap + least.x > wide:
+			rows += 1
+			line = least.x
+		else:
+			line += gap + least.x
+	return rows * (high + gap)
+
+
+# As large as fits into `most`, whole.
+func _fit_picture(view: TextureRect, most: Vector2) -> void:
+	var picture := view.texture.get_size()
+	var scale := minf(most.x / picture.x, most.y / picture.y)
+	view.custom_minimum_size = (picture * scale).floor()
+
+
+func _canvas_width(points: int) -> float:
+	var font := _canvas_text.get_theme_font("normal_font")
+	return font.get_string_size("M".repeat(_canvas_cells.x), HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
+
+
+func _on_picture(event: InputEvent, view: TextureRect) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and main.keyboard:
+		_enlarge(view)
+
+
+# The picture alone, as large as the window allows.
+func _enlarge(view: TextureRect) -> void:
+	var large := TextureRect.new()
+	large.texture = view.texture
+	large.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	large.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	large.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	large.accessibility_name = view.accessibility_name
+	main.overlay(large, size.x)
+	_fit_picture(large, main.size * 0.88)
+
+
+func _toggle_picture() -> void:
+	_picture_closed = not _picture_closed
+	_fit_top()
+
+
+# As large as fits: the whole width if need be, and of the height what leaves room for
+# the story. A tall one gets more, so that it can still be read.
+func _fit_canvas(room: float, above: float) -> void:
+	var points := _points(room, above)
+	for kind: String in ["normal", "bold"]:
+		_canvas_text.add_theme_font_size_override(kind + "_font_size", points)
+	_canvas_text.custom_minimum_size.x = minf(room, ceilf(_canvas_width(points)) + 4.0)
+
+
+# How large the text of a script's screen is in `room` wide, under `above` high.
+func _points(room: float, above: float) -> int:
 	var font := _canvas_text.get_theme_font("normal_font")
 	var tall := font.get_height(100) / 100.0 * _canvas_cells.y
 	var points := int(size.y * 0.34 / tall)
 	if points < main.text_size:
 		points = mini(main.text_size, int(size.y * 0.55 / tall))
+	# Without what goes around the text: its keys and its frame. But it must stay readable:
+	# then the story gives a little more.
+	var frame := _canvas_panel.get_theme_stylebox("panel").get_minimum_size().y
+	var left := above - _keys_height(room) - frame - 8.0
+	points = mini(points, maxi(int(left / tall), int(main.text_size * 0.75)))
 	points = clampi(points, 6, main.text_size * 2)
-	var line := "M".repeat(_canvas_cells.x)
-	while points > 6 and font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x > room:
+	while points > 6 and _canvas_width(points) > room:
 		points -= 1
-	for kind: String in ["normal", "bold"]:
-		_canvas_text.add_theme_font_size_override(kind + "_font_size", points)
-	var width := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x
-	_canvas_text.custom_minimum_size.x = minf(room, ceilf(width) + 4.0)
+	return points
 
 
 # A script's screen, as it is now, and its keys as buttons.
@@ -487,6 +622,7 @@ func _show_canvas() -> void:
 	_canvas.visible = canvas != null
 	if canvas == null:
 		_clock.stop()
+		_fit_top()
 		return
 	var widest := 1
 	var text := PackedStringArray()
@@ -501,7 +637,7 @@ func _show_canvas() -> void:
 		text.append(shown)
 	_canvas_text.text = "\n".join(text)
 	_canvas_cells = Vector2i(widest, maxi(1, canvas.lines.size()))
-	_fit_canvas()
+	_fit_top()
 	var keys: Array = canvas.keys
 	if keys != _canvas_keys.get_meta("keys", []):
 		_canvas_keys.set_meta("keys", keys)
@@ -509,21 +645,38 @@ func _show_canvas() -> void:
 			_canvas_keys.remove_child(child)
 			child.queue_free()
 		for key: Array in keys:
-			var button := Button.new()
-			button.text = key[1] if key[1] else key[0]
-			if main.keyboard and key[1]:
-				button.text = "%s  %s" % [KEY_SIGNS.get(key[0], key[0].to_upper()), key[1]]
-			button.tooltip_text = key[0]
-			button.theme_type_variation = "Chip"
-			button.focus_mode = Control.FOCUS_NONE
-			button.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
-			button.pressed.connect(_press.bind(key[0]))
-			_canvas_keys.add_child(button)
+			_canvas_keys.add_child(_key_button(key))
 	if canvas.every > 0.0:
 		if _clock.is_stopped() or not is_equal_approx(_clock.wait_time, canvas.every):
 			_clock.start(canvas.every)
 	else:
 		_clock.stop()
+
+
+# A key of a script's screen. On a phone, a button for a finger; with a keyboard, a line
+# that says the key and can be clicked, so that it doesn't take the room of the screen.
+func _key_button(key: Array) -> BaseButton:
+	var sign: String = KEY_SIGNS.get(key[0], key[0].to_upper())
+	var button: BaseButton
+	if main.keyboard:
+		var link := LinkButton.new()
+		link.text = "%s  %s" % [sign, key[1]] if key[1] else sign
+		link.underline = LinkButton.UNDERLINE_MODE_ON_HOVER
+		var c: Dictionary = main.colours()
+		link.add_theme_color_override("font_color", c.soft)
+		link.add_theme_color_override("font_hover_color", c.accent)
+		link.add_theme_font_size_override("font_size", int(main.text_size * 0.9))
+		button = link
+	else:
+		var chip := Button.new()
+		chip.text = key[1] if key[1] else key[0]
+		chip.theme_type_variation = "Chip"
+		chip.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+		button = chip
+	button.tooltip_text = key[0]
+	button.focus_mode = Control.FOCUS_NONE
+	button.pressed.connect(_press.bind(key[0]))
+	return button
 
 
 func _press(key: String) -> void:
@@ -821,6 +974,10 @@ func _input(event: InputEvent) -> void:
 		_scroll_by(1.0)
 	elif event.keycode == KEY_ESCAPE:
 		_escape(focused in targets)
+	elif event.keycode == KEY_F2 and is_instance_valid(_newest):
+		_enlarge(_newest)
+	elif event.keycode == KEY_F3:
+		_toggle_picture()
 	elif event.keycode == KEY_F1:
 		_say("/help")
 	elif ctrl and event.keycode == KEY_R:
