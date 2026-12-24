@@ -34,9 +34,41 @@ pub struct Turn {
 pub struct Log {
     turns: Vec<Turn>,
     head: Option<usize>,
+    /// How the game's pictures look. Not part of the story: undo leaves it.
+    #[serde(default, skip_serializing_if = "Art::is_empty")]
+    art: Art,
+}
+
+/// How a game's pictures look, so that they look like one game: a style, and how each
+/// person and place that comes up looks. Chosen once, then reused.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Art {
+    /// Medium, line, palette, mood: one line.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub style: String,
+    /// What each one looks like, by the name the game uses.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub looks: std::collections::BTreeMap<String, String>,
+}
+
+impl Art {
+    /// Whether nothing was chosen yet.
+    pub fn is_empty(&self) -> bool {
+        self.style.is_empty() && self.looks.is_empty()
+    }
 }
 
 impl Log {
+    /// How the game's pictures look.
+    pub fn art(&self) -> &Art {
+        &self.art
+    }
+
+    /// How the game's pictures look, to change it.
+    pub fn art_mut(&mut self) -> &mut Art {
+        &mut self.art
+    }
+
     /// Number of turns on all branches.
     pub fn len(&self) -> usize {
         self.turns.len()

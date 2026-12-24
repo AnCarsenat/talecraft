@@ -77,3 +77,24 @@ fn a_reload_tells_what_changed() {
     );
     assert!(say("!reload").starts_with("No file"));
 }
+
+#[test]
+fn a_scenario_can_set_the_style_of_its_pictures() {
+    let home = tempfile::tempdir().unwrap();
+    keep_everything_in(home.path().to_path_buf());
+    let folder = home.path().join("scenarios/ink");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("scenario.toml"),
+        "[scenario]\ntitle = \"Ink\"\n[style]\nart = \"woodcut, black and red\"\n",
+    )
+    .unwrap();
+    fs::write(folder.join("story.md"), "# Ink\n").unwrap();
+    let options = PlayOptions {
+        profile: None,
+        config: None,
+        show_tools: false,
+    };
+    let game = prepare(&folder, &options).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(game.game.art().style, "woodcut, black and red");
+}

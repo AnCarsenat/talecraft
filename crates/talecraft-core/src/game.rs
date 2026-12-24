@@ -91,6 +91,9 @@ pub enum Subject {
     Scene,
     /// Exactly this.
     Prompt(String),
+    /// `/illustrate style [what]`: shows the style of the game's pictures, or sets it
+    /// (`auto`: lets it be chosen again).
+    Style(Option<String>),
 }
 
 impl Subject {
@@ -103,6 +106,16 @@ impl Subject {
         let text = text.trim();
         let lower = text.to_lowercase();
         let count = lower.strip_prefix("last").unwrap_or(&lower).trim();
+        if let Some(style) = text
+            .strip_prefix("style")
+            .filter(|rest| rest.is_empty() || rest.starts_with(' '))
+        {
+            return Subject::Style(
+                Some(style.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            );
+        }
         match lower.as_str() {
             "" | "last" => Subject::Last(Self::RECENT),
             "scene" => Subject::Scene,
@@ -1015,6 +1028,10 @@ impl Game {
                     "what happened in the last 6 messages".to_owned(),
                 ),
                 ("scene".to_owned(), "where you are".to_owned()),
+                (
+                    "style ".to_owned(),
+                    "how the pictures look; `style auto` chooses again".to_owned(),
+                ),
             ]
         } else if command == "hint" || command == "hints" {
             self.puzzles
@@ -1375,6 +1392,16 @@ impl Game {
     /// Keeps notes of the story up to and including a turn (see [`Log::summary`]).
     pub fn summarize(&mut self, turn: usize, notes: String) {
         self.log.summarize(turn, notes);
+    }
+
+    /// How the game's pictures look (see [`crate::log::Art`]).
+    pub fn art(&self) -> &crate::log::Art {
+        self.log.art()
+    }
+
+    /// How the game's pictures look, to change it.
+    pub fn art_mut(&mut self) -> &mut crate::log::Art {
+        self.log.art_mut()
     }
 
     /// The last `n` messages of the conversation, oldest first: what was typed, and what

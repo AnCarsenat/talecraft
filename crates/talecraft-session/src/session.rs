@@ -23,6 +23,7 @@ use crate::{
     PlayOptions, Prepared, SaveTarget, ago, choice_list, chosen, has_key, inline_images,
     open_folder, script_files, story_so_far,
 };
+use talecraft_ai::art::Wanted;
 
 impl Prepared {
     /// Starts playing. `recap_turns`: how many turns of the story `/load` shows again.
@@ -293,20 +294,60 @@ impl Session<'_> {
         if narrator.images().is_none() {
             return (EntryKind::System, IMAGES_OFF.to_owned());
         }
-        let described = narrator.describe_picture(self.game, PLAYER, subject);
-        let (prompt, usage) = self.runtime.block_on(described);
+        let wanted = match subject {
+            Subject::Style(style) => return (EntryKind::System, self.art_style(style.as_deref())),
+            Subject::Last(n) => Wanted::Moment(self.game.last_messages(*n)),
+            Subject::Scene => Wanted::Scene,
+            Subject::Prompt(text) => Wanted::Exact(text.clone()),
+        };
+        let planned = narrator.picture(self.game, PLAYER, wanted);
+        let (picture, usage) = self.runtime.block_on(planned);
         self.dev.count(&narrator.label(), &usage);
-        self.dev.record(format!("picture: {prompt}"));
+        self.dev.record(format!("picture: {}", picture.prompt));
+        self.autosave();
+        let Some(narrator) = self.narrator.as_deref() else {
+            return (EntryKind::System, IMAGES_OFF.to_owned());
+        };
         let Some(images) = narrator.images() else {
             return (EntryKind::System, IMAGES_OFF.to_owned());
         };
-        match self.runtime.block_on(images.generate(&prompt)) {
+        match self.runtime.block_on(images.generate(&picture.prompt)) {
             Ok(file) => {
                 self.pictures.push_back(file);
-                (EntryKind::Image, prompt)
+                (EntryKind::Image, picture.caption)
             }
             Err(e) => (EntryKind::System, format!("Could not draw it: {e}")),
         }
+    }
+
+    /// `/illustrate style`: what the game's pictures look like; `/illustrate style <what>`
+    /// sets it, `/illustrate style auto` has it chosen again with the next picture.
+    fn art_style(&mut self, style: Option<&str>) -> String {
+        let art = self.game.art_mut();
+        let told = match style {
+            None if art.style.is_empty() => {
+                return "No style yet: it is chosen with the first picture, from what the game \
+                        is. `/illustrate style ink and watercolour` sets one."
+                    .to_owned();
+            }
+            None => {
+                let mut told = format!("The pictures' style: {}", art.style);
+                for (name, look) in &art.looks {
+                    told.push_str(&format!("\n  {name}: {look}"));
+                }
+                return told;
+            }
+            Some("auto") => {
+                art.style.clear();
+                "The next picture chooses a style again.".to_owned()
+            }
+            Some(style) => {
+                style.clone_into(&mut art.style);
+                format!("The pictures' style from now on: {style}")
+            }
+        };
+        self.autosave();
+        told
     }
 
     /// `/images [provider | off]`: shows or changes the image provider, in the config
@@ -320,7 +361,7 @@ impl Session<'_> {
                 Some(images) => format!(
                     "Images: {}, {}. `/images off` turns them off; `/images inline` and \
                      `/images box` say where they go. Esc closes a picture, F3 brings it back.",
-                    images.label(),
+                    images.describe(),
                     if self.inline_images {
                         "in the story"
                     } else {
@@ -352,13 +393,17 @@ impl Session<'_> {
                 Err(e) => format!("Could not save it: {e}"),
             };
         }
-        let mut spec = talecraft_ai::images::ImageSpec::new(&choice);
+        // `/images pollinations flux`: a provider, and a model of it.
+        let (provider, model) = choice.split_once(' ').unwrap_or((&choice, ""));
+        let mut spec = talecraft_ai::images::ImageSpec::new(provider);
+        spec.model = Some(model.trim().to_owned()).filter(|m| !m.is_empty());
         spec.show = saved.and_then(|spec| spec.show);
         let Some(cache) = data_dir().map(|d| d.join("images")) else {
             return "No data folder (HOME is not set).".to_owned();
         };
+        let key = talecraft_ai::keys::lookup(talecraft_ai::images::POLLINATIONS_KEY);
         let images = match talecraft_ai::images::Images::new(&spec, &cache) {
-            Ok(images) => images,
+            Ok(images) => images.with_key(key),
             Err(e) => return format!("Could not turn images on: {e}"),
         };
         if let Err(e) = Config::write_image(&path, Some(&spec)) {
@@ -370,17 +415,20 @@ impl Session<'_> {
                 "Images ({label}) are saved in the config; they need a narrator to draw."
             );
         };
+        let what = images.describe();
         narrator.set_images(Some(images));
-        if label == "pollinations" {
-            "Images on: pollinations.ai, free and keyless. The descriptions of scenes are sent \
-             to their server to be drawn. /illustrate draws what just happened; the narrator also \
-             draws new places. `/images off` turns it off."
-                .to_owned()
-        } else {
-            format!(
-                "Images on: {label}. /illustrate draws what just happened; `/images off` turns it off."
-            )
+        let mut told = format!(
+            "Images on: {what}. /illustrate draws what just happened, `/illustrate style` says \
+             how pictures look; the narrator also draws on its own. `/images off` turns it off."
+        );
+        if label == "pollinations" && !what.contains("your key") {
+            told.push_str(
+                "\nWhat is drawn is described to pollinations.ai. Their free service has one plain \
+                 model; for better pictures (about $0.002 to $0.005 each) get a key at \
+                 enter.pollinations.ai and run `talecraft key set POLLINATIONS_API_KEY`.",
+            );
         }
+        told
     }
 
     /// The folders `!open` and `!paths` know, by name.
