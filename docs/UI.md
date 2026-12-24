@@ -441,8 +441,9 @@ Enter will do on the left, the model on the right.
     actions arrows move and `Enter` does it. Typing goes back to the line from there. `Alt+1`–`9` pick a choice.
   - *Pictures* are never cropped and never shown twice. The newest goes beside a script's screen
     when that doesn't make the screen's text smaller, and else into the story, at most 42 % of the
-    window high. Click or `F2` shows one large, `F3` moves it between the two places. The terminal
-    does the same; there `Esc` closes it.
+    window high. Click or `F2` shows one large. `F3`, the × on it, or *Hide pictures* in More hides
+    them all: each is then one line in the story. `F3` shows them again, and so does a new picture.
+    The terminal does the same; there `Esc` closes it too.
   - *A script's screen* takes its keys while it has the focus; `Tab` goes to the line, where the
     same letters are letters, and `Esc` goes back to playing. After a line, the focus stays in it.
     The screen is as large as fits, and follows the size of the window; the story keeps at least a
