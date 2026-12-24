@@ -52,6 +52,14 @@ impl Log {
         self.head.map(|id| &self.turns[id])
     }
 
+    /// Whether everything in `other` is in this log too: it is the same game, played on.
+    pub fn contains(&self, other: &Log) -> bool {
+        let same = |(a, b): (&Turn, &Turn)| {
+            (a.parent, &a.input, &a.output) == (b.parent, &b.input, &b.output)
+        };
+        other.turns.len() <= self.turns.len() && self.turns.iter().zip(&other.turns).all(same)
+    }
+
     /// A turn by id.
     pub fn get(&self, id: usize) -> Option<&Turn> {
         self.turns.get(id)
