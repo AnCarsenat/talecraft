@@ -261,7 +261,8 @@ You always play your own copy. `!edit story.md` opens a file, `!reload` brings t
 the running game, and `!open scenario` shows the folder.
 
 Don't want to write one? [Say what it should be](#starting). Or open it in Claude Code with `!claude`
-(`!claude add a dragon`): when you come back, its changes are in your game.
+(`!claude add a dragon`): when you come back, its changes are in your game, and the game
+tells you what they are.
 
 ## Testing a scenario
 

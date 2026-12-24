@@ -227,8 +227,16 @@ is typed into the New game list and names nothing in it is taken as the idea.
 <scenario> [what]` does so from outside. It is told what the folder is and where the docs and
 checks are, and asks for permissions as usual.
 
-- In the terminal it takes over the screen; leaving it returns to the game and runs `!reload`.
-- In Godot it opens in a terminal window (`$TERMINAL`, or one that is found); type `!reload` after.
+- In the terminal it takes over the screen; leaving it returns to the game and loads the changes.
+- In Godot it opens in a terminal window (`$TERMINAL`, or one that is found). Each time Claude has
+  finished answering and files are different, the changes are loaded without leaving it.
+- **The game shows what happened:** Claude's last message, the files that changed with how many
+  lines came and went, the commands and narrator tools that are new or gone, and what keeps it from
+  loading, if anything. `!changes` shows it line by line. `!reload` tells the same after changes
+  made any other way. None of it is part of the story or sent to the narrator.
+- Claude's last message comes from a `Stop` hook that is passed with `--settings` for that run only
+  and writes it into a hidden file in the data folder, removed after. Without it (hooks turned off), the rest is still shown, and
+  Godot needs `!reload`.
 - A scenario that was never saved is written into its folder first.
 
 ### 5.1 Docs
