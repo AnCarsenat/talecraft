@@ -457,8 +457,24 @@ Enter will do on the left, the model on the right.
 - **More** has go on, what happened so far, retry, other version, undo, hint, draw, all commands and the look.
 - The story appears as it is written; **Stop** takes the turn back. The view follows the text
   unless you scrolled up.
+- **Who gets the room.** Several things want the same screen. They give way in this order, the
+  first one first; the rest keeps its size:
+
+  | Gives way | How |
+  |---|---|
+  | 1. The panels (where you are, what you carry) | Below 760 points wide they leave the side and slide in from **You**. |
+  | 2. The newest picture | It sits beside a script's screen only when that makes the screen's text no smaller; else it goes into the story. In the story a picture is at most 42 % of the window high, and only one picture is ever beside the screen. Never cropped, never shown twice. |
+  | 3. A script's screen | As large as fits, up to twice the usual text, while the story keeps a third of the height (at least 120 points). It shrinks down to three quarters of the usual text, and no further. |
+  | 4. The story | Gets what is left; below that, it scrolls. With a tall script's screen on a short window, it may get less than a third. |
+  | 5. The actions | One row that scrolls sideways; a command with several things opens them in place. |
+  | never | The title bar, the choices (they are the next move), the line you type in, and the keys at the bottom. |
+
+  The terminal follows the same order in cells.
+- **Size.** On a computer, things are denser than on a phone: what can be clicked is 34 points high
+  (48 on a phone, for a finger), there is less room around things, and text is 16 points (18 on a
+  phone). The look (`Ctrl+L`) makes text larger or smaller.
 - **Phones and narrow windows** (below 760 points): one column, pictures in the story, and the
-  panels slide in from **You**. Everything to press is at least 48 points. The layout keeps
+  panels slide in from **You**. Everything to press is at least 48 points there. The layout keeps
   clear of notches and the keyboard; back closes what is open, then leaves the game.
 - The game runs on a thread of its own (`talecraft_session::worker`), so the window never
   waits. Asks and events are JSON.

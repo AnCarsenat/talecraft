@@ -14,7 +14,8 @@ const COMPACT_BELOW := 760.0
 
 var core = TalecraftCore.new()
 var look := "dusk"
-var text_size := 18
+# The usual size of text: smaller on a computer, whose window shows more.
+var text_size := 18 if OS.has_feature("mobile") else 16
 var motion := true
 var compact := false
 # On a computer everything is done with the keys, and the bottom line says which.
@@ -61,10 +62,13 @@ func _ready() -> void:
 	var folder := _folder()
 	if not folder.is_empty():
 		_look_file = folder.path_join("look.cfg")
+	Style.dense(keyboard)
 	var saved := ConfigFile.new()
 	if saved.load(_look_file) == OK:
 		look = saved.get_value("look", "colours", look)
-		text_size = saved.get_value("look", "text_size", text_size)
+		# Before version 2, every look kept 18, the usual size then, whatever was chosen.
+		if saved.get_value("look", "version", 1) >= 2 or saved.get_value("look", "text_size", 18) != 18:
+			text_size = saved.get_value("look", "text_size", text_size)
 		motion = saved.get_value("look", "motion", motion)
 	if not Style.LOOKS.has(look):
 		look = "dusk"
@@ -173,6 +177,7 @@ func set_look(colours_name: String, size: int, with_motion: bool) -> void:
 	saved.set_value("look", "colours", look)
 	saved.set_value("look", "text_size", text_size)
 	saved.set_value("look", "motion", motion)
+	saved.set_value("look", "version", 2)
 	saved.save(_look_file)
 	apply_look()
 	if screen.has_method("redraw"):

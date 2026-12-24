@@ -34,7 +34,7 @@ func _fit() -> void:
 	var side := maxi(16, int((size.x - 1000.0) / 2.0))
 	_page.add_theme_constant_override("margin_left", side)
 	_page.add_theme_constant_override("margin_right", side)
-	_page.add_theme_constant_override("margin_top", 16 if main.compact else 48)
+	_page.add_theme_constant_override("margin_top", 16 if main.compact else Style.room(48))
 	_page.add_theme_constant_override("margin_bottom", 32)
 
 

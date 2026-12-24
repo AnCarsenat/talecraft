@@ -20,8 +20,21 @@ const LOOKS := {
 const SERIF := ["Literata", "Source Serif 4", "Georgia", "Noto Serif", "Droid Serif", "serif"]
 const SANS := ["Inter", "Noto Sans", "Roboto", "Segoe UI", "Helvetica Neue", "sans-serif"]
 const MONO := ["JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono", "Menlo", "Consolas", "monospace"]
-# Where fingers go: never smaller than this.
-const TOUCH := 48
+# What can be pressed is never smaller than this: 48 for a finger, less where there is a
+# mouse and a keyboard (see `dense`).
+static var TOUCH := 48
+# How much room goes around and between things.
+static var ROOM := 1.0
+
+
+# A computer's screen: a mouse is more exact than a finger, and the window shows more.
+static func dense(on: bool) -> void:
+	TOUCH = 34 if on else 48
+	ROOM = 0.6 if on else 1.0
+
+
+static func room(points: float) -> int:
+	return roundi(points * ROOM)
 
 
 static func font(names: Array, weight := 400, italic := false) -> SystemFont:
@@ -37,6 +50,7 @@ static func box(color: Color, radius := 12, edge := Color.TRANSPARENT, pad := Ve
 	var box := StyleBoxFlat.new()
 	box.bg_color = color
 	box.set_corner_radius_all(radius)
+	pad *= ROOM
 	box.content_margin_left = pad.x
 	box.content_margin_right = pad.x
 	box.content_margin_top = pad.y
@@ -111,7 +125,7 @@ static func theme(look: String, text_size: int) -> Theme:
 	theme.set_stylebox("hover", "PopupMenu", box(c.lifted, 8))
 	theme.set_color("font_color", "PopupMenu", c.text)
 	theme.set_color("font_hover_color", "PopupMenu", c.accent)
-	theme.set_constant("v_separation", "PopupMenu", 16)
+	theme.set_constant("v_separation", "PopupMenu", room(16))
 
 	theme.set_stylebox("panel", "ScrollContainer", none)
 	theme.set_stylebox("focus", "ScrollContainer", none)
@@ -122,10 +136,10 @@ static func theme(look: String, text_size: int) -> Theme:
 		theme.set_stylebox("grabber_highlight", bar, grab)
 		theme.set_stylebox("grabber_pressed", bar, grab)
 	for kind: String in ["VBoxContainer", "HBoxContainer"]:
-		theme.set_constant("separation", kind, 12)
+		theme.set_constant("separation", kind, room(12))
 	for kind: String in ["h_separation", "v_separation"]:
-		theme.set_constant(kind, "GridContainer", 12)
-		theme.set_constant(kind, "HFlowContainer", 8)
+		theme.set_constant(kind, "GridContainer", room(12))
+		theme.set_constant(kind, "HFlowContainer", room(8))
 	return theme
 
 

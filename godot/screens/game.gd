@@ -304,11 +304,11 @@ func _input_row(c: Dictionary) -> Control:
 
 func _margins(inside: Control, vertical: int) -> MarginContainer:
 	var margin := MarginContainer.new()
-	var side := 12 if main.compact else 24
+	var side := 12 if main.compact else Style.room(24)
 	for name_: String in ["margin_left", "margin_right"]:
 		margin.add_theme_constant_override(name_, side)
 	for name_: String in ["margin_top", "margin_bottom"]:
-		margin.add_theme_constant_override(name_, vertical)
+		margin.add_theme_constant_override(name_, Style.room(vertical))
 	margin.add_child(inside)
 	return margin
 

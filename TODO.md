@@ -130,6 +130,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M5 — Godot client
 - [x] feat: `talecraft-godot` GDExtension (gdext) linking the core (`TalecraftCore`: version, input placeholder)
 - [x] feat: the game session as a crate for every frontend (`talecraft-session`), with a worker thread that speaks JSON
+- [x] fix(godot): denser on a computer; who gives way to whom is written down (UI.md §5.2)
 - [x] fix: pictures are drawn in the background; working one out can be stopped
 - [x] feat: art direction per game (one style, kept looks); Pollinations key and models
 - [x] fix: pictures beside a script's screen, never cropped or shown twice, sized to the window (both clients)
