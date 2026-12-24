@@ -130,6 +130,7 @@ that completes them. Milestones are ordered; items inside a milestone mostly are
 ## M5 — Godot client
 - [x] feat: `talecraft-godot` GDExtension (gdext) linking the core (`TalecraftCore`: version, input placeholder)
 - [x] feat: the game session as a crate for every frontend (`talecraft-session`), with a worker thread that speaks JSON
+- [x] fix: pictures beside a script's screen, never cropped or shown twice, sized to the window (both clients)
 - [x] feat: the Godot client is made for the keyboard on a computer: selection, search, palette, key hints
 - [x] feat: playable Godot client: menu, stories, saves, improvise, narrator setup, game, look; streaming and stop
 - [x] feat: phone layout: one column, actions to tap, panels that slide in, notches and keyboard

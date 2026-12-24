@@ -338,11 +338,11 @@ tc.screen { draw = function(ctx) return { "{red}#{/}[b]" .. n(ctx, "x"), "time "
 	for i in 3:
 		await process_frame
 	check(main.screen._canvas_text.get_parsed_text().begins_with("#[b]0"), "the screen is drawn as it is")
-	check(main.screen._canvas_keys.get_child(0).text == "A  Strike", "its keys are buttons, in order")
+	check(main.screen._canvas_keys.get_child(0).text == "A  Strike", "its keys are there, in order")
 	await fit(WINDOW)
 	check(main.screen._canvas_text.get_theme_font_size("normal_font_size") >= main.text_size, "the screen is large enough to read at once")
 	main.screen._canvas_cells = Vector2i(60, 24) # as if it were a big one
-	main.screen._fit_canvas()
+	main.screen._fit_top()
 	var letters: int = main.screen._canvas_text.get_theme_font_size("normal_font_size")
 	await fit(WINDOW * 2)
 	var larger: int = main.screen._canvas_text.get_theme_font_size("normal_font_size")
@@ -360,6 +360,33 @@ tc.screen { draw = function(ctx) return { "{red}#{/}[b]" .. n(ctx, "x"), "time "
 	await until(func() -> bool: return main.screen._canvas_text.get_parsed_text().begins_with("#[b]2"), "a pressed key")
 	await until(func() -> bool: return not main.screen._canvas_text.get_parsed_text().ends_with("time 0"), "time")
 	check(main.screen._entries.all(func(l: Dictionary) -> bool: return l.kind != "player"), "keys leave no lines in the story")
+	# A picture: beside the screen where there is room, else in the story; never cropped,
+	# never in both places.
+	var file := folder.path_join("picture.png")
+	Image.create(768, 512, false, Image.FORMAT_RGB8).save_png(file)
+	var game: Control = main.screen
+	var drawn := {"kind": "image", "text": "a fighter", "picture": file}
+	game._entries.append(drawn)
+	game._add(drawn)
+	await fit(WINDOW)
+	check(game._scene.is_visible_in_tree() and not game._newest.visible, "a picture goes beside the screen")
+	check(is_equal_approx(snappedf(game._scene.size.x / game._scene.size.y, 0.1), 1.5), "whole, not cropped %s" % game._scene.size)
+	check(game._scene.global_position.x >= game._canvas.get_global_rect().end.x, "next to it, not over it")
+	check(game._scroll.size.y > 200, "the story keeps its room (%d)" % game._scroll.size.y)
+	check_layout("a picture beside a script's screen")
+	await press(KEY_F2)
+	check(main.overlaid() and main._overlays[0].content.custom_minimum_size.x > game._scene.size.x, "F2 shows it large")
+	await press(KEY_ESCAPE)
+	await press(KEY_F3)
+	check(not game._scene.visible and game._newest.visible, "F3 puts it into the story")
+	await press(KEY_F3)
+	await fit(PHONE)
+	check(not game._scene.visible and game._newest.is_visible_in_tree(), "on a phone it is in the story")
+	check(game._newest.size.y <= PHONE.y * 0.43, "and not taller than there is room %s" % game._newest.size)
+	check_layout("a picture on a phone")
+	game.focus_first()
+	for i in 3:
+		await process_frame
 	await press(KEY_TAB)
 	await type("at last")
 	check(main.screen._entry.text == "at last", "in the line, its keys are letters (%s)" % main.screen._entry.text)

@@ -166,9 +166,10 @@ impl App {
     /// Scrolls the transcript `lines` back (towards the start) or, if negative, forward,
     /// on a screen of `area`. Stops at both ends.
     pub fn scroll(&mut self, lines: isize, area: Rect) {
-        let transcript = regions(area, self).transcript;
+        let regions = regions(area, self);
+        let transcript = regions.transcript;
         let width = transcript.width.saturating_sub(2) as usize;
-        let most = transcript_lines(self, width, transcript.height)
+        let most = transcript_lines(self, regions.in_story, width, transcript.height)
             .0
             .len()
             .saturating_sub(transcript.height as usize);
@@ -332,9 +333,12 @@ impl App {
 struct Regions {
     header: Rect,
     panels: Option<Rect>,
-    /// The script's screen. It takes the place of the scene picture.
+    /// The script's screen. The scene picture goes beside it.
     canvas: Option<Rect>,
     scene: Option<Rect>,
+    /// Pictures go into the story: the player wants them there, or a script's screen
+    /// leaves no room beside it.
+    in_story: bool,
     transcript: Rect,
     input: Rect,
     below: Rect,
@@ -343,6 +347,12 @@ struct Regions {
 /// The scene box takes at most this many rows, and needs this much room to appear.
 const SCENE_MAX_ROWS: u16 = 14;
 const SCENE_MIN_BODY: (u16, u16) = (40, 16);
+/// Beside a script's screen it needs at least this many rows to be worth it.
+const SCENE_MIN_ROWS: u16 = 8;
+const BESIDE_MAX_ROWS: u16 = 18;
+/// What a script's screen leaves for the story, and its own least width.
+const STORY_MIN_ROWS: u16 = 8;
+const CANVAS_MIN_WIDTH: u16 = 36;
 
 fn regions(area: Rect, app: &App) -> Regions {
     let [header, body, input, below] = Layout::vertical([
@@ -359,38 +369,96 @@ fn regions(area: Rect, app: &App) -> Regions {
     } else {
         (body, None)
     };
-    let (canvas, left) = match &app.canvas {
-        Some(canvas) => {
-            let rows = (canvas.lines.len() as u16 + 2).min(left.height * 3 / 4);
-            let [top, rest] =
+    let boxed = app.scene.is_some() && !app.inline_pictures && !app.pictures_closed;
+    if let Some(canvas) = &app.canvas {
+        let (canvas, scene, transcript) = beside(left, canvas, boxed);
+        return Regions {
+            header,
+            panels,
+            canvas: Some(canvas),
+            scene,
+            in_story: !app.pictures_closed && scene.is_none(),
+            transcript,
+            input,
+            below,
+        };
+    }
+    let (scene, transcript) =
+        if boxed && left.width >= SCENE_MIN_BODY.0 && left.height >= SCENE_MIN_BODY.1 {
+            let rows = (left.height * 2 / 5).min(SCENE_MAX_ROWS);
+            let [scene, transcript] =
                 Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(left);
-            (Some(top), rest)
-        }
-        None => (None, left),
-    };
-    let (scene, transcript) = if app.scene.is_some()
-        && canvas.is_none()
-        && !app.inline_pictures
-        && !app.pictures_closed
-        && left.width >= SCENE_MIN_BODY.0
-        && left.height >= SCENE_MIN_BODY.1
-    {
-        let rows = (left.height * 2 / 5).min(SCENE_MAX_ROWS);
-        let [scene, transcript] =
-            Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(left);
-        (Some(scene), transcript)
-    } else {
-        (None, left)
-    };
+            (Some(scene), transcript)
+        } else {
+            (None, left)
+        };
     Regions {
         header,
         panels,
-        canvas,
+        canvas: None,
         scene,
+        in_story: app.inline_pictures && !app.pictures_closed,
         transcript,
         input,
         below,
     }
+}
+
+/// Where a script's screen goes, the picture beside it (if `boxed` and there is room), and
+/// the story under them. The story always keeps some lines.
+fn beside(area: Rect, canvas: &Canvas, boxed: bool) -> (Rect, Option<Rect>, Rect) {
+    let room = area
+        .height
+        .saturating_sub(STORY_MIN_ROWS)
+        .max(area.height / 2);
+    let needs = |width: u16| {
+        let keys = keys_lines(canvas, width.saturating_sub(2) as usize).len();
+        (canvas.lines.len() + keys) as u16 + 2
+    };
+    // A picture is three wide to two high, and a cell twice as high as wide.
+    let picture = |rows: u16| rows.saturating_sub(2) * 3 + 2;
+    let own = (canvas_width(canvas) as u16 + 4).max(CANVAS_MIN_WIDTH);
+    let rows = needs(area.width.saturating_sub(picture(needs(own))).max(own))
+        .max((area.height * 2 / 5).min(BESIDE_MAX_ROWS))
+        .min(room);
+    let wide = picture(rows);
+    let beside = boxed && rows >= SCENE_MIN_ROWS && area.width >= own + wide;
+    let rows = if beside {
+        rows
+    } else {
+        needs(area.width).min(room)
+    };
+    let [top, story] = Layout::vertical([Constraint::Length(rows), Constraint::Min(1)]).areas(area);
+    if !beside {
+        return (top, None, story);
+    }
+    let [screen, scene] =
+        Layout::horizontal([Constraint::Min(own), Constraint::Length(wide)]).areas(top);
+    (screen, Some(scene), story)
+}
+
+/// The widest line of a script's screen, in characters.
+fn canvas_width(canvas: &Canvas) -> usize {
+    let width = |line: &Vec<talecraft_core::canvas::Piece>| -> usize {
+        line.iter().map(|piece| piece.text.chars().count()).sum()
+    };
+    canvas.lines.iter().map(width).max().unwrap_or(0)
+}
+
+/// The keys of a script's screen, in as many lines as they need.
+fn keys_lines(canvas: &Canvas, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for (key, what) in &canvas.keys {
+        let key = format!("[{key}] {what}");
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 2 + key.chars().count() <= width => {
+                line.push_str("  ");
+                line.push_str(&key);
+            }
+            _ => lines.push(key),
+        }
+    }
+    lines
 }
 
 /// Where the scene picture goes on a screen of `area` (inside its box), or `None` when
@@ -428,7 +496,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     if let (Some(area), Some(canvas)) = (r.canvas, &app.canvas) {
         render_canvas(frame, area, canvas, app.plays());
     }
-    render_transcript(frame, r.transcript, app);
+    render_transcript(frame, r.transcript, r.in_story, app);
     app.line.render_box(frame, r.input);
     let text = app.line.text();
     let left = match &app.busy {
@@ -447,21 +515,20 @@ pub fn render(frame: &mut Frame, app: &App) {
 
 /// A script's screen: its text in the middle, its keys under it.
 fn render_canvas(frame: &mut Frame, area: Rect, canvas: &Canvas, plays: bool) {
-    let keys = format!(" {} ", canvas.keys_line());
-    let block = Block::bordered()
-        .border_style(if plays {
-            Style::default().fg(Color::Yellow)
-        } else {
-            dim()
-        })
-        .title_bottom(Line::styled(keys, dim()).centered());
+    let block = Block::bordered().border_style(if plays {
+        Style::default().fg(Color::Yellow)
+    } else {
+        dim()
+    });
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let width = |line: &Vec<talecraft_core::canvas::Piece>| -> usize {
-        line.iter().map(|piece| piece.text.chars().count()).sum()
-    };
+    let keys = keys_lines(canvas, inner.width as usize);
+    let [inner, under] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(keys.len() as u16)]).areas(inner);
+    let keys: Vec<Line> = keys.into_iter().map(|k| Line::styled(k, dim())).collect();
+    frame.render_widget(Paragraph::new(keys).centered(), under);
     // Centred as a whole, so that columns stay under each other.
-    let widest = canvas.lines.iter().map(width).max().unwrap_or(0) as u16;
+    let widest = canvas_width(canvas) as u16;
     let side = inner.width.saturating_sub(widest) / 2;
     let middle = Rect {
         x: inner.x + side,
@@ -523,13 +590,15 @@ pub struct InlinePicture {
 
 /// The pictures to draw into the transcript of a screen of `area`, as scrolled.
 pub fn inline_pictures(area: Rect, app: &App) -> Vec<InlinePicture> {
-    let transcript = regions(area, app).transcript;
+    let regions = regions(area, app);
+    let transcript = regions.transcript;
     let inner = Rect {
         x: transcript.x + 1,
         width: transcript.width.saturating_sub(2),
         ..transcript
     };
-    let (lines, pictures) = transcript_lines(app, inner.width as usize, inner.height);
+    let (lines, pictures) =
+        transcript_lines(app, regions.in_story, inner.width as usize, inner.height);
     let start = first_line(app, lines.len(), inner.height as usize) as i64;
     pictures
         .into_iter()
@@ -562,6 +631,7 @@ fn picture_size(pixels: (u32, u32), width: u16, height: u16) -> ratatui::layout:
 #[allow(clippy::type_complexity)]
 fn transcript_lines(
     app: &App,
+    in_story: bool,
     width: usize,
     height: u16,
 ) -> (
@@ -588,8 +658,7 @@ fn transcript_lines(
             EntryKind::Image => ("🖼 ", dim()),
         };
         if let Some((_, pixels)) = &entry.picture
-            && app.inline_pictures
-            && !app.pictures_closed
+            && in_story
         {
             let size = picture_size(*pixels, width as u16, height);
             pictures.push((lines.len(), i, size));
@@ -605,13 +674,13 @@ fn transcript_lines(
     (lines, pictures)
 }
 
-fn render_transcript(frame: &mut Frame, area: Rect, app: &App) {
+fn render_transcript(frame: &mut Frame, area: Rect, in_story: bool, app: &App) {
     let inner = Rect {
         x: area.x + 1,
         width: area.width.saturating_sub(2),
         ..area
     };
-    let (lines, _) = transcript_lines(app, inner.width as usize, inner.height);
+    let (lines, _) = transcript_lines(app, in_story, inner.width as usize, inner.height);
     let height = inner.height as usize;
     let start = first_line(app, lines.len(), height);
     let visible: Vec<Line> = lines.into_iter().skip(start).take(height).collect();
