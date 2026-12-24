@@ -88,6 +88,13 @@ impl TalecraftCore {
         json.map_or_else(GString::new, |json| GString::from(json.as_str()))
     }
 
+    /// Ends the game, saving it, before the window closes. Asking anything after starts
+    /// nothing.
+    #[func]
+    fn close(&mut self) {
+        self.worker = None;
+    }
+
     /// Stops the narrator: the turn it is writing never happened.
     #[func]
     fn stop(&self) {

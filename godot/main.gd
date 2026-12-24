@@ -230,6 +230,9 @@ func toast(text: String) -> void:
 
 
 func _notification(what: int) -> void:
+	# The game ends and is saved before the program does: its thread must not outlive it.
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		core.close()
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and screen != null:
 		if overlaid():
 			close_overlay()

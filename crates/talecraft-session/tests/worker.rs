@@ -162,6 +162,40 @@ async fn an_evening_with_the_worker() {
         name: "nowhere".into(),
     });
     assert!(matches!(next(&worker).await, Event::Error { .. }));
+
+    // Closing the window in the game: it ends, saved, before the worker is gone; the program
+    // can then exit without its thread still running.
+    worker.ask(Ask::Key { key: "x".into() });
+    let saves = home.path().join("saves");
+    let newest = || {
+        let files = walk(&saves);
+        files
+            .iter()
+            .filter_map(|f| f.metadata().ok()?.modified().ok())
+            .max()
+    };
+    let before = newest();
+    let closing = std::time::Instant::now();
+    drop(worker);
+    assert!(
+        closing.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        closing.elapsed()
+    );
+    assert!(newest() >= before);
+}
+
+fn walk(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
 }
 
 #[test]
