@@ -19,8 +19,11 @@ use crate::state::State;
 pub const FORMAT: u32 = 1;
 /// The name of the save written after every turn.
 pub const AUTOSAVE: &str = "autosave";
-/// The last autosave of an earlier playthrough, kept when a new game starts.
+/// The last autosave of the playthrough before, kept when a new game starts. The ones
+/// before that are `previous-2`, `previous-3`...
 pub const PREVIOUS: &str = "previous";
+/// How many earlier playthroughs are kept besides `previous`.
+const EARLIER: usize = 9;
 
 /// Everything needed to resume a game.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +149,41 @@ pub fn write(dir: &Path, name: &str, save: &SaveFile) -> Result<PathBuf, String>
     fs::write(&temp, text).map_err(|e| format!("{}: {e}", temp.display()))?;
     fs::rename(&temp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
+}
+
+/// Puts the autosave aside as `previous`, because another playthrough is about to write
+/// its own. The playthroughs before it are kept too. With too many, the shortest goes:
+/// starting over a few times must never cost a long game.
+pub fn keep_autosave(dir: &Path) -> Result<(), String> {
+    let file = |name: &str| dir.join(format!("{name}.json"));
+    let (autosave, previous) = (file(AUTOSAVE), file(PREVIOUS));
+    if !autosave.exists() {
+        return Ok(());
+    }
+    let rename = |from: &Path, to: &Path| {
+        fs::rename(from, to).map_err(|e| format!("{}: {e}", from.display()))
+    };
+    let contained = match (read(&autosave), read(&previous)) {
+        (Ok(autosave), Ok(previous)) => autosave.log.contains(&previous.log),
+        _ => false,
+    };
+    if previous.exists() && !contained {
+        let slots: Vec<PathBuf> = (2..EARLIER + 2)
+            .map(|n| file(&format!("{PREVIOUS}-{n}")))
+            .collect();
+        match slots.iter().find(|slot| !slot.exists()) {
+            Some(free) => rename(&previous, free)?,
+            None => {
+                // What can't be read counts as long: it is not ours to throw away.
+                let turns = |path: &PathBuf| read(path).map_or(usize::MAX, |s| s.log.len());
+                let shortest = slots.iter().min_by_key(|slot| turns(slot));
+                if let Some(slot) = shortest.filter(|slot| turns(slot) <= turns(&previous)) {
+                    rename(&previous, slot)?;
+                }
+            }
+        }
+    }
+    rename(&autosave, &previous)
 }
 
 /// Reads a save file.
