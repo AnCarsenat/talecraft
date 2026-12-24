@@ -35,6 +35,13 @@ func setup(main_: Control, items: Array) -> void:
 	_fill()
 
 
+# Starts with this typed, as if it had been.
+func look_for(text: String) -> void:
+	_find.text = text
+	_find.caret_column = text.length()
+	_fill()
+
+
 func keys() -> String:
 	return "↑ ↓ choose  ·  Enter do it  ·  type to find  ·  Esc close"
 

@@ -58,6 +58,10 @@ func type(text: String) -> void:
 	await process_frame
 
 
+func keys_said() -> String:
+	return main._keys.text
+
+
 func focused() -> Control:
 	return root.gui_get_focus_owner()
 
@@ -135,6 +139,38 @@ func keys_only() -> void:
 	check(not main.overlaid(), "and closes")
 	await process_frame
 	check(focused() == game._entry, "the line is ready again")
+
+	# Tab goes from part to part, and back with Shift; each part has its own keys.
+	var parts := []
+	for i in 5:
+		await press(KEY_TAB)
+		parts.append(game.Region.keys()[game._region_of(focused())])
+	check(parts == ["ACTIONS", "STORY", "PANELS", "BAR", "LINE"], "Tab goes round the parts %s" % [parts])
+	await press(KEY_TAB, true)
+	check(game._region_of(focused()) == game.Region.BAR, "Shift+Tab goes back")
+	await press(KEY_RIGHT)
+	check(focused().text == "More", "arrows move along the bar (%s)" % focused().text)
+	await press(KEY_ENTER)
+	check(game._more.visible, "Enter opens More")
+	game._more.hide()
+	focused().grab_focus()
+	await press(KEY_TAB, true)
+	check(game._region_of(focused()) == game.Region.PANELS and game._ring.visible, "the panels, with a ring around")
+	var first: String = focused().text
+	await press(KEY_DOWN)
+	check(focused().text != first and focused().is_in_group("panel_lines"), "arrows go from line to line")
+	var lines: Array = game._panel_lines()
+	lines.filter(func(l: Label) -> bool: return l.text.contains("brass lamp"))[0].grab_focus()
+	await press(KEY_ENTER)
+	check(main.overlaid() and main._overlays[0].content._find.text == "brass lamp", "Enter lists what can be done with it")
+	await press(KEY_ESCAPE)
+	await process_frame
+	game._scroll.grab_focus()
+	game._scroll.scroll_vertical = 0
+	await press(KEY_END)
+	check(game._scroll.scroll_vertical >= 0 and keys_said().contains("scroll"), "the story scrolls with the keys")
+	await press(KEY_ESCAPE)
+	check(focused() == game._entry, "Esc: back to the line")
 	await press(KEY_ESCAPE)
 	await until(func() -> bool: return main.screen.get_script() == main.MenuScreen and main.menu.last != null, "Esc leaves")
 	for i in 3:
