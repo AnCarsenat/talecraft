@@ -841,6 +841,7 @@ fn play_in_tui(
         app.push(kind, &text);
     }
     let mut session = OnScreen(prepared.session(runtime, options, usize::MAX));
+    session.0.draw_later(true);
     app.set_panels(session.0.panels());
     app.set_canvas(session.0.canvas());
     app.set_inline_pictures(session.0.inline_pictures());
@@ -1521,6 +1522,19 @@ impl talecraft_tui::Driver for OnScreen<'_> {
 
     fn complete(&mut self, input: &str) -> Vec<talecraft_core::game::Completion> {
         self.0.complete(input)
+    }
+
+    fn waiting(&self) -> bool {
+        self.0.drawing()
+    }
+
+    fn arrived(&mut self, app: &mut App) {
+        for (kind, text) in self.0.drawn() {
+            match self.0.picture(kind) {
+                Some(file) => app.push_image(file, &text),
+                None => app.push(kind, &text),
+            }
+        }
     }
 }
 

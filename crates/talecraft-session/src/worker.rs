@@ -494,6 +494,7 @@ impl Desk {
         let choices = prepared.choices.clone();
         let opening = prepared.opening(notes.into_iter().flatten());
         let mut session = prepared.session(runtime, &self.options, usize::MAX);
+        session.draw_later(true);
         let mut screen = show(&mut session, opening, &choices);
         screen.fresh = true;
         if let Some(line) = &first {
@@ -564,16 +565,21 @@ impl Desk {
         session.finish();
     }
 
-    /// The next thing asked for in a game. Meanwhile, shows what Claude Code does to it, if
-    /// it was opened in a window. `None`: the frontend is gone.
+    /// The next thing asked for in a game. Meanwhile, shows pictures as they are drawn, and
+    /// what Claude Code does to the game if it was opened in a window. `None`: the frontend
+    /// is gone.
     fn next(&self, session: &mut Session<'_>) -> Option<Ask> {
         loop {
-            if !session.claude_is_open() {
+            if !session.claude_is_open() && !session.drawing() {
                 return self.inbox.recv().ok();
             }
+            let mut news = session.drawn();
             if let Some(text) = session.claude_news() {
+                news.push((EntryKind::System, text));
+            }
+            if !news.is_empty() {
                 let choices = session.choices().to_vec();
-                let screen = show(session, vec![(EntryKind::System, text)], &choices);
+                let screen = show(session, news, &choices);
                 self.tell(Event::Played { screen });
             }
             match self.inbox.recv_timeout(LISTEN) {
