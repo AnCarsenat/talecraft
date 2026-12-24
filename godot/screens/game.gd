@@ -58,7 +58,8 @@ var _live: RichTextLabel
 # them shows.
 var _scene: TextureRect
 var _newest: TextureRect
-var _picture_closed := false
+# Pictures hidden (F3): each is then a line in the story. A new picture shows them again.
+var _pictures_hidden := false
 # What the bar, the actions and the line take of the height, once laid out.
 var _rest := 0.0
 var _bar_height := 56.0
@@ -198,6 +199,16 @@ func redraw() -> void:
 	_scene.gui_input.connect(_on_picture.bind(_scene))
 	_scene.focus_mode = Control.FOCUS_ALL if main.keyboard else Control.FOCUS_NONE
 	_scene.hide()
+	var close := Button.new()
+	close.text = "×"
+	close.tooltip_text = "Hide pictures (F3)"
+	close.accessibility_name = "Hide pictures"
+	close.theme_type_variation = "Chip"
+	close.focus_mode = Control.FOCUS_NONE
+	close.custom_minimum_size = Vector2(Style.TOUCH, Style.TOUCH)
+	close.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 6)
+	close.pressed.connect(_toggle_picture)
+	_scene.add_child(close)
 	top.add_child(_scene)
 	main_column.add_child(_margins(top, 0))
 	_scroll = ScrollContainer.new()
@@ -274,9 +285,12 @@ func _bar(c: Dictionary) -> Control:
 	_more = more.get_popup()
 	for command: Array in COMMANDS:
 		_more.add_item(command[0] + ("   " + command[2] if main.keyboard and command[2] else ""))
+	_more.add_item("Hide pictures" + ("   F3" if main.keyboard else ""))
 	_more.add_item("Look")
 	_more.index_pressed.connect(func(index: int) -> void:
 		if index == COMMANDS.size():
+			_toggle_picture()
+		elif index == COMMANDS.size() + 1:
 			main.open_look()
 		else:
 			_say(COMMANDS[index][1]))
@@ -345,7 +359,7 @@ func keys() -> String:
 		Region.STORY:
 			return "↑ ↓ scroll  ·  Home End start, end  ·  %sEsc back" % tab
 		Region.PICTURE:
-			return "Enter show it large  ·  F3 move it  ·  %sEsc back" % tab
+			return "Enter show it large  ·  F3 hide pictures  ·  %sEsc back" % tab
 		Region.PANELS:
 			return "↑ ↓ choose  ·  Enter what can be done with it  ·  %sEsc back" % tab
 		Region.BAR:
@@ -525,8 +539,7 @@ func everything() -> Array:
 	items.append(["Write the story into a file", "", _say.bind("/transcript html")])
 	if is_instance_valid(_newest):
 		items.append(["Look at the picture", "F2", _enlarge.bind(_newest)])
-		if _canvas.visible:
-			items.append(["Show the picture beside the game" if _picture_closed else "Put the picture into the story", "F3", _toggle_picture])
+		items.append(["Show pictures" if _pictures_hidden else "Hide pictures", "F3", _toggle_picture])
 	if main.compact:
 		items.append(["Show the panels", "", _open_drawer])
 	items.append(["Leave the game", "Esc", func() -> void: main.ask({"do": "leave"})])
@@ -556,8 +569,13 @@ func _add(line: Dictionary, at_once := false) -> void:
 		_scene.texture = entry.texture
 		_scene.accessibility_name = line.text
 		_scene.tooltip_text = line.text
+		# Where it is when pictures are hidden: a line that says what it shows.
+		var caption := Style.label("🖼 %s  (F3 shows pictures)" % line.text, "small", main.colours(), main.text_size)
+		caption.hide()
+		_story.add_child(caption)
+		entry.set_meta("caption", caption)
 		if not at_once:
-			_picture_closed = false
+			_pictures_hidden = false
 		_fit_top()
 	if main.motion and not at_once:
 		entry.modulate.a = 0.0
@@ -658,9 +676,11 @@ func _fit_top() -> void:
 	for child in _story.get_children():
 		if child is TextureRect and child.texture != null:
 			_fit_picture(child, Vector2(room, size.y * 0.42))
+			child.visible = not _pictures_hidden
+			child.get_meta("caption").visible = _pictures_hidden
 	var above := _room_above()
 	var beside := false
-	if _canvas.visible and _newest != null and is_instance_valid(_newest) and not main.compact and not _picture_closed:
+	if _canvas.visible and _newest != null and is_instance_valid(_newest) and not main.compact and not _pictures_hidden:
 		_fit_picture(_scene, Vector2(room * 0.45, minf(clampf(size.y * 0.36, 160.0, 460.0), above)))
 		var left := room - _scene.custom_minimum_size.x - 16.0
 		# Only where the screen's text stays as large as it would be without.
@@ -670,7 +690,9 @@ func _fit_top() -> void:
 			room = left
 	_scene.visible = beside
 	if is_instance_valid(_newest):
-		_newest.visible = not beside
+		_newest.visible = not beside and not _pictures_hidden
+	if _more != null:
+		_more.set_item_text(COMMANDS.size(), ("Show pictures" if _pictures_hidden else "Hide pictures") + ("   F3" if main.keyboard else ""))
 	if _canvas.visible:
 		_fit_canvas(room, above)
 
@@ -748,8 +770,12 @@ func _enlarge(view: TextureRect) -> void:
 	_fit_picture(large, main.size * 0.88)
 
 
+# F3: hides the pictures, or shows them again.
 func _toggle_picture() -> void:
-	_picture_closed = not _picture_closed
+	_pictures_hidden = not _pictures_hidden
+	var focused := get_viewport().gui_get_focus_owner()
+	if _pictures_hidden and focused is TextureRect:
+		focus_first()
 	_fit_top()
 
 
