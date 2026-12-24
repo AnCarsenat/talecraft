@@ -18,6 +18,7 @@ use talecraft_core::walk::PLAYER;
 use talecraft_mcp::Hub;
 use talecraft_script::{LuaHost, Scripts, rules};
 
+pub mod changes;
 pub mod claude;
 mod made;
 mod session;

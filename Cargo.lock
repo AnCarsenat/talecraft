@@ -3892,6 +3892,7 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+ "similar",
  "talecraft-ai",
  "talecraft-core",
  "talecraft-mcp",

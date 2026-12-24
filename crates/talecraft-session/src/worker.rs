@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use talecraft_ai::config::{Config, Kind, ProfileSpec};
@@ -22,6 +23,9 @@ use crate::{
     has_key, latest_playable, on_path, open_game, open_library, prepare, prepare_from_save,
     profile_label, runtime, scenario_exists,
 };
+
+/// How often to look whether Claude Code, in its window, is done.
+const LISTEN: Duration = Duration::from_millis(700);
 
 /// What a frontend can ask for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -504,7 +508,7 @@ impl Desk {
             screen,
         });
         let mut first = first.map(|line| Ask::Say { line });
-        while let Some(ask) = first.take().or_else(|| self.inbox.recv().ok()) {
+        while let Some(ask) = first.take().or_else(|| self.next(&mut session)) {
             match ask {
                 Ask::Say { line } => {
                     self.stop.store(false, Ordering::Relaxed);
@@ -558,6 +562,26 @@ impl Desk {
             }
         }
         session.finish();
+    }
+
+    /// The next thing asked for in a game. Meanwhile, shows what Claude Code does to it, if
+    /// it was opened in a window. `None`: the frontend is gone.
+    fn next(&self, session: &mut Session<'_>) -> Option<Ask> {
+        loop {
+            if !session.claude_is_open() {
+                return self.inbox.recv().ok();
+            }
+            if let Some(text) = session.claude_news() {
+                let choices = session.choices().to_vec();
+                let screen = show(session, vec![(EntryKind::System, text)], &choices);
+                self.tell(Event::Played { screen });
+            }
+            match self.inbox.recv_timeout(LISTEN) {
+                Ok(ask) => return Some(ask),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
     }
 
     fn narrators(&self, runtime: &Runtime) {
