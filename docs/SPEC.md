@@ -1124,6 +1124,11 @@ As built (opt-in, `[image]` in the config, set with `/images <provider|off>`):
   that into a picture through the art direction, outside the story. Anything else typed after it
   is drawn as typed, in the game's style. If the model doesn't answer, the last message is drawn.
 - Every image carries what it shows as alt text (the text fallback), without the style.
+- **Nothing waits for a picture.** Working one out (the art direction's request) can be stopped
+  like a turn (`Esc`, Stop). Drawing it can take a minute, so the terminal and the Godot client
+  draw in the background: `(Drawing: …)` shows at once, play goes on, and the picture appears
+  when it is ready. The narrator's `illustrate` tool only plans the picture; its turn doesn't wait
+  either. Line mode (`--plain`) waits, as there is nowhere to show it later.
 
 **Claude Code sessions.** The narrator keeps **one Claude Code session per game**:
 - The first turn starts `claude -p --input-format stream-json --output-format stream-json`

@@ -64,20 +64,20 @@ pub struct Picture {
 impl Narrator {
     /// Works out a picture, and keeps the game's art direction up to date. The narrator's
     /// model is asked only when the picture needs choices made: a style, a look, or what
-    /// of a moment to show.
+    /// of a moment to show. `None`: the player stopped it.
     pub async fn picture(
         &mut self,
         game: &mut Game,
         player: &str,
         wanted: Wanted,
-    ) -> (Picture, Usage) {
+    ) -> (Option<Picture>, Usage) {
         let ready = |art: &Art, shows: &[String]| {
             !art.style.is_empty() && shows.iter().all(|name| look_of(art, name).is_some())
         };
         match &wanted {
-            Wanted::Exact(text) => return (compose(game.art(), text, &[]), Usage::default()),
+            Wanted::Exact(text) => return (Some(compose(game.art(), text, &[])), Usage::default()),
             Wanted::Narrator { picture, shows } if ready(game.art(), shows) => {
-                return (compose(game.art(), picture, shows), Usage::default());
+                return (Some(compose(game.art(), picture, shows)), Usage::default());
             }
             _ => {}
         }
@@ -85,6 +85,7 @@ impl Narrator {
         let reply = self.ask_aside(&request).await;
         let (text, usage) = match reply {
             Ok(reply) => (reply.text, reply.usage),
+            Err(crate::provider::ProviderError::Stopped) => return (None, Usage::default()),
             Err(_) => (String::new(), Usage::default()),
         };
         let answer = crate::text_tools::read_json(strip_fence(&text)).unwrap_or(Value::Null);
@@ -123,7 +124,7 @@ impl Narrator {
             }
             (None, _) => clip(&game.situation(player), 400),
         };
-        (compose(game.art(), &picture, &shows), usage)
+        (Some(compose(game.art(), &picture, &shows)), usage)
     }
 
     fn direction(&self, game: &Game, player: &str, wanted: &Wanted) -> ChatRequest {

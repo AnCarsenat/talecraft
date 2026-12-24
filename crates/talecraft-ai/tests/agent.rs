@@ -1071,8 +1071,12 @@ async fn the_narrator_illustrates_scenes_when_images_are_on() {
         .turn(&mut game, "ana", &story("look"))
         .await
         .unwrap();
-    assert_eq!(turn.images.len(), 1);
-    assert_eq!(turn.images[0].1, "A long low hall in lamplight");
+    assert_eq!(turn.pictures.len(), 1, "to be drawn by the frontend");
+    assert_eq!(turn.pictures[0].caption, "A long low hall in lamplight");
+    assert_eq!(
+        turn.pictures[0].prompt,
+        "woodcut, two colours. A long low hall in lamplight"
+    );
     assert_eq!(turn.narration, "The hall stretches away.");
     assert_eq!(game.art().style, "woodcut, two colours");
     let picture = mock.requests()[1].messages[1].content.clone();
@@ -1080,7 +1084,6 @@ async fn the_narrator_illustrates_scenes_when_images_are_on() {
         picture.contains("what the narrator wants shown: a long low hall"),
         "{picture}"
     );
-    assert!(turn.images[0].0.is_file());
     assert!(
         mock.requests()[0]
             .tools

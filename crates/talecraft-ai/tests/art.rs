@@ -55,6 +55,7 @@ async fn the_first_picture_chooses_a_style_and_looks_that_the_others_keep() {
     );
     let moment = Wanted::Moment(game.last_messages(6));
     let (first, _) = narrator.picture(&mut game, "ana", moment).await;
+    let first = first.expect("a picture");
     assert_eq!(
         first.prompt,
         "gouache, warm dusk palette, soft edges. A baker hands a paper bag across her counter \
@@ -69,6 +70,7 @@ async fn the_first_picture_chooses_a_style_and_looks_that_the_others_keep() {
     assert!(asked.contains("Style: (none yet: choose one)"), "{asked}");
 
     let (second, _) = narrator.picture(&mut game, "ana", Wanted::Scene).await;
+    let second = second.expect("a picture");
     assert!(
         second.prompt.starts_with("gouache, warm dusk palette"),
         "the style stays"
@@ -101,6 +103,7 @@ async fn the_narrators_pictures_need_no_question_once_everyone_has_a_look() {
     let (first, _) = narrator
         .picture(&mut game, "ana", asks("Tess fixes the ferry.", &["Tess"]))
         .await;
+    let first = first.expect("a picture");
     assert!(first.prompt.contains("ink and watercolour") && first.prompt.contains("red overalls"));
     let (second, used) = narrator
         .picture(
@@ -109,6 +112,7 @@ async fn the_narrators_pictures_need_no_question_once_everyone_has_a_look() {
             asks("Tess waves from the deck.", &["tess"]),
         )
         .await;
+    let second = second.expect("a picture");
     assert_eq!(
         second.prompt,
         "ink and watercolour. Tess waves from the deck. woman of 27, grease on her hands, red overalls"
@@ -126,11 +130,13 @@ async fn what_the_player_types_is_drawn_as_typed_in_the_games_style() {
     let (plain, _) = narrator
         .picture(&mut game, "ana", Wanted::Exact("a red door".into()))
         .await;
+    let plain = plain.expect("a picture");
     assert_eq!(plain.prompt, "a red door");
     game.art_mut().style = "pixel art".into();
     let (styled, _) = narrator
         .picture(&mut game, "ana", Wanted::Exact("a red door".into()))
         .await;
+    let styled = styled.expect("a picture");
     assert_eq!(styled.prompt, "pixel art. a red door");
     assert!(mock.requests().is_empty());
 }
@@ -141,6 +147,7 @@ async fn without_an_answer_the_last_message_is_drawn() {
     game.record_turn("ana", "I wait", "The ferry horn sounds.", Vec::new());
     let moment = Wanted::Moment(game.last_messages(6));
     let (picture, _) = narrator.picture(&mut game, "ana", moment).await;
+    let picture = picture.expect("a picture");
     assert_eq!(picture.prompt, "The ferry horn sounds");
     assert!(game.art().style.is_empty(), "nothing was chosen");
 }

@@ -55,6 +55,8 @@ impl Prepared {
             files: Snapshot::default(),
             changes: Vec::new(),
             visit: None,
+            drawings: Vec::new(),
+            draw_later: false,
         }
         .reading_files()
     }
@@ -101,6 +103,11 @@ pub struct Session<'a> {
     changes: Vec<Change>,
     /// Claude Code, open in a window of its own.
     visit: Option<Visit>,
+    /// Pictures being drawn, and what each shows.
+    drawings: Vec<(tokio::task::JoinHandle<Result<PathBuf, String>>, String)>,
+    /// Whether pictures appear when they are ready ([`Session::drawn`]) instead of the
+    /// line waiting for them.
+    draw_later: bool,
 }
 
 /// What `!usage` and `!logs` show: tokens per model, and the last narrator turns.
@@ -287,37 +294,104 @@ impl Session<'_> {
     }
 
     /// `/illustrate`: draws what just happened, where the player is, or what they say.
-    fn illustrate(&mut self, subject: &Subject) -> (EntryKind, String) {
+    ///
+    /// Working out the picture can be stopped like a turn; drawing it doesn't hold up the
+    /// game when the frontend shows pictures as they come ([`Session::draw_later`]).
+    fn illustrate(
+        &mut self,
+        subject: &Subject,
+        follow: Option<Follow<'_>>,
+    ) -> Vec<(EntryKind, String)> {
+        let off = || vec![(EntryKind::System, IMAGES_OFF.to_owned())];
         let Some(narrator) = self.narrator.as_deref_mut() else {
-            return (EntryKind::System, IMAGES_OFF.to_owned());
+            return off();
         };
         if narrator.images().is_none() {
-            return (EntryKind::System, IMAGES_OFF.to_owned());
+            return off();
         }
         let wanted = match subject {
-            Subject::Style(style) => return (EntryKind::System, self.art_style(style.as_deref())),
+            Subject::Style(style) => {
+                return vec![(EntryKind::System, self.art_style(style.as_deref()))];
+            }
             Subject::Last(n) => Wanted::Moment(self.game.last_messages(*n)),
             Subject::Scene => Wanted::Scene,
             Subject::Prompt(text) => Wanted::Exact(text.clone()),
         };
+        let live = follow.is_some().then(|| narrator.live());
         let planned = narrator.picture(self.game, PLAYER, wanted);
-        let (picture, usage) = self.runtime.block_on(planned);
+        let (picture, usage) = until_stopped(self.runtime, live, follow, planned);
         self.dev.count(&narrator.label(), &usage);
+        let Some(picture) = picture else {
+            return vec![(EntryKind::System, "(Stopped: nothing is drawn.)".to_owned())];
+        };
         self.dev.record(format!("picture: {}", picture.prompt));
         self.autosave();
-        let Some(narrator) = self.narrator.as_deref() else {
-            return (EntryKind::System, IMAGES_OFF.to_owned());
+        self.draw(picture)
+    }
+
+    /// Draws a picture: now, or in the background when pictures are shown as they come.
+    /// Returns what to show now.
+    fn draw(&mut self, picture: talecraft_ai::art::Picture) -> Vec<(EntryKind, String)> {
+        let images = self.narrator.as_deref().and_then(Narrator::images).cloned();
+        let Some(images) = images else {
+            return Vec::new();
         };
-        let Some(images) = narrator.images() else {
-            return (EntryKind::System, IMAGES_OFF.to_owned());
-        };
-        match self.runtime.block_on(images.generate(&picture.prompt)) {
-            Ok(file) => {
-                self.pictures.push_back(file);
-                (EntryKind::Image, picture.caption)
-            }
-            Err(e) => (EntryKind::System, format!("Could not draw it: {e}")),
+        let task = self
+            .runtime
+            .spawn(async move { images.generate(&picture.prompt).await });
+        self.drawings.push((task, picture.caption.clone()));
+        if self.draw_later {
+            vec![(
+                EntryKind::System,
+                format!("(Drawing: {}…)", picture.caption),
+            )]
+        } else {
+            self.wait_for_drawings()
         }
+    }
+
+    /// Shows pictures as they are ready, from now on: lines don't wait for them. The
+    /// frontend asks [`Session::drawn`] now and then while [`Session::drawing`].
+    pub fn draw_later(&mut self, later: bool) {
+        self.draw_later = later;
+    }
+
+    /// Whether pictures are being drawn.
+    pub fn drawing(&self) -> bool {
+        !self.drawings.is_empty()
+    }
+
+    /// The pictures that are ready, to show (each takes its file from [`Session::picture`]).
+    pub fn drawn(&mut self) -> Vec<(EntryKind, String)> {
+        let (done, left) = std::mem::take(&mut self.drawings)
+            .into_iter()
+            .partition(|(task, _)| task.is_finished());
+        self.drawings = left;
+        self.show_drawings(done)
+    }
+
+    /// Waits for every picture being drawn.
+    fn wait_for_drawings(&mut self) -> Vec<(EntryKind, String)> {
+        let all = std::mem::take(&mut self.drawings);
+        self.show_drawings(all)
+    }
+
+    fn show_drawings(
+        &mut self,
+        drawings: Vec<(tokio::task::JoinHandle<Result<PathBuf, String>>, String)>,
+    ) -> Vec<(EntryKind, String)> {
+        let mut entries = Vec::new();
+        for (task, caption) in drawings {
+            match self.runtime.block_on(task) {
+                Ok(Ok(file)) => {
+                    self.pictures.push_back(file);
+                    entries.push((EntryKind::Image, caption));
+                }
+                Ok(Err(e)) => entries.push((EntryKind::System, format!("Could not draw it: {e}"))),
+                Err(e) => entries.push((EntryKind::System, format!("Could not draw it: {e}"))),
+            }
+        }
+        entries
     }
 
     /// `/illustrate style`: what the game's pictures look like; `/illustrate style <what>`
@@ -1058,7 +1132,7 @@ impl Session<'_> {
             Reply::Model(choice) => vec![(EntryKind::System, self.switch_model(choice))],
             Reply::Recap => vec![self.recap()],
             Reply::Transcript(format) => vec![(EntryKind::System, self.transcript(&format))],
-            Reply::Illustrate(subject) => vec![self.illustrate(&subject)],
+            Reply::Illustrate(subject) => self.illustrate(&subject, follow),
             Reply::Images(choice) => vec![(EntryKind::System, self.set_images(choice))],
             Reply::Dev { name, args } => vec![(EntryKind::System, self.dev_command(&name, &args))],
             Reply::Context => vec![(
@@ -1114,9 +1188,8 @@ impl Session<'_> {
         if self.show_tools {
             entries.extend(turn.tool_lines.into_iter().map(|l| (EntryKind::Tool, l)));
         }
-        for (file, alt) in turn.images {
-            entries.push((EntryKind::Image, alt));
-            self.pictures.push_back(file);
+        for picture in turn.pictures {
+            entries.extend(self.draw(picture));
         }
         for line in turn.checks {
             entries.push((EntryKind::System, line));
@@ -1234,6 +1307,32 @@ fn logged_turn(
         Err(e) => dev.record(format!("{label} · {seconds:.1} s · error: {e}")),
     }
     result
+}
+
+/// Runs `work` until it is done or the player stops it (`follow` returns `true`).
+fn until_stopped<T>(
+    runtime: &tokio::runtime::Runtime,
+    live: Option<talecraft_ai::live::Live>,
+    follow: Option<Follow<'_>>,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    runtime.block_on(async {
+        let (Some(follow), Some(live)) = (follow, live) else {
+            return work.await;
+        };
+        let mut work = std::pin::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut work => return done,
+                () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                    if follow("") {
+                        live.stop();
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// What `/illustrate` and `/images` say while images are off.

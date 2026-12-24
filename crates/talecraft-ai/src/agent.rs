@@ -62,8 +62,9 @@ pub struct TurnResult {
     pub checks: Vec<String>,
     /// Numbered choices offered for the player's next move (`offer_choices`).
     pub choices: Vec<String>,
-    /// Images drawn this turn (`illustrate`): the file and its prompt (the alt text).
-    pub images: Vec<(std::path::PathBuf, String)>,
+    /// Pictures to draw for this turn (`illustrate`): the frontend draws them, without
+    /// holding up the game.
+    pub pictures: Vec<crate::art::Picture>,
     /// What the mechanics did as the turn ended (hunger, poison, clocks), to show after
     /// the narration.
     pub events: Vec<String>,
@@ -437,7 +438,7 @@ impl Narrator {
         let mut agent_runs = 0;
         let mut checks = Vec::new();
         let mut choices: Vec<String> = Vec::new();
-        let mut images: Vec<(std::path::PathBuf, String)> = Vec::new();
+        let mut pictures: Vec<crate::art::Picture> = Vec::new();
         let mut voices = Vec::new();
         let mut save = None;
 
@@ -533,10 +534,7 @@ impl Narrator {
                     });
                     continue;
                 }
-                if call.name == "illustrate"
-                    && !read_only
-                    && let Some(generator) = self.images.clone()
-                {
+                if call.name == "illustrate" && !read_only && self.images.is_some() {
                     let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
                     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
                     let picture = text("picture")
@@ -552,19 +550,18 @@ impl Narrator {
                     let (planned, used) = self.picture(game, player, wanted).await;
                     usage.input += used.input;
                     usage.output += used.output;
-                    let message = match generator.generate(&planned.prompt).await {
-                        Ok(file) => {
+                    // The frontend draws it while the story goes on: a picture can take a
+                    // minute, and nothing should wait for it.
+                    let message = match planned {
+                        Some(planned) => {
                             tool_lines.push(format!("🖼 {}", planned.caption));
-                            images.push((file, planned.caption));
+                            pictures.push(planned);
                             Message::tool_result(
                                 call.id.clone(),
-                                "ok: the image is shown to the player beside your narration.",
+                                "ok: it is being drawn, and appears beside your narration.",
                             )
                         }
-                        Err(e) => Message::tool_error(
-                            call.id.clone(),
-                            format!("error: {e}. Carry on without the image."),
-                        ),
+                        None => Message::tool_error(call.id.clone(), "error: stopped."),
                     };
                     messages.push(message);
                     continue;
@@ -700,7 +697,7 @@ impl Narrator {
             voices,
             checks,
             choices,
-            images,
+            pictures,
             events,
             save,
         })

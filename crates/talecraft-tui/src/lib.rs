@@ -88,6 +88,12 @@ pub trait Driver {
     fn tick(&mut self, app: &mut App);
     /// Suggestions for the text typed so far.
     fn complete(&mut self, input: &str) -> Vec<Completion>;
+    /// Whether something is on its way that wasn't asked for again: a picture being drawn.
+    fn waiting(&self) -> bool {
+        false
+    }
+    /// Adds what has arrived meanwhile.
+    fn arrived(&mut self, _app: &mut App) {}
 }
 
 /// The latest scene image and its alt text.
@@ -1039,6 +1045,15 @@ impl Tui {
                 Some(line) => Action::Submit(line),
                 None if app.plays() && !self.due(app, &mut ticked)? => {
                     driver.tick(app);
+                    driver.arrived(app);
+                    continue;
+                }
+                // While a picture is drawn: look now and then, between keys.
+                None if driver.waiting()
+                    && self.waiting.is_empty()
+                    && !event::poll(Duration::from_millis(250))? =>
+                {
+                    driver.arrived(app);
                     continue;
                 }
                 None => match self.next_event()? {
