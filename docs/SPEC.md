@@ -1037,6 +1037,8 @@ As built (OpenAI-compatible providers; profile `tools = "auto" | "native" | "tex
   messages, and earlier calls are replayed in the same form.
 - New lines and tabs inside JSON strings, one bracket too many at the end and a missing
   `</tool_call>` are understood.
+- A `<tool_result>` or `<tool_error>` the model writes itself is made up: it is never shown (also
+  not while the reply streams), and one without its end is cut to the end.
 - A block that still can't be read is not run and never shown. The model gets it back with what
   is wrong, and can write it again (a call like any other in the turn's budget). The same goes
   for native calls whose arguments aren't valid JSON.
